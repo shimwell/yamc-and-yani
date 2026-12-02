@@ -272,6 +272,9 @@ impl PyWeightWindowBounds {
     ///   ``None`` for the fiducial pass, which runs without windows).
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
     ///   scored window-mesh bins reached, which ``relative_error`` watches.
+    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
+    ///   edges both passes scored this particle in, which these windows'
+    ///   ``energy_bins`` were merged from; ``None`` otherwise.
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -291,6 +294,10 @@ impl PyWeightWindowBounds {
         d.set_item(
             "asymptotic",
             degvr_pass_dict(py, &g.report.asymptotic, g.field)?,
+        )?;
+        d.set_item(
+            "fine_energy_bins",
+            g.report.fine_energy_bins.get(g.field).cloned().flatten(),
         )?;
         Ok(Some(d))
     }
@@ -430,6 +437,12 @@ impl PyWeightWindowBounds {
 /// Args:
 ///     mesh: RegularRectangularMesh the windows are generated on.
 ///     energy_bins: Energy group edges in eV, ascending. None = single group.
+///         ``"auto"`` chooses the groups during generation: both passes score
+///         each particle's flux in fine groups (two per decade), and after the
+///         extrapolation adjacent groups whose windows agree within ``ratio``
+///         in every voxel are merged. The windows returned carry the chosen groups as their
+///         ``energy_bins`` (each particle its own), and ``generation`` lists
+///         the fine groups they were chosen from.
 ///     particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
 ///         ``["neutron", "photon"]`` to generate a window per particle from a
 ///         single coupled generation. A single string returns one
@@ -473,7 +486,11 @@ impl PyWeightWindowGeneratorDeGVR {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
-        energy_bins: Option<Vec<f64>>,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[builtins.float] | typing.Literal['auto'] | None",
+            imports = ("builtins", "typing")
+        ))]
+        energy_bins: Option<Bound<'_, PyAny>>,
         #[gen_stub(override_type(
             type_repr = "typing.Optional[builtins.str | typing.Sequence[builtins.str]]",
             imports = ("builtins", "typing")
@@ -487,6 +504,18 @@ impl PyWeightWindowGeneratorDeGVR {
         photon_energy: Option<f64>,
     ) -> PyResult<Self> {
         let (particles, particle_is_list) = parse_particles(particle)?;
+        let (energy_bins, auto_energy_groups) = match energy_bins {
+            None => (None, false),
+            Some(b) if b.extract::<String>().is_ok_and(|s| s == "auto") => (None, true),
+            Some(b) => (
+                Some(b.extract::<Vec<f64>>().map_err(|_| {
+                    pyo3::exceptions::PyTypeError::new_err(
+                        "energy_bins must be a list of group edges in eV, 'auto' or None",
+                    )
+                })?),
+                false,
+            ),
+        };
         let inner = WeightWindowGeneratorDeGVR {
             mesh: rectangular_mesh(mesh, "WeightWindowGeneratorDeGVR")?
                 .internal
@@ -499,6 +528,7 @@ impl PyWeightWindowGeneratorDeGVR {
             survival_factor,
             max_split,
             weight_floor,
+            auto_energy_groups,
         };
         inner
             .validate()

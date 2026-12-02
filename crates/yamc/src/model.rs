@@ -1383,8 +1383,12 @@ impl Model {
     /// deep-penetration shape (all DeGVR extrapolates) matches. Isolating the
     /// decay field with a `parent_nuclide` filter would only reshape the tally
     /// (one bin block per parent) without improving the window.
+    ///
+    /// `fields[i]` is the generator whose mesh and energy groups particle `i`'s
+    /// tally uses: with an automatic grouping each particle has its own.
     fn degvr_flux_tallies(
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
     ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
@@ -1392,7 +1396,8 @@ impl Model {
         generator
             .particles
             .iter()
-            .map(|&particle| {
+            .zip(fields)
+            .map(|(&particle, generator)| {
                 let mut tally = Tally::new();
                 tally.name = Some(match particle {
                     ParticleType::Neutron => "degvr_flux_neutron".to_string(),
@@ -1714,12 +1719,28 @@ impl Model {
                 (n, Some(tau))
             }
         };
-        let expected = generator.n_groups() * generator.mesh.num_voxels();
+        let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
+        // The groups each particle's fiducial flux is scored in: the given
+        // ones, or with an automatic grouping that particle's fine groups.
+        let fine: Vec<_> = particles
+            .iter()
+            .map(|&particle| {
+                if generator.auto_energy_groups {
+                    generator.with_energy_bins(Some(
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                            particle,
+                        ),
+                    ))
+                } else {
+                    generator.clone()
+                }
+            })
+            .collect();
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
-        fiducial.tallies = Self::degvr_flux_tallies(generator)?;
+        fiducial.tallies = Self::degvr_flux_tallies(generator, &fine)?;
         fiducial.convergence_targets.clone_from(&targets);
         fiducial.variance_reduction = Vec::new();
         fiducial.simulate_transport(settings)?;
@@ -1728,19 +1749,20 @@ impl Model {
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let f = fiducial.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if f.len() != expected {
                 return Err(format!(
                     "DeGVR fiducial {particle:?} flux tally returned {} bins, expected {expected}",
                     f.len()
                 ));
             }
-            fiducial_windows.push(generator.build_bounds(&f, particle));
+            fiducial_windows.push(fine[i].build_bounds(&f, particle));
             fiducial_fields.push(f);
         }
 
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
-        asymptotic.tallies = Self::degvr_flux_tallies(generator)?;
+        asymptotic.tallies = Self::degvr_flux_tallies(generator, &fine)?;
         asymptotic.convergence_targets = targets;
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
@@ -1750,23 +1772,49 @@ impl Model {
         let asymptotic_pass = DeGVRPass::of(&asymptotic)?;
 
         // Extrapolate each field to the original density and build each window.
+        // With an automatic grouping the groups are chosen here, on the
+        // extrapolated field: it is the one the windows are built from, at the
+        // full density, where flux shapes differ most between energies (at the
+        // fiducial density they are flatter, and would merge groups that
+        // differ in the real problem). A bin takes part only where both passes
+        // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if h.len() != expected {
                 return Err(format!(
                     "DeGVR asymptotic {particle:?} flux tally returned {} bins, expected {expected}",
                     h.len()
                 ));
             }
-            let g = generator.extrapolate(&fiducial_fields[i], &h, n);
-            windows.push(generator.build_bounds(&g, particle));
+            let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
+            let field = if generator.auto_energy_groups {
+                let bins = fine[i].energy_bins.clone().unwrap_or_default();
+                let relative_error: Vec<f64> = fiducial.tallies[i]
+                    .get_rel_error()
+                    .iter()
+                    .zip(asymptotic.tallies[i].get_rel_error())
+                    .map(|(&a, b)| a.max(b))
+                    .collect();
+                let merged = fine[i].merge_energy_groups(&bins, &g, &relative_error);
+                g = fine[i].collapse_groups(&bins, &g, &merged);
+                fine[i].with_energy_bins(Some(merged))
+            } else {
+                fine[i].clone()
+            };
+            windows.push(field.build_bounds(&g, particle));
         }
         let report = DeGVRReport {
             density_reduction: n,
             optical_depth,
             fiducial: fiducial_pass,
             asymptotic: asymptotic_pass,
+            fine_energy_bins: if generator.auto_energy_groups {
+                fine.into_iter().map(|f| f.energy_bins).collect()
+            } else {
+                Vec::new()
+            },
         };
         Ok((windows, report))
     }
@@ -1999,7 +2047,7 @@ impl Model {
             }
             let mut material = (**material_arc).clone();
             material
-                .ensure_nuclides_loaded()
+                .ensure_nuclides_loaded_for_transport()
                 .map_err(|e| format!("{}: {e}", material_label(&material, i)))?;
             *material_arc = Arc::new(material);
         }
@@ -3679,6 +3727,9 @@ impl Model {
                 // Per-tally stream lines for this batch, collected for the
                 // in-place live render below (printed directly in non-live mode).
                 let mut stream_lines: Vec<String> = Vec::new();
+                // How many times the histories so far the convergence targets
+                // need, for the plain-mode progress line (root only).
+                let mut targets_ratio: Option<f64> = None;
                 if any_welford {
                     let elapsed = transport_loop_start.elapsed_secs();
                     // Per-tally aggregate moments for THIS rank. Under MPI they are
@@ -3852,6 +3903,12 @@ impl Model {
                                     });
                                 }
                             }
+                            targets_ratio = convergence_targets_ratio(
+                                &folded,
+                                &tallies,
+                                &self.convergence_targets,
+                                &bin_errors,
+                            );
                             decision[0] = if convergence_targets_met(
                                 &folded,
                                 &tallies,
@@ -3866,6 +3923,12 @@ impl Model {
                         mpi_ctx.broadcast_f64(&mut decision, 0);
                         decision[0] > 0.5
                     } else {
+                        targets_ratio = convergence_targets_ratio(
+                            &local_aggs,
+                            &tallies,
+                            &self.convergence_targets,
+                            &bin_errors,
+                        );
                         convergence_targets_met(
                             &local_aggs,
                             &tallies,
@@ -3973,6 +4036,33 @@ impl Model {
                         }
                         stop_reason = StopReason::MaxRuntime;
                         break;
+                    }
+                }
+
+                // --- Plain-mode progress for an uncapped run with a stop condition ---
+                // A capped run prints a line per chunk and a run with no stop
+                // condition prints from its convergence checkpoints; a run that
+                // stops on max_runtime or convergence targets would otherwise
+                // print nothing until it ends when stdout is not a terminal (a
+                // log file, nohup, CI). Same doubling schedule as the
+                // until-converged line, with the time left of max_runtime and
+                // the targets' projection.
+                if is_root
+                    && !panel_active
+                    && self.verbose.eta
+                    && settings.total_particles.is_none()
+                    && !until_converged
+                {
+                    let elapsed = transport_loop_start.elapsed_secs();
+                    if elapsed >= next_status {
+                        println!(
+                            "Progress: {} particles  elapsed {}{}",
+                            particles_before_chunk,
+                            format_secs(elapsed),
+                            stop_condition_eta(settings.max_runtime, targets_ratio, elapsed)
+                        );
+                        let _ = std::io::stdout().flush();
+                        next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
                     }
                 }
 
@@ -4495,31 +4585,18 @@ impl Model {
     }
 }
 
-/// Distribute `particles_per_chunk` particles across MPI ranks
-/// (embarrassingly parallel decomposition over the per-chunk slice --
-/// each rank processes its share of `particles_per_chunk` particles
-/// each batch). Returns `(local_particles, particle_offset)` for the
-/// given rank.
-/// Whether every active convergence target is satisfied by these per-tally
-/// aggregate moments.
-///
-/// `aggs` is indexed like `tallies`. A target with no tally selector applies to
-/// every tally; one with a selector applies only to the tallies it names. All
-/// active targets must hold, so the run stops at the first checkpoint where the
-/// whole set is satisfied.
-///
-/// Shared by the single-process path and the MPI path (which passes the
-/// rank-folded moments), so both decide from one implementation and cannot
-/// drift on the metric formulas.
-pub(crate) fn convergence_targets_met(
+/// Each convergence target's statistic now, per tally it watches: the
+/// tally's relative error or standard deviation, the variance of its
+/// variance, or the bin relative error from `bin_errors` (NaN where that was
+/// not computed). Shared by [`convergence_targets_met`] and
+/// [`convergence_targets_ratio`].
+fn convergence_target_statistics<'t>(
     aggs: &[yamc_tallies::welford::AggMoments],
     tallies: &[&yamc_tallies::tally::Tally],
-    targets: &[yamc_tallies::ConvergenceTarget],
+    targets: &'t [yamc_tallies::ConvergenceTarget],
     bin_errors: &[f64],
-) -> bool {
-    if targets.is_empty() {
-        return false;
-    }
+) -> Vec<(&'t yamc_tallies::ConvergenceTarget, f64)> {
+    let mut statistics = Vec::new();
     for (ti, (agg, tally)) in aggs.iter().zip(tallies.iter()).enumerate() {
         let std = if agg.n >= 2 {
             let n = agg.n as f64;
@@ -4547,14 +4624,69 @@ pub(crate) fn convergence_targets_met(
                     bin_errors.get(ti).copied().unwrap_or(f64::NAN)
                 }
             };
-            if !target.is_satisfied_by(value) {
-                return false;
-            }
+            statistics.push((target, value));
         }
     }
-    true
+    statistics
 }
 
+/// Whether every active convergence target is satisfied by these per-tally
+/// aggregate moments (false when there are none).
+///
+/// `aggs` is indexed like `tallies`. A target with no tally selector applies to
+/// every tally; one with a selector applies only to the tallies it names. All
+/// active targets must hold, so the run stops at the first checkpoint where the
+/// whole set is satisfied.
+///
+/// Shared by the single-process path and the MPI path (which passes the
+/// rank-folded moments), so both decide from one implementation and cannot
+/// drift on the metric formulas.
+pub(crate) fn convergence_targets_met(
+    aggs: &[yamc_tallies::welford::AggMoments],
+    tallies: &[&yamc_tallies::tally::Tally],
+    targets: &[yamc_tallies::ConvergenceTarget],
+    bin_errors: &[f64],
+) -> bool {
+    !targets.is_empty()
+        && convergence_target_statistics(aggs, tallies, targets, bin_errors)
+            .iter()
+            .all(|(target, value)| target.is_satisfied_by(*value))
+}
+
+/// How many times the histories run so far the convergence targets need,
+/// projected from where each target's statistic stands: a relative error,
+/// standard deviation or bin relative error falls as 1/sqrt(n), and a
+/// variance of variance as 1/n. The largest ratio over the targets, at least
+/// 1, or `None` when there are no targets or a statistic cannot be projected
+/// yet (nothing scored).
+pub(crate) fn convergence_targets_ratio(
+    aggs: &[yamc_tallies::welford::AggMoments],
+    tallies: &[&yamc_tallies::tally::Tally],
+    targets: &[yamc_tallies::ConvergenceTarget],
+    bin_errors: &[f64],
+) -> Option<f64> {
+    if targets.is_empty() {
+        return None;
+    }
+    let mut ratio = 1.0_f64;
+    for (target, value) in convergence_target_statistics(aggs, tallies, targets, bin_errors) {
+        if !(value.is_finite() && value > 0.0 && target.threshold > 0.0) {
+            return None;
+        }
+        let power = match target.metric {
+            yamc_tallies::ConvergenceMetric::VarianceOfVariance => 1,
+            _ => 2,
+        };
+        ratio = ratio.max((value / target.threshold).powi(power));
+    }
+    Some(ratio)
+}
+
+/// Distribute `particles_per_chunk` particles across MPI ranks
+/// (embarrassingly parallel decomposition over the per-chunk slice --
+/// each rank processes its share of `particles_per_chunk` particles
+/// each batch). Returns `(local_particles, particle_offset)` for the
+/// given rank.
 fn mpi_decompose(particles_per_chunk: usize, mpi_rank: i32, mpi_size: i32) -> (usize, usize) {
     let particles_per_rank = particles_per_chunk / (mpi_size as usize);
     let extra_particles = particles_per_chunk % (mpi_size as usize);
@@ -4830,6 +4962,12 @@ pub struct DeGVRReport {
     pub fiducial: DeGVRPass,
     /// The pass at density / (N/2) under the fiducial windows.
     pub asymptotic: DeGVRPass,
+    /// With an automatic grouping, the fine group edges each particle's flux
+    /// was scored in by both passes, in `particles` order; the windows carry
+    /// the merged groups as their `energy_bins`. Empty when the groups were
+    /// given (and when reading a report written before this was recorded).
+    #[serde(default)]
+    pub fine_energy_bins: Vec<Option<Vec<f64>>>,
 }
 
 impl DeGVRPass {
@@ -4907,6 +5045,35 @@ pub(crate) fn budgeted_chunk_size(schedule: usize, done: u64, elapsed: f64, budg
     }
     let fits = done as f64 / elapsed * (budget - elapsed).max(0.0) / 10.0;
     (fits as usize).clamp(1, schedule)
+}
+
+/// Progress-line suffix for an uncapped run that stops on `max_runtime` or
+/// convergence targets: the time left of the budget, and the time the targets
+/// are projected to need at the current rate (`targets_ratio` is the
+/// histories they need over those run, see [`convergence_targets_ratio`]).
+fn stop_condition_eta(
+    max_runtime: Option<f64>,
+    targets_ratio: Option<f64>,
+    elapsed: f64,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(ratio) = targets_ratio {
+        parts.push(format!(
+            "convergence targets projected in ~{}",
+            format_secs(elapsed * (ratio - 1.0).max(0.0))
+        ));
+    }
+    if let Some(budget) = max_runtime {
+        parts.push(format!(
+            "{} left of max_runtime",
+            format_secs((budget - elapsed).max(0.0))
+        ));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", parts.join(", "))
+    }
 }
 
 /// Progress-line suffix for a run that stops on convergence: ETA from the
@@ -5766,6 +5933,59 @@ mod tests {
             // The zero-strength source sits at x = 1 and must never emit.
             assert_ne!(selected.position[0], 1.0);
         }
+    }
+
+    #[test]
+    fn convergence_targets_ratio_projects_each_metric() {
+        use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
+        let tally = yamc_tallies::tally::Tally::new();
+        let tallies = [&tally];
+        // 100 histories, mean 1, relative error 0.1 (std of the mean 0.1).
+        let n = 100.0;
+        let agg = yamc_tallies::welford::AggMoments {
+            n: 100,
+            mean: 1.0,
+            m2: 0.1 * 0.1 * (n - 1.0) * n,
+            m3: 0.0,
+            m4: 0.0,
+        };
+        let rel = |threshold| ConvergenceTarget::new(ConvergenceMetric::RelativeError, threshold);
+        // Halving the error takes four times the histories.
+        let ratio = convergence_targets_ratio(&[agg], &tallies, &[rel(0.05)], &[]).unwrap();
+        assert!((ratio - 4.0).abs() < 1e-9, "{ratio}");
+        // Met already: no more needed.
+        assert_eq!(
+            convergence_targets_ratio(&[agg], &tallies, &[rel(0.5)], &[]),
+            Some(1.0)
+        );
+        // The largest over the targets.
+        let both =
+            convergence_targets_ratio(&[agg], &tallies, &[rel(0.05), rel(0.02)], &[]).unwrap();
+        assert!((both - 25.0).abs() < 1e-9, "{both}");
+        // Nothing scored yet: no projection.
+        let empty = yamc_tallies::welford::AggMoments::ZERO;
+        assert_eq!(
+            convergence_targets_ratio(&[empty], &tallies, &[rel(0.05)], &[]),
+            None
+        );
+        assert_eq!(convergence_targets_ratio(&[agg], &tallies, &[], &[]), None);
+    }
+
+    #[test]
+    fn stop_condition_eta_names_the_budget_and_the_targets() {
+        assert_eq!(stop_condition_eta(None, None, 10.0), "");
+        assert_eq!(
+            stop_condition_eta(Some(70.0), None, 10.0),
+            ", 1m 00s left of max_runtime"
+        );
+        assert_eq!(
+            stop_condition_eta(Some(70.0), Some(4.0), 10.0),
+            ", convergence targets projected in ~30.0s, 1m 00s left of max_runtime"
+        );
+        assert_eq!(
+            stop_condition_eta(Some(5.0), None, 10.0),
+            ", 0 ms left of max_runtime"
+        );
     }
 
     #[test]

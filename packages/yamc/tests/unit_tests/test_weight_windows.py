@@ -974,3 +974,79 @@ def test_decay_photon_weight_window_reduces_deep_variance():
             yamc.transmutation_reactions,
             yamc.transmutation_fission_yields,
         ) = saved
+
+
+# --------------------------------------------------------------------------
+# energy_bins="auto": the generation chooses the energy groups
+# --------------------------------------------------------------------------
+
+
+def _fine_neutron_edges():
+    return [10 ** (k / 2) for k in range(-10, 19)]
+
+
+def test_auto_energy_bins_round_trip_and_bad_values():
+    mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[1, 1, 1], shape=[1, 1, 1])
+    yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="auto")
+    with pytest.raises(TypeError, match="'auto'"):
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="fine")
+
+
+def _polyethylene_block(**generator_kwargs):
+    """14 MeV neutrons into a thick polyethylene block, where the fast flux
+    falls far faster than the thermal flux builds up: windows that depend on
+    energy."""
+    c12, h1 = _ROOT / "tests" / "C12.arrow", _ROOT / "tests" / "H1.arrow"
+    if not (c12.exists() and h1.exists()):
+        pytest.skip("C12/H1 fixtures missing")
+    mesh = yamc.RegularRectangularMesh(lower_left=[-5, -5, 0], upper_right=[5, 5, 80], shape=[1, 1, 16])
+    poly = yamc.Material(composition={"C12": 1.0, "H1": 2.0}, density=0.94, temperature=294)
+    poly.read_nuclear_data({"C12": str(c12), "H1": str(h1)})
+    cyl = yamc.Cylinder(axis="z", radius=50.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=80.0, boundary="vacuum")
+    geom = yamc.Geometry([yamc.Cell(region=cyl.below & z0.above & z1.below, material=poly)])
+    src = yamc.NeutronSource(
+        position=(0, 0, 0.5), energy=14.06e6, direction=yamc.sources.Monodirectional([0, 0, 1])
+    )
+    model = yamc.Model(geometry=geom, source=src, verbose=[])
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", density_reduction=4.0, **generator_kwargs)
+    return model, gen
+
+
+def test_auto_energy_bins_merge_the_fine_groups():
+    """The windows' groups are merged from two fine groups per decade: edges
+    a subset of the fine ones with the same end points, and the generation
+    report lists the fine groups. The windows run in production."""
+    model, gen = _polyethylene_block(energy_bins="auto")
+    windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
+    fine = windows.generation["fine_energy_bins"]
+    assert fine == pytest.approx(_fine_neutron_edges())
+    chosen = windows.energy_bins
+    assert chosen[0] == pytest.approx(fine[0]) and chosen[-1] == pytest.approx(fine[-1])
+    assert all(any(abs(c - f) <= 1e-9 * f for f in fine) for c in chosen)
+    # Thermal and fast neutrons need different windows here, and most
+    # neighbouring fine groups agree.
+    assert 2 <= len(chosen) - 1 < len(fine) - 1, chosen
+    assert len(windows.lower_bounds) == (len(chosen) - 1) * 16
+
+    model.variance_reduction = [windows]
+    results = model.simulate_transport(total_particles=2_000, seed=2)
+    assert results.weight_window_stats is not None
+
+
+@requires_data
+def test_auto_energy_bins_keep_one_group_where_energy_does_not_matter():
+    """In a thin aluminium rod every energy's flux falls off alike, so the
+    fine groups merge back into one."""
+    model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0)
+    windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
+    assert len(windows.energy_bins) == 2
+
+
+@requires_data
+def test_given_energy_bins_report_no_fine_groups():
+    model, gen = _degvr_rod_model(energy_bins=[1e-5, 1e5, 2e7], density_reduction=4.0)
+    windows = model.generate_weight_windows(gen, total_particles=2_000, seed=1)
+    assert windows.generation["fine_energy_bins"] is None
+    assert windows.energy_bins == [1e-5, 1e5, 2e7]

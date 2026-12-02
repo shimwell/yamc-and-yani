@@ -1147,6 +1147,36 @@ class Element:
         Returns:
             List[str]: Isotope names sorted by mass number (e.g. ["Fe54", "Fe56"]).
         """
+    def microscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Microscopic cross section of the element at its natural isotopic
+        abundance, in barns.
+        
+        The isotopes' cross sections weighted by their natural atom fractions,
+        on the union of their energy grids. The data loads on first use from
+        ``yamc.neutron_cross_section_data``, as for
+        :meth:`Nuclide.microscopic_cross_section`.
+        
+        Args:
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,2n)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
+            temperature (Optional[str]): Temperature key (e.g. ``"294"``). If
+                not given, the only available temperature if there is just one,
+                else 294 K.
+        
+        Returns:
+            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
+            the cross section in barns, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the element has no natural isotopes, the reaction name
+                is unknown, or no isotope has data for the reaction.
+        
+        Examples:
+            >>> li = yamc.Element("Li")
+            >>> xs, energy = li.microscopic_cross_section("H3-production")
+        """
 
 @typing.final
 class Enriched:
@@ -2461,7 +2491,9 @@ class Material:
         for that reaction.
         
         Args:
-            reaction (Union[int, str]): Either an MT number or reaction name.
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,gamma)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
             temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
                 uses material.temperature, else the only available temperature if
                 there is just one, else 294 K.
@@ -2469,6 +2501,10 @@ class Material:
         Returns:
             Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
             the macroscopic cross section in 1/cm, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the reaction name is unknown, or no nuclide of the
+                material has data for the reaction.
         """
     def transmute(self, schedule: typing.Any, data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: typing.Optional[typing.Any] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12) -> TransmutationResults:
         r"""
@@ -4362,12 +4398,20 @@ class Nuclide:
                 - energy (Optional[List[float]]): Present when reaction has its own grid
         """
     @property
-    def reaction_mts(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
-        List of MT numbers available for the (first) loaded temperature.
+        The MT numbers the nuclide has reaction data for, sorted.
+        
+        When no data has been loaded yet it loads from
+        ``yamc.neutron_cross_section_data``, as
+        :meth:`microscopic_cross_section` does.
         
         Returns:
-            Optional[List[int]]: List of MT identifiers or None if no data.
+            List[int]: The MT numbers.
+        
+        Raises:
+            ValueError: If no data is loaded and none can be: the nuclide has no
+                name, or no cross-section library is configured for it.
         """
     @property
     def energy(self) -> typing.Optional[typing.Any]:
@@ -4471,8 +4515,9 @@ class Nuclide:
         Get microscopic cross section data for a specific reaction and temperature.
         
         Args:
-            reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-                like "(n,gamma)", "(n,elastic)", "fission", etc.
+            reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+                name such as "(n,gamma)" or "fission", or a tally score name such
+                as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
             temperature (Optional[str]): Temperature to use. If None, uses the single
                 loaded temperature if only one is available.
         
@@ -8885,6 +8930,9 @@ class WeightWindowBounds:
           ``None`` for the fiducial pass, which runs without windows).
           ``bin_relative_error`` is the relative error 95% of this particle's
           scored window-mesh bins reached, which ``relative_error`` watches.
+        - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
+          edges both passes scored this particle in, which these windows'
+          ``energy_bins`` were merged from; ``None`` otherwise.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -8982,6 +9030,12 @@ class WeightWindowGeneratorDeGVR:
     Args:
         mesh: RegularRectangularMesh the windows are generated on.
         energy_bins: Energy group edges in eV, ascending. None = single group.
+            ``"auto"`` chooses the groups during generation: both passes score
+            each particle's flux in fine groups (two per decade), and after the
+            extrapolation adjacent groups whose windows agree within ``ratio``
+            in every voxel are merged. The windows returned carry the chosen groups as their
+            ``energy_bins`` (each particle its own), and ``generation`` lists
+            the fine groups they were chosen from.
         particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
             ``["neutron", "photon"]`` to generate a window per particle from a
             single coupled generation. A single string returns one
@@ -9019,7 +9073,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
