@@ -502,7 +502,9 @@ def weight_windows_to_vtkhdf(
     Writes ``lower_bound`` and ``upper_bound`` CellData arrays on the window
     mesh, one pair per energy group (``lower_bound_E0``, ... with
     ``energy_low_eV`` and ``energy_high_eV`` attributes) when the windows have
-    energy bins. A voxel without a window is NaN.
+    energy bins. A voxel without a window is NaN. Windows
+    ``Model.generate_weight_windows`` returned also get
+    ``window_relative_error``, how uncertain each window's flux is.
 
     With ``results`` from a run with ``weight_window_maps=True``, also writes
     that run's map for these windows' particle, one array per counter and
@@ -535,6 +537,10 @@ def weight_windows_to_vtkhdf(
     lower[no_window] = np.nan
     upper[no_window] = np.nan
     arrays = [("lower_bound", lower), ("upper_bound", upper)]
+    generation = windows.generation
+    if generation is not None and generation.get("window_relative_error") is not None:
+        error = np.asarray(generation["window_relative_error"], dtype="float64")
+        arrays.append(("window_relative_error", error.reshape(n_groups, nz, ny, nx)))
     if results is not None:
         arrays += _weight_window_map_arrays(results, windows, (n_groups, nz, ny, nx))
     with _h5py.File(filename, "w") as f:

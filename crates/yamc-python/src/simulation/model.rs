@@ -1050,7 +1050,7 @@ impl PyModel {
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
         findings
             .iter()
-            .map(|f| crate::simulation::results::finding_dict(py, f))
+            .map(|f| crate::simulation::finding_dict(py, f))
             .collect()
     }
 

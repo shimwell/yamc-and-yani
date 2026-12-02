@@ -1702,6 +1702,7 @@ impl Model {
         // differ in the real problem). A bin takes part only where both passes
         // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
+        let mut window_relative_error = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
             let expected = fine[i].n_groups() * nv;
@@ -1712,6 +1713,13 @@ impl Model {
                 ));
             }
             let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
+            let mut g_error =
+                crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
+                    &g,
+                    &fiducial.tallies[i].get_rel_error(),
+                    &asymptotic.tallies[i].get_rel_error(),
+                    n,
+                );
             let field = if generator.auto_energy_groups {
                 let bins = fine[i].energy_bins.clone().unwrap_or_default();
                 let relative_error: Vec<f64> = fiducial.tallies[i]
@@ -1721,12 +1729,21 @@ impl Model {
                     .map(|(&a, b)| a.max(b))
                     .collect();
                 let merged = fine[i].merge_energy_groups(&bins, &g, &relative_error);
+                g_error = fine[i].collapse_relative_errors(&bins, &g, &g_error, &merged);
                 g = fine[i].collapse_groups(&bins, &g, &merged);
                 fine[i].with_energy_bins(Some(merged))
             } else {
                 fine[i].clone()
             };
-            windows.push(field.build_bounds(&g, particle));
+            let built = field.build_bounds(&g, particle);
+            // A bin without a window has no error to speak of.
+            for (e, &l) in g_error.iter_mut().zip(&built.lower_bounds) {
+                if l < 0.0 {
+                    *e = f64::NAN;
+                }
+            }
+            windows.push(built);
+            window_relative_error.push(g_error);
         }
         let report = DeGVRReport {
             density_reduction: n,
@@ -1738,6 +1755,7 @@ impl Model {
             } else {
                 Vec::new()
             },
+            window_relative_error,
         };
         Ok((windows, report))
     }
@@ -4880,6 +4898,14 @@ pub struct DeGVRReport {
     /// given (and when reading a report written before this was recorded).
     #[serde(default)]
     pub fine_energy_bins: Vec<Option<Vec<f64>>>,
+    /// Per particle, in `particles` order, the relative error of each window
+    /// bin's extrapolated flux, in the windows' bin order (see
+    /// [`WeightWindowGeneratorDeGVR::extrapolation_relative_error`]); NaN for a
+    /// bin without a window. Saved windows keep their own particle's as a
+    /// column of the Arrow file rather than in the JSON, so it is skipped
+    /// here; empty for windows saved before it was recorded.
+    #[serde(skip)]
+    pub window_relative_error: Vec<Vec<f64>>,
 }
 
 impl DeGVRPass {

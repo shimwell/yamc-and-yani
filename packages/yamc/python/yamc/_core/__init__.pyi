@@ -8971,6 +8971,13 @@ class WeightWindowBounds:
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
           edges both passes scored this particle in, which these windows'
           ``energy_bins`` were merged from; ``None`` otherwise.
+        - ``window_relative_error``: for each window bin, flat in the order of
+          ``lower_bounds``, the relative error of the extrapolated flux the
+          window was built from, NaN where there is no window. The
+          extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by
+          about N, so a bin both passes resolved to 10% carries a window
+          uncertain by about half at N = 5. ``None`` for windows saved before it
+          was recorded.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -9022,6 +9029,18 @@ class WeightWindowBounds:
         energies.
         """
     def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38) -> WeightWindowBounds: ...
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check these windows on their own, before any run: the checks of
+        ``Model.check_weight_windows()`` that need no source (a weight floor
+        above some windows, steps larger than ``max_split`` between neighbouring
+        voxels or energy groups, bins without a window) and, for windows
+        ``Model.generate_weight_windows`` returned, how the generation went: a
+        pass cut short before it converged (``generation_cut_short``) and
+        window bins whose extrapolated flux is uncertain by more than 100%
+        (``noisy_windows``). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes.
+        """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
         The window a particle at ``position`` with ``energy`` gets, as

@@ -440,6 +440,106 @@ fn missing_windows(ww: &WeightWindowBounds) -> Option<Finding> {
 }
 
 // ---------------------------------------------------------------------------
+// After generation
+// ---------------------------------------------------------------------------
+
+/// A window bin is noisy when its extrapolated flux is uncertain by more than
+/// this relative error: more than the flux itself, so the window could as well
+/// sit several times higher or lower. The default generation target (10% per
+/// pass) gives about 0.5 at N = 5.
+pub const NOISY_WINDOW_ERROR: f64 = 1.0;
+
+/// Findings from how windows were generated: `report` is the generation's,
+/// and `field` the index of `ww`'s particle in it.
+pub fn check_generation(
+    ww: &WeightWindowBounds,
+    report: &crate::model::DeGVRReport,
+    field: usize,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let p = ww.particle;
+    let k = kind(p);
+    for (name, pass) in [
+        ("fiducial", &report.fiducial),
+        ("asymptotic", &report.asymptotic),
+    ] {
+        let reached = pass
+            .bin_relative_error
+            .get(field)
+            .copied()
+            .unwrap_or(f64::NAN);
+        let cut_short = matches!(
+            pass.stop_reason,
+            crate::model::StopReason::TotalParticles | crate::model::StopReason::MaxRuntime
+        );
+        let converged = reached <= crate::variance_reduction::DEGVR_RELATIVE_ERROR;
+        if cut_short && (reached.is_nan() || !converged) {
+            out.push(
+                Finding::new("generation_cut_short", Severity::Warning, Some(p))
+                    .message(format!(
+                        "the {name} pass of the {k} generation stopped on {} after {} histories                          with 95% of its scored bins at a relative error of {reached:.3}                          (target {}): the windows come from a flux field that had not                          converged.",
+                        pass.stop_reason.name(),
+                        pass.n_histories,
+                        crate::variance_reduction::DEGVR_RELATIVE_ERROR,
+                    ))
+                    .suggest(
+                        "Generate with more histories or time, or with relative_error= as the                          stop.",
+                    )
+                    .value("bin_relative_error", reached)
+                    .value("n_histories", pass.n_histories as f64),
+            );
+        }
+    }
+    let Some(errors) = report
+        .window_relative_error
+        .get(field)
+        .filter(|e| e.len() == ww.lower_bounds.len())
+    else {
+        return out;
+    };
+    let windowed: Vec<f64> = errors.iter().copied().filter(|e| e.is_finite()).collect();
+    if windowed.is_empty() {
+        return out;
+    }
+    let noisy: Vec<(usize, f64)> = errors
+        .iter()
+        .enumerate()
+        .filter(|&(_, &e)| e > NOISY_WINDOW_ERROR)
+        .map(|(b, &e)| (b, e))
+        .collect();
+    if !noisy.is_empty() {
+        let share = noisy.len() as f64 / windowed.len() as f64;
+        let mut sorted = windowed.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        let severity = if share > 0.1 {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        out.push(
+            Finding::new("noisy_windows", severity, Some(p))
+                .message(format!(
+                    "{} of the {k} window bins ({:.1}%) come from a flux the extrapolation left                      uncertain by more than {:.0}% (the median bin is {:.0}%): N={:.3} multiplies                      the passes' noise about N-fold. Noisy windows step up and down between                      neighbouring voxels, and split and roulette for nothing.",
+                    noisy.len(),
+                    100.0 * share,
+                    100.0 * NOISY_WINDOW_ERROR,
+                    100.0 * median,
+                    report.density_reduction
+                ))
+                .suggest(
+                    "Generate longer, or with a lower relative_error target, or use a coarser                      window mesh so each voxel scores more.",
+                )
+                .value("bins", noisy.len() as f64)
+                .value("share", share)
+                .value("median_relative_error", median)
+                .bins_by(noisy),
+        );
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
 // After a run
 // ---------------------------------------------------------------------------
 

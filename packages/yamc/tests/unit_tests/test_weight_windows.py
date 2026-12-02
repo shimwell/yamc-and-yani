@@ -599,6 +599,24 @@ def test_generation_report_shows_a_pass_cut_short():
         assert g[name]["stop_reason"] == "total_particles"
         assert g[name]["n_histories"] == 200
         assert g[name]["bin_relative_error"] > 0.1
+    # Each window bin says how uncertain its extrapolated flux is: about N
+    # times the passes' errors, so the deep, barely scored voxels are noisy.
+    windows = model.generate_weight_windows(gen, total_particles=200, seed=1)
+    errors = windows.generation["window_relative_error"]
+    assert len(errors) == len(windows.lower_bounds)
+    for e, lower in zip(errors, windows.lower_bounds):
+        assert math.isnan(e) == (lower < 0)
+    scored = [e for e in errors if not math.isnan(e)]
+    assert max(scored) > 1.0 > min(scored) > 0.0
+    found = {f["code"]: f for f in windows.diagnose()}
+    assert found["generation_cut_short"]["severity"] == "warning"
+    noisy = found["noisy_windows"]
+    assert noisy["bins"] and all(errors[b] > 1.0 for b in noisy["bins"])
+    assert noisy["bins"] == sorted(noisy["bins"], key=lambda b: -errors[b])
+    # A long generation converges, and its windows are quieter.
+    quiet = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
+    quiet_errors = [e for e in quiet.generation["window_relative_error"] if not math.isnan(e)]
+    assert sorted(quiet_errors)[len(quiet_errors) // 2] < sorted(scored)[len(scored) // 2]
     # One history gives no error estimate, as the stop rule sees it.
     w = model.generate_weight_windows(gen, total_particles=1, seed=1)
     for name in ("fiducial", "asymptotic"):
@@ -628,6 +646,8 @@ def test_saved_windows_load_with_their_generation(tmp_path, histories):
         assert loaded.particle == "neutron"
         assert loaded.mesh.shape == windows.mesh.shape
         assert repr(loaded.generation) == repr(windows.generation)
+        assert loaded.generation is not None
+        assert len(loaded.generation["window_relative_error"]) == len(windows.lower_bounds)
 
 
 def test_hand_built_windows_save_without_a_generation(tmp_path):

@@ -186,6 +186,26 @@ the generation time went to. Each pass also has ``weight_window_stats``, as on
 ``TransportResults``: ``None`` for the fiducial pass, which runs without
 windows, and what the fiducial windows did for the asymptotic pass.
 
+Converged on average is not converged everywhere. ``window_relative_error``
+gives, for every window bin in the order of ``lower_bounds``, how uncertain
+the extrapolated flux behind that window is (NaN where there is no window).
+The extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by about
+N, so a voxel both passes resolved to 10% carries a window uncertain by about
+half at N = 5, and a voxel they barely reached carries one that is mostly
+noise. ``windows.to_vtkhdf(...)`` writes it beside the bounds, and
+``windows.diagnose()`` checks the windows on their own, before any run:
+
+<!-- doctest: skip -->
+```python
+for f in windows.diagnose():
+    print(f["code"], f["message"])  # e.g. noisy_windows, generation_cut_short, steep_neighbours
+```
+
+It reports a pass that stopped on its budget before converging
+(``generation_cut_short``), window bins uncertain by more than 100%
+(``noisy_windows``, worst first in ``bins``), and the checks of
+``model.check_weight_windows()`` that need no source.
+
 ## Saving windows
 
 Generation is the expensive part, so windows can be saved and loaded in
