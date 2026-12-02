@@ -1269,9 +1269,12 @@ impl PyTransportResults {
     ///
     /// - ``histories``, ``particles`` (sources, secondaries and split copies)
     ///   and ``max_particles_per_history``.
-    /// - ``checks``: collisions at which a window was checked. ``no_window``:
-    ///   collisions outside the window mesh or energy bins, or in a voxel
-    ///   without a window, where the windows do nothing.
+    /// - ``checks``: collisions, and voxel crossings, at which a window was
+    ///   checked; ``crossing_checks`` counts the crossings among them (0
+    ///   unless the windows check at crossings, see ``checks=`` on
+    ///   ``WeightWindowBounds``). ``no_window``: collisions outside the window
+    ///   mesh or energy bins, or in a voxel without a window, where the
+    ///   windows do nothing.
     /// - ``split_events``, ``split_copies`` and
     ///   ``max_split_copies_per_history``. ``splits_capped_at_max_split``:
     ///   splits that needed more than ``max_split`` copies, which leave the
@@ -1322,7 +1325,8 @@ impl PyTransportResults {
     /// window, ``energy_bins`` (``None`` for one group), and flat lists in
     /// that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
     ///
-    /// - ``checks``: collisions at which the window was checked;
+    /// - ``checks``: collisions, and voxel crossings, at which the window was
+    ///   checked; ``crossing_checks``: the crossings among them;
     /// - ``in_window``, ``above_window`` and ``below_window``: checks that
     ///   found the weight inside, above (so it splits) and at or below (so it
     ///   plays roulette) the window;
@@ -1798,6 +1802,7 @@ pub(crate) fn weight_window_counts_dict<'py>(
     d.set_item("particles", c.particles)?;
     d.set_item("max_particles_per_history", c.max_particles_per_history)?;
     d.set_item("checks", c.checks)?;
+    d.set_item("crossing_checks", c.crossing_checks)?;
     d.set_item("no_window", c.no_window)?;
     d.set_item("split_events", c.split_events)?;
     d.set_item("split_copies", c.split_copies)?;

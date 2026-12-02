@@ -2198,6 +2198,16 @@ impl Model {
                 }
                 VarianceReduction::WeightWindowBounds(ww) => {
                     ww.validate()?;
+                    // Delta tracking has no flight from face to face to stop
+                    // at, and the hybrid mode delta-tracks the dense cells.
+                    if ww.checks.at_crossings() && self.tracking_mode != TrackingMode::Surface {
+                        return Err(format!(
+                            "weight windows checked at voxel crossings (entry or exit) need \
+                             tracking_mode='surface', but the model uses '{}': check them at \
+                             collisions only, or use surface tracking.",
+                            format!("{:?}", self.tracking_mode).to_lowercase()
+                        ));
+                    }
                 }
             }
         }
@@ -4771,6 +4781,7 @@ fn sum_weight_window_counts(
         c.roulette_survivals,
         c.weight_floor_roulettes,
         c.weight_floor_kills,
+        c.crossing_checks,
     ];
     let k = local.len();
     let mut out = local;
@@ -4793,6 +4804,7 @@ fn sum_weight_window_counts(
                 roulette_survivals: rank[12],
                 weight_floor_roulettes: rank[13],
                 weight_floor_kills: rank[14],
+                crossing_checks: rank[15],
                 split_budget: 0,
             });
         }
@@ -4813,6 +4825,7 @@ fn sum_weight_window_counts(
             t.roulette_survivals,
             t.weight_floor_roulettes,
             t.weight_floor_kills,
+            t.crossing_checks,
         ];
     }
     mpi_ctx.broadcast_u64(&mut out, 0);
@@ -4832,6 +4845,7 @@ fn sum_weight_window_counts(
         roulette_survivals: out[12],
         weight_floor_roulettes: out[13],
         weight_floor_kills: out[14],
+        crossing_checks: out[15],
         split_budget: counts.split_budget,
     }
 }

@@ -197,9 +197,246 @@ pub struct WeightWindowBounds {
     /// as its survivor weight. Default 1e-38.
     #[serde(default = "default_weight_floor")]
     pub weight_floor: f64,
+    /// Where the windows are checked: at collisions, and optionally as
+    /// particles cross window voxel faces between collisions.
+    #[serde(default)]
+    pub checks: WindowChecks,
+}
+
+/// Where a weight window is checked.
+///
+/// At collisions only, a particle that crosses several voxels in one flight
+/// (through a duct, a void or thin material) reaches the last of them with the
+/// weight it had at its last collision, however far the windows fell on the
+/// way. Checking as it crosses voxel faces corrects that, at the cost of
+/// stopping the flight there: flights are memoryless, so the rest of the
+/// flight is sampled afresh from the face and the result stays unbiased.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WindowChecks {
+    /// At collisions. Default true.
+    #[serde(default = "default_true")]
+    pub collision: bool,
+    /// As a particle enters a window voxel, against the window of the voxel it
+    /// enters. Default false.
+    #[serde(default)]
+    pub entry: bool,
+    /// As a particle leaves a window voxel, against the window of the voxel it
+    /// leaves. Default false.
+    #[serde(default)]
+    pub exit: bool,
+    /// At a crossing, act only when the weight is more than this factor
+    /// outside the window: above `crossing_factor * upper` or at or below
+    /// `lower / crossing_factor`. 1 acts whenever it is outside; a larger
+    /// factor leaves the small corrections to the next collision and stops
+    /// flights only where the windows have moved far. Default 1.
+    #[serde(default = "default_crossing_factor")]
+    pub crossing_factor: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_crossing_factor() -> f64 {
+    1.0
+}
+
+impl Default for WindowChecks {
+    fn default() -> Self {
+        Self {
+            collision: true,
+            entry: false,
+            exit: false,
+            crossing_factor: 1.0,
+        }
+    }
+}
+
+impl WindowChecks {
+    /// Whether the windows are checked at voxel crossings at all.
+    pub fn at_crossings(&self) -> bool {
+        self.entry || self.exit
+    }
+
+    /// Refuse settings that cannot work.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.collision || self.entry || self.exit) {
+            return Err(
+                "weight-window checks must include at least one of collision, entry and exit"
+                    .to_string(),
+            );
+        }
+        if !(self.crossing_factor >= 1.0 && self.crossing_factor.is_finite()) {
+            return Err(format!(
+                "crossing_factor must be finite and at least 1, got {}",
+                self.crossing_factor
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A window check at a voxel face along a flight; see
+/// [`WeightWindowBounds::next_crossing_check`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrossingCheck {
+    /// Distance along the flight to the face.
+    pub distance: f64,
+    /// The bin of the voxel left, `None` when the flight enters the mesh here.
+    pub left: Option<usize>,
+    /// The bin of the voxel entered, `None` when the flight leaves the mesh here.
+    pub entered: Option<usize>,
 }
 
 impl WeightWindowBounds {
+    /// Whether a crossing check of `bin`'s window would act on `weight`: the
+    /// weight is more than [`WindowChecks::crossing_factor`] outside the
+    /// window, or below the weight floor. False for a bin without a window.
+    #[inline]
+    pub fn crossing_acts(&self, bin: usize, weight: f64) -> bool {
+        match self.bounds_at(bin) {
+            Some((lower, upper)) => {
+                let f = self.checks.crossing_factor;
+                weight > upper * f || weight <= lower / f || weight < self.weight_floor
+            }
+            None => false,
+        }
+    }
+
+    /// The first voxel face, within `max_distance` along the flight from
+    /// `position` in `direction`, where checking the windows (as
+    /// [`Self::checks`] asks: the window of the voxel entered, of the voxel
+    /// left, or both) would act on a particle of `energy` and `weight`. `None`
+    /// when the windows check only at collisions, the energy is outside the
+    /// energy bins, or no face within the distance needs a check.
+    ///
+    /// The walk is the Amanatides-Woo voxel traversal. A position on a face
+    /// belongs to the voxel the flight is heading into, so a flight restarted
+    /// on the face it stopped at does not find that face again.
+    pub fn next_crossing_check(
+        &self,
+        position: [f64; 3],
+        direction: [f64; 3],
+        energy: f64,
+        weight: f64,
+        max_distance: f64,
+    ) -> Option<CrossingCheck> {
+        const PARALLEL: f64 = 1e-14;
+        const ON_FACE: f64 = 1e-9;
+        let c = self.checks;
+        if !c.at_crossings() {
+            return None;
+        }
+        let group = self.group(energy)?;
+        let base = group * self.num_voxels();
+        let ll = self.mesh.lower_left();
+        let ur = self.mesh.upper_right();
+        let shape = self.mesh.shape();
+        let width = self.mesh.width();
+
+        // Where the flight is inside the mesh's box.
+        let (mut t_in, mut t_out) = (0.0f64, f64::INFINITY);
+        for i in 0..3 {
+            if direction[i].abs() < PARALLEL {
+                if position[i] < ll[i] || position[i] > ur[i] {
+                    return None;
+                }
+            } else {
+                let t1 = (ll[i] - position[i]) / direction[i];
+                let t2 = (ur[i] - position[i]) / direction[i];
+                t_in = t_in.max(t1.min(t2));
+                t_out = t_out.min(t1.max(t2));
+            }
+        }
+        if t_in >= t_out || t_out <= 0.0 || t_in >= max_distance {
+            return None;
+        }
+
+        // The voxel at the start of the walk, a face counting toward the
+        // direction of travel.
+        let mut idx = [0usize; 3];
+        for i in 0..3 {
+            let u = (position[i] + direction[i] * t_in - ll[i]) / width[i];
+            let nearest = u.round();
+            let k = if (u - nearest).abs() < ON_FACE {
+                if direction[i] < -PARALLEL {
+                    nearest - 1.0
+                } else {
+                    nearest
+                }
+            } else {
+                u.floor()
+            };
+            idx[i] = (k.max(0.0) as usize).min(shape[i] - 1);
+        }
+        let bin_of = |idx: &[usize; 3]| base + idx[0] + shape[0] * (idx[1] + shape[1] * idx[2]);
+
+        if t_in > ON_FACE {
+            // The flight enters the mesh from outside.
+            let entered = bin_of(&idx);
+            if c.entry && self.crossing_acts(entered, weight) {
+                return Some(CrossingCheck {
+                    distance: t_in,
+                    left: None,
+                    entered: Some(entered),
+                });
+            }
+        }
+
+        let mut t_next = [f64::INFINITY; 3];
+        let mut t_delta = [f64::INFINITY; 3];
+        for i in 0..3 {
+            if direction[i] > PARALLEL {
+                t_next[i] = (ll[i] + (idx[i] + 1) as f64 * width[i] - position[i]) / direction[i];
+                t_delta[i] = width[i] / direction[i];
+            } else if direction[i] < -PARALLEL {
+                t_next[i] = (ll[i] + idx[i] as f64 * width[i] - position[i]) / direction[i];
+                t_delta[i] = -width[i] / direction[i];
+            }
+        }
+        loop {
+            let a = if t_next[0] <= t_next[1] && t_next[0] <= t_next[2] {
+                0
+            } else if t_next[1] <= t_next[2] {
+                1
+            } else {
+                2
+            };
+            let t = t_next[a];
+            if t >= max_distance || !t.is_finite() {
+                return None;
+            }
+            let left = bin_of(&idx);
+            let leaves_mesh = if direction[a] > 0.0 {
+                idx[a] + 1 == shape[a]
+            } else {
+                idx[a] == 0
+            };
+            if leaves_mesh {
+                return (c.exit && self.crossing_acts(left, weight)).then_some(CrossingCheck {
+                    distance: t,
+                    left: Some(left),
+                    entered: None,
+                });
+            }
+            if direction[a] > 0.0 {
+                idx[a] += 1;
+            } else {
+                idx[a] -= 1;
+            }
+            let entered = bin_of(&idx);
+            let exit_acts = c.exit && self.crossing_acts(left, weight);
+            if exit_acts || (c.entry && self.crossing_acts(entered, weight)) {
+                return Some(CrossingCheck {
+                    distance: t,
+                    left: Some(left),
+                    entered: Some(entered),
+                });
+            }
+            t_next[a] += t_delta[a];
+        }
+    }
+
     /// Number of energy groups (`energy_bins.len() - 1`, or 1 when there
     /// is no energy binning).
     pub fn n_groups(&self) -> usize {
@@ -301,6 +538,7 @@ impl WeightWindowBounds {
 
     /// Validate bound-array sizes and parameter ranges.
     pub fn validate(&self) -> Result<(), String> {
+        self.checks.validate()?;
         let n_v = self.num_voxels();
         let n_g = self.n_groups();
         let expected = n_v
@@ -666,6 +904,7 @@ impl WeightWindowGeneratorDeGVR {
             survival_factor: self.survival_factor,
             max_split: self.max_split,
             weight_floor: self.weight_floor,
+            checks: Default::default(),
         }
     }
 
@@ -811,6 +1050,8 @@ struct SavedWindows {
     max_split: u32,
     weight_floor: f64,
     generation: Option<Generation>,
+    #[serde(default)]
+    checks: WindowChecks,
 }
 
 #[cfg(feature = "arrow")]
@@ -829,6 +1070,7 @@ impl WeightWindowBounds {
             max_split: self.max_split,
             weight_floor: self.weight_floor,
             generation: generation.cloned(),
+            checks: self.checks,
         };
         let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
         // The generation's per-bin window errors for these windows, as a
@@ -908,6 +1150,7 @@ impl WeightWindowBounds {
             survival_factor: saved.survival_factor,
             max_split: saved.max_split,
             weight_floor: saved.weight_floor,
+            checks: saved.checks,
         };
         windows.validate()?;
         let mut generation = saved.generation;
@@ -941,6 +1184,7 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 1e-38,
+            checks: Default::default(),
         }
     }
 
@@ -1152,6 +1396,111 @@ mod tests {
             weight_floor: 1e-38,
             auto_energy_groups: false,
         }
+    }
+
+    /// Four voxels along x, windows falling tenfold per voxel.
+    fn falling_row(checks: super::WindowChecks) -> WeightWindowBounds {
+        let lower = vec![0.5, 0.05, 0.005, 0.0005];
+        WeightWindowBounds {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [4.0, 1.0, 1.0], [4, 1, 1]).unwrap(),
+            particle: ParticleType::Neutron,
+            energy_bins: None,
+            upper_bounds: lower.iter().map(|l| l * 5.0).collect(),
+            lower_bounds: lower,
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks,
+        }
+    }
+
+    #[test]
+    fn crossing_checks_find_the_first_face_that_acts() {
+        use super::{CrossingCheck, WindowChecks};
+        let entry = WindowChecks {
+            entry: true,
+            ..Default::default()
+        };
+        let ww = falling_row(entry);
+        let at = |pos: f64, dir: f64, w: f64, max: f64, ww: &WeightWindowBounds| {
+            ww.next_crossing_check([pos, 0.5, 0.5], [dir, 0.0, 0.0], 1e6, w, max)
+        };
+        // Weight 1 is in voxel 0's window and above voxel 1's: the check is at x = 1.
+        assert_eq!(
+            at(0.5, 1.0, 1.0, 10.0, &ww),
+            Some(CrossingCheck {
+                distance: 0.5,
+                left: Some(0),
+                entered: Some(1)
+            })
+        );
+        // Not within the flight.
+        assert_eq!(at(0.5, 1.0, 1.0, 0.4, &ww), None);
+        // Restarted on the face it stopped at, it looks on to the next face.
+        assert_eq!(
+            at(1.0, 1.0, 0.2, 10.0, &ww).map(|c| c.entered),
+            Some(Some(2))
+        );
+        // Collisions only: no crossing checks.
+        assert_eq!(
+            at(0.5, 1.0, 1.0, 10.0, &falling_row(WindowChecks::default())),
+            None
+        );
+        // A crossing factor of 10 lets a weight up to ten times above a window
+        // through: voxel 1 (upper 0.25) passes, voxel 2 (upper 0.025) acts.
+        let lax = falling_row(WindowChecks {
+            entry: true,
+            crossing_factor: 10.0,
+            ..Default::default()
+        });
+        assert_eq!(at(0.5, 1.0, 1.0, 10.0, &lax).map(|c| c.distance), Some(1.5));
+        // Exit checks the voxel left: weight 1 is in voxel 0's window, so the
+        // first exit that acts is leaving voxel 1, at x = 2.
+        let exit = falling_row(WindowChecks {
+            exit: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            at(0.5, 1.0, 1.0, 10.0, &exit),
+            Some(CrossingCheck {
+                distance: 1.5,
+                left: Some(1),
+                entered: Some(2)
+            })
+        );
+        // On a face moving back, the particle is in voxel 0, and leaving the
+        // mesh through x = 0 is an exit from voxel 0 (weight 0.1 is below it).
+        assert_eq!(
+            at(1.0, -1.0, 0.1, 10.0, &exit),
+            Some(CrossingCheck {
+                distance: 1.0,
+                left: Some(0),
+                entered: None
+            })
+        );
+        // Entering the mesh from outside: voxel 0's window holds weight 1, so
+        // the first entry that acts is voxel 1, one voxel further.
+        assert_eq!(
+            at(-1.0, 1.0, 1.0, 10.0, &ww),
+            Some(CrossingCheck {
+                distance: 2.0,
+                left: Some(0),
+                entered: Some(1)
+            })
+        );
+        assert_eq!(
+            at(-1.0, 1.0, 10.0, 10.0, &ww),
+            Some(CrossingCheck {
+                distance: 1.0,
+                left: None,
+                entered: Some(0)
+            })
+        );
+        // A flight that misses the mesh never checks.
+        assert_eq!(
+            ww.next_crossing_check([0.5, 5.0, 0.5], [1.0, 0.0, 0.0], 1e6, 1.0, 10.0),
+            None
+        );
     }
 
     /// The extrapolated error grows about N-fold over the passes' errors, and

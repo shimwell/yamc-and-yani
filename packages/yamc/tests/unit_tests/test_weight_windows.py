@@ -1113,3 +1113,88 @@ def test_given_energy_bins_report_no_fine_groups():
     windows = model.generate_weight_windows(gen, total_particles=2_000, seed=1)
     assert windows.generation["fine_energy_bins"] is None
     assert windows.energy_bins == [1e-5, 1e5, 2e7]
+
+
+def _rod_with_a_void_gap(**ww):
+    """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
+    per 5 cm voxel along it: a neutron crossing the gap has no collision there
+    to check its window."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
+    )
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=20.0, boundary="vacuum")
+    planes = [yamc.Plane(axis="z", offset=z) for z in (10.0, 30.0)]
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(region=cyl.below & z0.above & planes[0].below, material=mat, name="near"),
+        yamc.Cell(region=cyl.below & planes[0].above & planes[1].below, name="gap"),
+        yamc.Cell(region=cyl.below & planes[1].above & z1.below, material=mat, name="far"),
+    ]
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")
+    windows = [yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.3 / 5**i for i in range(8)], **ww)] if ww else []
+    model = yamc.Model(
+        geometry=yamc.Geometry(cells), source=src, tallies=[tally], variance_reduction=windows
+    )
+    return model, tally
+
+
+def test_window_checks_settings():
+    """checks= takes collision, entry and exit; crossing_factor must be at
+    least 1; both are settable and saved with the windows."""
+    w = yamc.WeightWindowBounds(mesh=_mesh(), lower_bounds=[0.1] * 8)
+    assert w.checks == ["collision"] and w.crossing_factor == 1.0
+    w.checks = ["entry", "collision"]
+    assert w.checks == ["collision", "entry"]
+    w.crossing_factor = 4.0
+    loaded = yamc.WeightWindowBounds.from_arrow(w.to_arrow())
+    assert loaded.checks == ["collision", "entry"] and loaded.crossing_factor == 4.0
+    with pytest.raises(ValueError, match="collision"):
+        w.checks = ["sideways"]
+    with pytest.raises(ValueError, match="at least one"):
+        w.checks = []
+    with pytest.raises(ValueError, match="at least 1"):
+        w.crossing_factor = 0.5
+    e = yamc.WeightWindowBounds(mesh=_mesh(), lower_bounds=[0.1] * 8, checks=["exit"], crossing_factor=2.0)
+    assert e.checks == ["exit"] and e.crossing_factor == 2.0
+
+
+@requires_data
+def test_crossing_checks_split_across_a_void_and_stay_unbiased():
+    """Across a void gap, only checks at voxel crossings can split: they do,
+    and the flux beyond the gap agrees with collision-only windows."""
+    plain, _ = _rod_with_a_void_gap(ratio=5.0)
+    entry, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "entry"])
+    exit_, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "exit"])
+    n = 4000
+    runs = {
+        name: m.simulate_transport(total_particles=n, seed=3, weight_window_maps=True)
+        for name, m in (("collision", plain), ("entry", entry), ("exit", exit_))
+    }
+    assert runs["collision"].weight_window_stats["crossing_checks"] == 0
+    for name in ("entry", "exit"):
+        s = runs[name].weight_window_stats
+        assert s["crossing_checks"] > 0, name
+        assert s["crossing_checks"] <= s["checks"]
+        m = runs[name].weight_window_maps["neutron"]
+        assert sum(m["crossing_checks"]) == s["crossing_checks"]
+        # Crossing checks happen in the gap's voxels (z 10 to 30), where
+        # there are no collisions.
+        assert sum(m["crossing_checks"][2:6]) > 0
+    # Beyond the gap the flux agrees, voxel by voxel, within the statistics.
+    a, ae = runs["collision"]["flux"].mean, runs["collision"]["flux"].standard_deviation
+    for name in ("entry", "exit"):
+        b, be = runs[name]["flux"].mean, runs[name]["flux"].standard_deviation
+        for i in range(6, 8):
+            assert abs(a[i] - b[i]) < 4.0 * math.hypot(ae[i], be[i]), (name, i, a[i], b[i])
+
+
+@requires_data
+def test_crossing_checks_need_surface_tracking():
+    model, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "entry"])
+    model.tracking_mode = "hybrid"
+    with pytest.raises(ValueError, match="tracking_mode='surface'"):
+        model.simulate_transport(total_particles=10, seed=1)

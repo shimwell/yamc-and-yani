@@ -1,0 +1,149 @@
+"""Run the weight-window benchmark suite.
+
+    python tools/vr_suite/run.py smoke                      # every case, briefly, analog
+    python tools/vr_suite/run.py generate CASE [...]        # windows, saved under OUT/windows
+    python tools/vr_suite/run.py run CASE ARM --histories N --seeds 1 2 3 4
+
+An arm is ``analog``, or ``ww`` with the case's saved windows, optionally
+followed by ``:option=value`` settings passed to the windows (for example
+``ww:checks=entry``) once the transport supports them. Each run appends one
+JSON line to ``OUT/results.jsonl`` with the detector's mean, relative error,
+transport time and figure of merit per transport second, so arms compare at
+equal seeds and windows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+from pathlib import Path
+
+import cases
+import yamc
+
+OUT = Path(os.environ.get("VR_SUITE_OUT", Path(__file__).resolve().parent / "out"))
+
+
+def _windows_path(case: str, particle: str) -> Path:
+    return OUT / "windows" / f"{case}_{particle}.arrow"
+
+
+def generate(case_name: str, histories: int, threads: int | None, energy_bins) -> None:
+    """Generate DeGVR windows for every particle of the case, once, and save
+    them, so every arm and seed uses the same windows."""
+    case = cases.build(case_name)
+    model = case.make_model([])
+    (OUT / "windows").mkdir(parents=True, exist_ok=True)
+    for particle in case.particles:
+        t0 = time.perf_counter()
+        generator = yamc.WeightWindowGeneratorDeGVR(
+            mesh=case.window_mesh, particle=particle, energy_bins=energy_bins
+        )
+        windows = model.generate_weight_windows(
+            generator, total_particles=histories, seed=12345, threads=threads
+        )
+        windows.to_arrow(str(_windows_path(case_name, particle)))
+        g = windows.generation or {}
+        print(
+            f"{case_name} {particle}: generated in {time.perf_counter() - t0:.1f} s, "
+            f"N={g.get('density_reduction')}, "
+            f"bin errors {g.get('fiducial', {}).get('bin_relative_error')} / "
+            f"{g.get('asymptotic', {}).get('bin_relative_error')}"
+        )
+
+
+def _load_windows(case) -> list:
+    return [
+        yamc.WeightWindowBounds.from_arrow(str(_windows_path(case.name, p))) for p in case.particles
+    ]
+
+
+def run(case_name: str, arm: str, histories: int, seeds, threads: int | None, maps: bool) -> None:
+    case = cases.build(case_name)
+    kind, _, options = arm.partition(":")
+    windows = [] if kind == "analog" else _load_windows(case)
+    settings = dict(o.split("=", 1) for o in options.split(",") if o)
+    for w in windows:
+        if "checks" in settings:
+            w.checks = settings["checks"].split("+")
+        if "crossing_factor" in settings:
+            w.crossing_factor = float(settings["crossing_factor"])
+    model = case.make_model(windows)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for seed in seeds:
+        results = model.simulate_transport(
+            total_particles=histories, seed=seed, threads=threads, weight_window_maps=maps and bool(windows)
+        )
+        r = results[case.tally]
+        mean, rel = r.mean[0], r.relative_error[0]
+        t = results.time_to_error(case.tally, 0.05)
+        secs = t["seconds_per_history"] * histories
+        record = {
+            "case": case_name,
+            "arm": arm,
+            "seed": seed,
+            "histories": histories,
+            "threads": threads,
+            "mean": mean,
+            "relative_error": rel,
+            "transport_secs": secs,
+            "fom": 1.0 / (rel**2 * secs) if rel > 0 else 0.0,
+            "time_to_5pct": t["seconds"],
+            "vov": (r.variance_of_variance or [None])[0],
+            "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
+            "ww": results.weight_window_stats,
+            "when": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        with open(OUT / "results.jsonl", "a") as f:
+            f.write(json.dumps(record, default=str) + "\n")
+        print(
+            f"{case_name} {arm} seed {seed}: {mean:.4e} +/- {rel:.3f}  "
+            f"{secs:.1f} s  FOM {record['fom']:.3g}"
+        )
+
+
+def smoke(threads: int | None) -> None:
+    for name in cases.CASES:
+        case = cases.build(name)
+        model = case.make_model([])
+        t0 = time.perf_counter()
+        results = model.simulate_transport(total_particles=20_000, seed=1, threads=threads)
+        r = results[case.tally]
+        print(
+            f"{name:12s} {r.mean[0]:.3e} +/- {r.relative_error[0]:.3f}  "
+            f"{time.perf_counter() - t0:.1f} s  lost {len(model.lost_particles) if hasattr(model, 'lost_particles') else '?'}"
+        )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("smoke")
+    s.add_argument("--threads", type=int)
+    g = sub.add_parser("generate")
+    g.add_argument("cases", nargs="+")
+    g.add_argument("--histories", type=int, default=200_000)
+    g.add_argument("--threads", type=int)
+    g.add_argument("--energy-bins", default=None, help='"auto" for automatic groups')
+    r = sub.add_parser("run")
+    r.add_argument("case")
+    r.add_argument("arm")
+    r.add_argument("--histories", type=int, required=True)
+    r.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4])
+    r.add_argument("--threads", type=int)
+    r.add_argument("--maps", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "smoke":
+        smoke(a.threads)
+    elif a.cmd == "generate":
+        names = cases.CASES if a.cases == ["all"] else a.cases
+        for name in names:
+            generate(name, a.histories, a.threads, a.energy_bins)
+    else:
+        run(a.case, a.arm, a.histories, a.seeds, a.threads, a.maps)
+
+
+if __name__ == "__main__":
+    main()

@@ -161,6 +161,20 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
 ///     max_split: Maximum copies produced in one split event (default 10).
 ///     weight_floor: Absolute weight below which a particle plays roulette
 ///         with the floor as its survivor weight (default 1e-38).
+///     checks: Where the windows are checked, any of ``"collision"``,
+///         ``"entry"`` (as a particle enters a window voxel, against that
+///         voxel's window) and ``"exit"`` (as it leaves one, against the
+///         window it leaves). Default ``["collision"]``. At collisions only,
+///         a particle crossing several voxels in one flight (a duct, a void,
+///         thin material) keeps the weight of its last collision however far
+///         the windows fall on the way; checks at crossings correct that, at
+///         the cost of stopping the flight at the face. Unbiased either way.
+///         Crossing checks need ``tracking_mode="surface"``.
+///     crossing_factor: At a crossing, act only when the weight is more than
+///         this factor outside the window (default 1: whenever it is
+///         outside). A larger factor leaves small corrections to the next
+///         collision and stops flights only where the windows have moved
+///         far.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "WeightWindowBounds", from_py_object)]
 #[derive(Clone)]
@@ -176,6 +190,34 @@ pub struct PyWeightWindowBounds {
 pub struct WindowGeneration {
     pub report: yamc::model::DeGVRReport,
     pub field: usize,
+}
+
+/// Window checks from the names in `checks` (`None`: collisions only).
+fn window_checks(
+    checks: Option<&[String]>,
+    crossing_factor: f64,
+) -> PyResult<yamc::variance_reduction::WindowChecks> {
+    let mut out = yamc::variance_reduction::WindowChecks {
+        collision: checks.is_none(),
+        entry: false,
+        exit: false,
+        crossing_factor,
+    };
+    for name in checks.unwrap_or_default() {
+        match name.as_str() {
+            "collision" => out.collision = true,
+            "entry" => out.entry = true,
+            "exit" => out.exit = true,
+            other => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "checks takes \"collision\", \"entry\" and \"exit\", got {other:?}"
+                )));
+            }
+        }
+    }
+    out.validate()
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok(out)
 }
 
 /// One pass of a DeGVR generation, for the field a window came from.
@@ -202,7 +244,7 @@ fn degvr_pass_dict<'py>(
 #[pymethods]
 impl PyWeightWindowBounds {
     #[new]
-    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38))]
+    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38, checks=None, crossing_factor=1.0))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -214,6 +256,11 @@ impl PyWeightWindowBounds {
         survival_factor: f64,
         max_split: u32,
         weight_floor: f64,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[typing.Literal[\"collision\", \"entry\", \"exit\"]] | None"
+        ))]
+        checks: Option<Vec<String>>,
+        crossing_factor: f64,
     ) -> PyResult<Self> {
         let particle = match particle {
             "neutron" => ParticleType::Neutron,
@@ -249,6 +296,7 @@ impl PyWeightWindowBounds {
             survival_factor,
             max_split,
             weight_floor,
+            checks: window_checks(checks.as_deref(), crossing_factor)?,
         };
         inner
             .validate()
@@ -382,6 +430,46 @@ impl PyWeightWindowBounds {
     #[getter]
     pub fn weight_floor(&self) -> f64 {
         self.inner.weight_floor
+    }
+
+    /// Where the windows are checked: any of ``"collision"``, ``"entry"`` and
+    /// ``"exit"`` (see the class docstring). Settable, for example on
+    /// generated windows: ``windows.checks = ["collision", "entry"]``.
+    #[getter]
+    pub fn checks(&self) -> Vec<&'static str> {
+        let c = self.inner.checks;
+        [
+            (c.collision, "collision"),
+            (c.entry, "entry"),
+            (c.exit, "exit"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
+    }
+
+    #[setter]
+    pub fn set_checks(&mut self, checks: Vec<String>) -> PyResult<()> {
+        self.inner.checks = window_checks(Some(&checks), self.inner.checks.crossing_factor)?;
+        Ok(())
+    }
+
+    /// At a voxel crossing, the factor the weight must be outside the window
+    /// by before the check acts (1: whenever it is outside). Settable.
+    #[getter]
+    pub fn crossing_factor(&self) -> f64 {
+        self.inner.checks.crossing_factor
+    }
+
+    #[setter]
+    pub fn set_crossing_factor(&mut self, factor: f64) -> PyResult<()> {
+        let mut checks = self.inner.checks;
+        checks.crossing_factor = factor;
+        checks
+            .validate()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        self.inner.checks = checks;
+        Ok(())
     }
 
     /// The mesh the windows are defined on.

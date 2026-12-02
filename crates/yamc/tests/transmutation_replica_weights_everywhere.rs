@@ -117,6 +117,7 @@ fn weight_windows() -> WeightWindowBounds {
         survival_factor: 3.0,
         max_split: 10,
         weight_floor: 1e-38,
+        checks: Default::default(),
     }
 }
 
