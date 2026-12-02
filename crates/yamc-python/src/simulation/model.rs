@@ -1263,7 +1263,7 @@ impl PyModel {
     ///     weight_window_maps: Keep per-voxel maps of what the weight windows
     ///         did, read back from ``results.weight_window_maps`` and written
     ///         beside the windows by ``windows.to_vtkhdf(path, results=...)``.
-    ///         About 100 bytes per window bin (energy group times voxel)
+    ///         About 120 bytes per window bin (energy group times voxel)
     ///         and about 12% more transport time, so off by default. Ignored
     ///         without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
