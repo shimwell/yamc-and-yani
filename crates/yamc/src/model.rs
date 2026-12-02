@@ -16,6 +16,9 @@ use yamc_nuclide::config::ChainUse;
 use yamc_physics::gpu::flat::inelastic_flat::InelasticFlatCache;
 use yamc_physics::util::bank::{ParticleBank, WeightWindowCounts};
 use yamc_source::distribution::mesh::{SourceDomain, DOMAIN_CHECK_TRIES, MAX_DOMAIN_TRIES};
+
+/// Source particles [`Model::check_source_in_geometry`] samples before a run.
+const SOURCE_SITE_CHECKS: usize = 1000;
 use yamc_source::source::{ParticleSource, SourceSelector, SourceSpatialDistribution};
 use yamc_tallies::tally::Tally;
 use yani_transmute::TransmutationTallies;
@@ -1150,6 +1153,85 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    /// Refuse a model whose source puts particles outside every cell, before
+    /// any transport.
+    ///
+    /// A particle born outside the geometry is lost, so a source that misses
+    /// the geometry used to run until `max_lost_particles` was exceeded and
+    /// then stop with a message about vacuum boundaries. This samples
+    /// [`SOURCE_SITE_CHECKS`] source particles by strength, as transport
+    /// does, on a stream of their own (the transport's streams are
+    /// untouched), and refuses the model when more of them land in no cell
+    /// than `max_lost_particles` allows, naming the source, a site and the
+    /// geometry's extent. A run of that many particles would have stopped
+    /// on the same particles.
+    pub(crate) fn check_source_in_geometry(&self) -> Result<(), String> {
+        if self.sources.is_empty() {
+            return Ok(());
+        }
+        let selector = SourceSelector::new(&self.sources);
+        // A mesh geometry counts every point outside its volumes as the
+        // implicit complement, including points beyond its vacuum boundary,
+        // so for a mesh a site outside the box it transports in (its vacuum
+        // box, once `close_mesh_geometry` has added one) is outside too.
+        // `None` for a CSG geometry, whose cells end at its vacuum surfaces.
+        let mesh_box = self.mesh_transport_extent().ok().flatten();
+        let beyond_box =
+            |p: [f64; 3]| mesh_box.is_some_and(|e| (0..3).any(|i| p[i] < e[i] || p[i] > e[i + 3]));
+        let mut rng = FastRng::new(0x5EED_50CE);
+        let mut outside = 0usize;
+        let mut first: Option<(usize, [f64; 3])> = None;
+        for _ in 0..SOURCE_SITE_CHECKS {
+            let n = if self.sources.len() == 1 {
+                0
+            } else {
+                selector.index_for(rng.random() * selector.total())
+            };
+            let particle = self.sample_one(&self.sources[n], &mut rng);
+            let [x, y, z] = particle.position;
+            if beyond_box(particle.position)
+                || self
+                    .geometry
+                    .find_cell_index_along((x, y, z), particle.direction)
+                    .is_none()
+            {
+                outside += 1;
+                first.get_or_insert((n, particle.position));
+            }
+        }
+        let Some((n, [x, y, z])) = first else {
+            return Ok(());
+        };
+        if outside <= self.max_lost_particles {
+            return Ok(());
+        }
+        let bounds = mesh_box.or_else(|| {
+            let bb = self.geometry.bounding_box();
+            let [x0, y0, z0] = bb.lower_left;
+            let [x1, y1, z1] = bb.upper_right;
+            Some([x0, y0, z0, x1, y1, z1]).filter(|e| e.iter().all(|v| v.is_finite()))
+        });
+        let extent = bounds.map_or(String::new(), |e| {
+            format!(
+                ", and the geometry spans x [{:.4}, {:.4}] y [{:.4}, {:.4}] z [{:.4}, {:.4}] cm",
+                e[0], e[3], e[1], e[4], e[2], e[5]
+            )
+        });
+        let which = if self.sources.len() == 1 {
+            String::new()
+        } else {
+            format!(" (from source {n})")
+        };
+        Err(format!(
+            "the source is outside the geometry: {outside} of {SOURCE_SITE_CHECKS} source \
+             particles sampled before transport are born in no cell, the first at \
+             ({x:.4}, {y:.4}, {z:.4}) cm{which}{extent}. A particle born outside the \
+             geometry is lost, and more than max_lost_particles={} lost particles stop the \
+             run. Move the source inside the geometry, or extend the geometry around it.",
+            self.max_lost_particles
+        ))
     }
 
     /// Build the list of MT numbers needed for transport cross section calculation.
@@ -2391,6 +2473,13 @@ impl Model {
         // A whole-model mesh with no vacuum boundary gets a vacuum box, or
         // the run is refused when its implicit complement holds a material.
         self.close_mesh_geometry(is_root)?;
+
+        // After the vacuum box, which is part of the geometry a particle can
+        // be born in. A staged replay or cell-source run does not sample the
+        // model's sources.
+        if replay.is_none() && cell_source.is_none() {
+            self.check_source_in_geometry()?;
+        }
 
         if self.geometry.has_density_factors() {
             if self.tracking_mode == TrackingMode::Surface {

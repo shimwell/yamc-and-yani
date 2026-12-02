@@ -293,6 +293,15 @@ Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` 
 
 If a particle crosses into a region not covered by any cell, or reaches an unbounded cell with no surface ahead of it (a missing vacuum boundary), it is "lost". YAMC prints diagnostics, kills the particle and counts it towards ``max_lost_particles``.
 
+A source that puts particles outside the geometry is caught before transport.
+1,000 source particles are sampled by strength, as the run samples them, and
+when more of them than ``max_lost_particles`` are born in no cell (or, for a
+``MeshGeometry``, outside its vacuum box) the run is refused with a
+``ValueError`` that names the source, a site it missed with and the extent of
+the geometry. The usual cause is a CAD model that is not around the origin,
+where a ``NeutronSource()`` sits by default. Raise ``max_lost_particles`` to run
+anyway when losing those particles is intended.
+
 On a triangulated ``MeshGeometry`` a particle is also lost at a point the mesh cannot place (a stray or flipped facet makes the test rays disagree), and where it leaves a volume through a crack in the volume's surface (see [Mesh geometry](method.md#mesh-geometry)). A defective mesh therefore shows up as particles lost at the defect, rather than as particles carried on as void and leaking out uncounted.
 
 <!-- doctest: skip -->
