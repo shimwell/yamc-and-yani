@@ -41,8 +41,7 @@ const tooltip = document.getElementById('tooltip');
 const status = document.getElementById('status');
 const legend = document.getElementById('legend');
 
-// Color mapping
-let colorIndex = {};
+// Color mapping. A colour picked in the legend is kept in idColors.
 let idColors = {};
 
 function getColor(id, colorBy) {
@@ -53,11 +52,12 @@ function getColor(id, colorBy) {
     idColors[key] = parseColor(CUSTOM_COLORS[id]);
     return idColors[key];
   }
-  // Auto-assign
-  if (colorIndex[key] === undefined) {
-    colorIndex[key] = Object.keys(colorIndex).length;
-  }
-  const hex = DISCRETE_COLORS[colorIndex[key] % DISCRETE_COLORS.length];
+  // From the id alone, so a cell or material keeps its colour from plot to
+  // plot; the PNG export (viewer_html.rs auto_color) uses the same rule.
+  const n = DISCRETE_COLORS.length;
+  const hex = (colorBy !== 'cell' && id === -1)
+    ? VOID_COLOR
+    : DISCRETE_COLORS[(((id - 1) % n) + n) % n];
   idColors[key] = parseColor(hex);
   return idColors[key];
 }
@@ -535,11 +535,6 @@ document.querySelectorAll('input[name="color-by"], input[name="outline"], input[
       updateAxisLabels();
       return;
     }
-    if (inp.name === 'color-by') {
-      // Only reset auto-assignment index; keep idColors so user-picked
-      // colours survive a color-by round-trip.
-      colorIndex = {};
-    }
     if (window._lastGridData) {
       const [pH, pV] = computePixelDims(state.totalPixels, state.widthH, state.widthV);
       renderGrid(window._lastGridData, pH, pV);
@@ -596,7 +591,6 @@ document.getElementById('reset-btn').addEventListener('click', () => {
   document.querySelector('input[name="color-by"][value="'+state.colorBy+'"]').checked = true;
   document.querySelector('input[name="outline"][value="'+state.outline+'"]').checked = true;
   document.querySelector('input[name="units"][value="'+state.units+'"]').checked = true;
-  colorIndex = {};
   idColors = {};
   sampledSnap = { basis: state.basis, originX: state.originX, originY: state.originY, originZ: state.originZ, widthH: state.widthH, widthV: state.widthV, totalPixels: state.totalPixels };
   dirty = false;

@@ -1514,7 +1514,7 @@ impl PyModel {
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
     ///     width: Width of the plot (tuple/list of 2 floats). Defaults to bbox width or (10,10).
-    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 40000.
+    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 400000, a picture about 630 pixels square.
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///     color_by: What to color by - "cell" or "material". Defaults to "cell".
     ///     outline: Add outline around regions - "material", "cell", or None. Defaults to "cell".
@@ -1570,7 +1570,15 @@ impl PyModel {
         let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
         let source = parse_source_kwargs(source_kwargs.as_ref())?;
         let bbox = self.inner.geometry.bounding_box();
-        let params = parse_sample_slice_params(origin, width, resolution, basis, &bbox, py)?;
+        let params = parse_sample_slice_params(
+            origin,
+            width,
+            resolution,
+            basis,
+            &bbox,
+            crate::id_map_helper::PLOT_PIXELS,
+            py,
+        )?;
 
         // Convert geometry depending on backend
         let (geometry_json, geometry_kind, cell_names, material_names) = match &self.inner.geometry
@@ -1760,6 +1768,8 @@ impl PyModel {
             &contour.colors,
             contour.linewidths,
             source_overlay.as_ref(),
+            &cell_names,
+            &material_names,
         )
     }
 
