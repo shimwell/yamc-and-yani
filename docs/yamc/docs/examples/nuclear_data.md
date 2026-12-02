@@ -16,12 +16,14 @@ yamc.neutron_cross_section_data = "endf-b8.1"
 ## Nuclide cross sections
 
 The reactions behind a fusion blanket: tritium production in Li6 and Li7, and
-neutron multiplication by (n,2n) in Be9. ``(n,Xt)`` is every reaction that
-makes a triton (MT 205), so it includes Li7's (n,n't) as well as Li6's (n,t).
+neutron multiplication by (n,2n) in Be9. ``"H3-production"`` is every reaction
+that makes a triton (MT 205, which ENDF calls ``(n,Xt)``), so it includes Li7's
+(n,n't) as well as Li6's (n,t). It is the same name a tritium production tally
+scores, so the curve plotted here is the one a TBR tally folds with the flux.
 
 ```python
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
-for nuclide, reaction in [("Li6", "(n,Xt)"), ("Li7", "(n,Xt)"), ("Be9", "(n,2n)")]:
+for nuclide, reaction in [("Li6", "H3-production"), ("Li7", "H3-production"), ("Be9", "(n,2n)")]:
     xs, energy = yamc.Nuclide(nuclide).microscopic_cross_section(reaction=reaction, temperature="294")
     ax.loglog(energy, xs, label=f"{nuclide} {reaction}")
 ax.set_xlabel("Energy [eV]")
@@ -39,15 +41,12 @@ neutrons above about 2 MeV.
 ## Element cross sections
 
 An element's cross section is its isotopes' cross sections weighted by their
-natural abundances. A material of the element at one atom per barn-cm has a
-macroscopic cross section, in 1/cm, equal to that: the element's cross section
-in barns.
+natural abundances, in barns:
 
 ```python
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
-for element, reaction in [("Li", "(n,Xt)"), ("Pb", "(n,2n)")]:
-    material = yamc.Material(composition={element: 1.0}, density=1.0, density_units="atom/barn-cm")
-    xs, energy = material.macroscopic_cross_section(reaction=reaction)
+for element, reaction in [("Li", "H3-production"), ("Pb", "(n,2n)")]:
+    xs, energy = yamc.Element(element).microscopic_cross_section(reaction=reaction, temperature="294")
     ax.loglog(energy, xs, label=f"{element} {reaction}")
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Cross section [barn]")
@@ -75,7 +74,7 @@ breeders = {
 }
 fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
 for name, material in breeders.items():
-    xs, energy = material.macroscopic_cross_section(reaction="(n,Xt)")
+    xs, energy = material.macroscopic_cross_section(reaction="H3-production")
     ax.loglog(energy, xs, label=name)
 ax.set_xlabel("Energy [eV]")
 ax.set_ylabel("Tritium production [1/cm]")

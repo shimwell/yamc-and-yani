@@ -115,6 +115,14 @@ The ``verbose`` argument on ``Model`` is a list of independent flags selecting w
 
 Any combination is allowed. The default (pass nothing, or ``None``) is ``["eta", "tally", "summary"]``. An empty list ``[]`` prints nothing, not even the end-of-run summary.
 
+On a terminal the progress line is redrawn in place. When stdout is not a terminal (a log file, ``nohup``, CI) lines are appended instead: one per chunk for a run with ``total_particles``, and for a run stopped by ``max_runtime`` or convergence targets, with ``"eta"``, a line at doubling intervals (at most a minute apart) with the time left of the budget and the time the targets are projected to need:
+
+```text
+Progress: 1310720 particles  elapsed 41.0s, convergence targets projected in ~6m 12s, 19m 19s left of max_runtime
+```
+
+The projection scales each target from where it stands now: a relative error or standard deviation falls as one over the square root of the histories, and a variance of the variance as one over the histories.
+
 <!-- doctest: skip -->
 ```python
 # Default output
