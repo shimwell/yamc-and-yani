@@ -12,8 +12,13 @@ use std::collections::HashMap;
 use yamc_materials::Material;
 
 fn iron(temperature: Option<&str>) -> Material {
-    let mut m = Material::new(HashMap::from([("Fe56".to_string(), 1.0)]), "atom", "g/cm3", Some(7.87))
-        .expect("Fe56 material");
+    let mut m = Material::new(
+        HashMap::from([("Fe56".to_string(), 1.0)]),
+        "atom",
+        "g/cm3",
+        Some(7.87),
+    )
+    .expect("Fe56 material");
     if let Some(t) = temperature {
         m.set_temperature(t);
     }
