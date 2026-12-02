@@ -18,3 +18,8 @@ in how the windows are applied. Results go to `$VR_SUITE_OUT/results.jsonl`
 (default `out/`), one line per run with the detector's mean, relative error,
 transport time and figure of merit per transport second. `refs.sh` runs the
 analog references.
+
+On a shared machine, `interleave.py` compares the arms of a case fairly: it
+builds every arm once, cycles the seeds over the arms so changes in load fall
+on all of them alike, and scores each run per CPU second rather than per wall
+second.
