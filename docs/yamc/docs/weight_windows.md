@@ -260,6 +260,38 @@ print(windows.window((0.0, 0.0, 50.0), 1.0e6))  # (lower, upper), or None
 windows.to_vtkhdf("windows.vtkhdf")
 ```
 
+## Where windows are checked
+
+By default a window is checked at collisions. A particle that crosses several
+voxels in one flight, down a duct, across a void or through thin material,
+reaches the last of them with the weight of its last collision, however far
+the windows fell on the way, and nothing beyond is sampled the way the windows
+intend. ``checks`` adds checks as particles cross window voxel faces:
+
+<!-- doctest: skip -->
+```python
+windows.checks = ["collision", "entry"]  # also as a particle enters a voxel
+windows.crossing_factor = 1.0  # act at a face whenever the weight is outside the window
+```
+
+``"entry"`` checks a particle against the window of the voxel it enters,
+``"exit"`` against the window of the voxel it leaves, and ``"collision"`` at
+collisions, in any combination. At a face the flight stops, the window acts,
+and the rest of the flight is sampled afresh: flights are memoryless, so the
+tallies stay unbiased. Stopping flights costs time, so ``crossing_factor``
+(default 1) acts at a face only when the weight is that many times outside the
+window, leaving smaller corrections to the next collision.
+``weight_window_stats["crossing_checks"]`` counts the checks made at faces.
+Crossing checks need ``tracking_mode="surface"``, the default; delta tracking
+has no flight from face to face to stop at, so a model using it is refused.
+
+A run with ``weight_window_maps=True`` and collision checks only counts, per
+voxel, ``unchecked_heavy_crossings``: faces a particle crossed more than
+``max_split`` times above the window with no check there.
+``results.diagnose()`` reports them, and a tally whose bins look under-sampled
+(``tally_undersampled``), which is how a duct's heavy, rare contributions
+show.
+
 ## Checks before a run
 
 Windows that cannot work as set are caught before any transport. A bound that
@@ -397,9 +429,13 @@ run, come first, then those from what the windows did:
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
 | ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, windows checked between collisions |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
+| ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | ``checks=["collision", "entry"]`` |
+| ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |
 
-The last two come only from a run with ``weight_window_maps=True``, and a
-run without maps points at them in its ``suggest``.
+``arrive_too_heavy``, ``arrive_too_light`` and ``unchecked_heavy_crossings``
+come only from a run with ``weight_window_maps=True``, and a run without maps
+points at them in its ``suggest``. A ``tally_undersampled`` finding names its
+tally in ``tally``, and its ``bins`` index that tally's ``mean``.
 
 ## Judging windows
 

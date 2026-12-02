@@ -8754,6 +8754,9 @@ class TransportResults:
           printed it) or ``"info"`` (worth knowing; nothing need change);
         - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
           the windows together;
+        - ``tally``: the tally it is about (its name, ``"id N"`` or
+          ``"tally N"``), or ``None``; its ``bins`` then index the tally's
+          ``mean``;
         - ``message`` and ``suggest``: what was found and what to change;
         - ``values``: the numbers behind it, by name;
         - ``bins``: the window bins it applies to, worst first, as flat indices
@@ -8765,9 +8768,14 @@ class TransportResults:
         ``weight_floor_roulettes``, ``windows_never_acted``,
         ``no_window_collisions``, ``splits_capped`` and
         ``mesh_short_of_geometry``, and, from a run with
-        ``weight_window_maps=True``, ``arrive_too_heavy`` and
-        ``arrive_too_light``, which say where. An empty list for a run without
-        windows, and for combined, reloaded or transmutation-step results.
+        ``weight_window_maps=True``, ``arrive_too_heavy``, ``arrive_too_light``
+        and ``unchecked_heavy_crossings``, which say where. Last,
+        ``tally_undersampled`` for each tally whose scored bins show signs of
+        under-sampling (a variance of the variance above 0.10, or a large-score
+        tail slope below 3): a few large scores carry them, and their means can
+        sit well below the truth however small their errors look. An empty list
+        for a run without windows, and for combined, reloaded or
+        transmutation-step results.
         """
     def combine(self, *others: typing.Any) -> TransportResults:
         r"""

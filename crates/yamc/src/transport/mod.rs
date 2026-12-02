@@ -703,6 +703,7 @@ pub(crate) fn transport_particle<T: Tracker>(
             if dist_surface < dist_collision
                 && (dist_surface <= dist_crossing || crossing_on_surface)
             {
+                count_unchecked_crossings(ctx, particle, dist_surface);
                 if verify_crossing(ctx, particle, cell_index, dist_surface) {
                     continue;
                 }
@@ -766,6 +767,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 // A window check at a voxel face, before the collision: fly to
                 // the face, check, and sample the rest of the flight afresh
                 // from there on the next step (flights are memoryless).
+                count_unchecked_crossings(ctx, particle, dist_crossing);
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_crossing)
                 });
@@ -796,6 +798,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                     tracker,
                 );
             } else {
+                count_unchecked_crossings(ctx, particle, dist_collision);
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_collision)
                 });
@@ -1921,6 +1924,54 @@ pub(crate) fn next_crossing_check(
         max_distance,
     )
     .map(|check| (index, check))
+}
+
+/// With weight-window maps on, count the window faces this flight crosses,
+/// within `distance`, into a voxel whose window the particle is more than
+/// `max_split` times above, where no check is made: the windows check only
+/// at collisions there, or their crossing factor lets the weight through.
+#[inline]
+pub(crate) fn count_unchecked_crossings(
+    ctx: &TransportCtx,
+    particle: &yamc_particle::particle::Particle,
+    distance: f64,
+) {
+    let Some(maps) = ctx.ww_maps else {
+        return;
+    };
+    let Some(index) = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)
+    else {
+        return;
+    };
+    let ww = ctx.weight_windows[index];
+    let limit = ww.max_split as f64;
+    if ww.checks.entry && ww.checks.crossing_factor <= limit {
+        // Entry checks act on every such crossing.
+        return;
+    }
+    let Some(map) = maps.get(index) else {
+        return;
+    };
+    let w = particle.weight;
+    ww.walk_faces(
+        particle.position,
+        particle.direction,
+        particle.energy,
+        distance,
+        |face| {
+            if let Some(bin) = face.entered
+                && ww
+                    .bounds_at(bin)
+                    .is_some_and(|(_, upper)| w > upper * limit)
+            {
+                map.add(crate::ww_maps::MapField::UncheckedHeavyCrossings, bin, 1);
+            }
+            true
+        },
+    );
 }
 
 /// Apply the window checks a voxel crossing asks for, the particle now at

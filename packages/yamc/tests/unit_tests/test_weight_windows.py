@@ -1115,10 +1115,11 @@ def test_given_energy_bins_report_no_fine_groups():
     assert windows.energy_bins == [1e-5, 1e5, 2e7]
 
 
-def _rod_with_a_void_gap(**ww):
+def _rod_with_a_void_gap(far_tally=False, **ww):
     """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
     per 5 cm voxel along it: a neutron crossing the gap has no collision there
-    to check its window."""
+    to check its window. ``far_tally`` adds a flux tally ``"far"`` on the rod
+    beyond the gap."""
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
     )
@@ -1135,9 +1136,12 @@ def _rod_with_a_void_gap(**ww):
     ]
     src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
     tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")
+    tallies = [tally]
+    if far_tally:
+        tallies.append(yamc.Tally(scores=["flux"], cells=cells[2], name="far", particle="neutron"))
     windows = [yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.3 / 5**i for i in range(8)], **ww)] if ww else []
     model = yamc.Model(
-        geometry=yamc.Geometry(cells), source=src, tallies=[tally], variance_reduction=windows
+        geometry=yamc.Geometry(cells), source=src, tallies=tallies, variance_reduction=windows
     )
     return model, tally
 
@@ -1198,3 +1202,4 @@ def test_crossing_checks_need_surface_tracking():
     model.tracking_mode = "hybrid"
     with pytest.raises(ValueError, match="tracking_mode='surface'"):
         model.simulate_transport(total_particles=10, seed=1)
+

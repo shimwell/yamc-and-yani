@@ -309,10 +309,6 @@ impl WeightWindowBounds {
     /// left, or both) would act on a particle of `energy` and `weight`. `None`
     /// when the windows check only at collisions, the energy is outside the
     /// energy bins, or no face within the distance needs a check.
-    ///
-    /// The walk is the Amanatides-Woo voxel traversal. A position on a face
-    /// belongs to the voxel the flight is heading into, so a flight restarted
-    /// on the face it stopped at does not find that face again.
     pub fn next_crossing_check(
         &self,
         position: [f64; 3],
@@ -321,13 +317,46 @@ impl WeightWindowBounds {
         weight: f64,
         max_distance: f64,
     ) -> Option<CrossingCheck> {
-        const PARALLEL: f64 = 1e-14;
-        const ON_FACE: f64 = 1e-9;
         let c = self.checks;
         if !c.at_crossings() {
             return None;
         }
-        let group = self.group(energy)?;
+        let mut found = None;
+        self.walk_faces(position, direction, energy, max_distance, |face| {
+            let exit_acts = c.exit && face.left.is_some_and(|b| self.crossing_acts(b, weight));
+            let entry_acts = c.entry && face.entered.is_some_and(|b| self.crossing_acts(b, weight));
+            if exit_acts || entry_acts {
+                found = Some(face);
+                false
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    /// Visit, in order, every window-voxel face a flight crosses within
+    /// `max_distance` of `position` in `direction`, for a particle of
+    /// `energy`: entering the mesh, between voxels, and leaving it. `visit`
+    /// returns whether to go on. Nothing is visited when the energy is outside
+    /// the energy bins or the flight misses the mesh.
+    ///
+    /// The walk is the Amanatides-Woo voxel traversal. A position on a face
+    /// belongs to the voxel the flight is heading into, so a flight restarted
+    /// on the face it stopped at does not find that face again.
+    pub fn walk_faces(
+        &self,
+        position: [f64; 3],
+        direction: [f64; 3],
+        energy: f64,
+        max_distance: f64,
+        mut visit: impl FnMut(CrossingCheck) -> bool,
+    ) {
+        const PARALLEL: f64 = 1e-14;
+        const ON_FACE: f64 = 1e-9;
+        let Some(group) = self.group(energy) else {
+            return;
+        };
         let base = group * self.num_voxels();
         let ll = self.mesh.lower_left();
         let ur = self.mesh.upper_right();
@@ -339,7 +368,7 @@ impl WeightWindowBounds {
         for i in 0..3 {
             if direction[i].abs() < PARALLEL {
                 if position[i] < ll[i] || position[i] > ur[i] {
-                    return None;
+                    return;
                 }
             } else {
                 let t1 = (ll[i] - position[i]) / direction[i];
@@ -349,7 +378,7 @@ impl WeightWindowBounds {
             }
         }
         if t_in >= t_out || t_out <= 0.0 || t_in >= max_distance {
-            return None;
+            return;
         }
 
         // The voxel at the start of the walk, a face counting toward the
@@ -371,16 +400,14 @@ impl WeightWindowBounds {
         }
         let bin_of = |idx: &[usize; 3]| base + idx[0] + shape[0] * (idx[1] + shape[1] * idx[2]);
 
-        if t_in > ON_FACE {
-            // The flight enters the mesh from outside.
-            let entered = bin_of(&idx);
-            if c.entry && self.crossing_acts(entered, weight) {
-                return Some(CrossingCheck {
-                    distance: t_in,
-                    left: None,
-                    entered: Some(entered),
-                });
-            }
+        if t_in > ON_FACE
+            && !visit(CrossingCheck {
+                distance: t_in,
+                left: None,
+                entered: Some(bin_of(&idx)),
+            })
+        {
+            return;
         }
 
         let mut t_next = [f64::INFINITY; 3];
@@ -404,7 +431,7 @@ impl WeightWindowBounds {
             };
             let t = t_next[a];
             if t >= max_distance || !t.is_finite() {
-                return None;
+                return;
             }
             let left = bin_of(&idx);
             let leaves_mesh = if direction[a] > 0.0 {
@@ -413,25 +440,24 @@ impl WeightWindowBounds {
                 idx[a] == 0
             };
             if leaves_mesh {
-                return (c.exit && self.crossing_acts(left, weight)).then_some(CrossingCheck {
+                visit(CrossingCheck {
                     distance: t,
                     left: Some(left),
                     entered: None,
                 });
+                return;
             }
             if direction[a] > 0.0 {
                 idx[a] += 1;
             } else {
                 idx[a] -= 1;
             }
-            let entered = bin_of(&idx);
-            let exit_acts = c.exit && self.crossing_acts(left, weight);
-            if exit_acts || (c.entry && self.crossing_acts(entered, weight)) {
-                return Some(CrossingCheck {
-                    distance: t,
-                    left: Some(left),
-                    entered: Some(entered),
-                });
+            if !visit(CrossingCheck {
+                distance: t,
+                left: Some(left),
+                entered: Some(bin_of(&idx)),
+            }) {
+                return;
             }
             t_next[a] += t_delta[a];
         }

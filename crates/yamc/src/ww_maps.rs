@@ -48,6 +48,12 @@ pub enum MapField {
     /// Checks made as a particle crossed a voxel face (a subset of `Checks`),
     /// when the windows check at crossings.
     CrossingChecks,
+    /// Faces a particle crossed into this voxel more than `max_split` times
+    /// above its window with no check there: between collisions, when the
+    /// windows do not check at crossings (or their crossing factor lets the
+    /// weight through). Through a duct or a void, the voxels that see these
+    /// and few checks are where heavy particles pass uncorrected.
+    UncheckedHeavyCrossings,
     /// Collisions in a voxel that has no window (a negative lower bound).
     /// Collisions outside the mesh or the energy binning have no bin, so only
     /// the run's `no_window` total counts them.
@@ -55,7 +61,7 @@ pub enum MapField {
 }
 
 /// Every counter, in storage order, with the name it is reported under.
-pub const MAP_FIELDS: [(MapField, &str); 12] = [
+pub const MAP_FIELDS: [(MapField, &str); 13] = [
     (MapField::Checks, "checks"),
     (MapField::InWindow, "in_window"),
     (MapField::AboveWindow, "above_window"),
@@ -67,6 +73,10 @@ pub const MAP_FIELDS: [(MapField, &str); 12] = [
     (MapField::WeightFloorEvents, "weight_floor_events"),
     (MapField::SplitsCutShort, "splits_cut_short"),
     (MapField::CrossingChecks, "crossing_checks"),
+    (
+        MapField::UncheckedHeavyCrossings,
+        "unchecked_heavy_crossings",
+    ),
     (MapField::NoWindow, "no_window"),
 ];
 

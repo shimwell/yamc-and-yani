@@ -26,13 +26,15 @@ import yamc
 OUT = Path(os.environ.get("VR_SUITE_OUT", Path(__file__).resolve().parent / "out"))
 
 
-def _windows_path(case: str, particle: str) -> Path:
-    return OUT / "windows" / f"{case}_{particle}.arrow"
+def _windows_path(case: str, particle: str, tag: str = "") -> Path:
+    return OUT / "windows" / f"{case}{tag}_{particle}.arrow"
 
 
 def generate(case_name: str, histories: int, threads: int | None, energy_bins) -> None:
     """Generate DeGVR windows for every particle of the case, once, and save
-    them, so every arm and seed uses the same windows."""
+    them, so every arm and seed uses the same windows. Windows with
+    ``energy_bins="auto"`` are saved under their own name (arm ``wwe``)."""
+    tag = "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
     model = case.make_model([])
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
@@ -44,7 +46,7 @@ def generate(case_name: str, histories: int, threads: int | None, energy_bins) -
         windows = model.generate_weight_windows(
             generator, total_particles=histories, seed=12345, threads=threads
         )
-        windows.to_arrow(str(_windows_path(case_name, particle)))
+        windows.to_arrow(str(_windows_path(case_name, particle, tag)))
         g = windows.generation or {}
         print(
             f"{case_name} {particle}: generated in {time.perf_counter() - t0:.1f} s, "
@@ -54,16 +56,30 @@ def generate(case_name: str, histories: int, threads: int | None, energy_bins) -
         )
 
 
-def _load_windows(case) -> list:
+def _load_windows(case, tag: str = "") -> list:
     return [
-        yamc.WeightWindowBounds.from_arrow(str(_windows_path(case.name, p))) for p in case.particles
+        yamc.WeightWindowBounds.from_arrow(str(_windows_path(case.name, p, tag)))
+        for p in case.particles
+        if _windows_path(case.name, p, tag).exists()
     ]
 
 
-def run(case_name: str, arm: str, histories: int, seeds, threads: int | None, maps: bool) -> None:
+def run(
+    case_name: str,
+    arm: str,
+    histories: int | None,
+    seeds,
+    threads: int | None,
+    maps: bool,
+    seconds: float | None = None,
+) -> None:
+    """Run ``arm`` of the case once per seed, for ``histories`` or for
+    ``seconds`` of wall time."""
     case = cases.build(case_name)
     kind, _, options = arm.partition(":")
-    windows = [] if kind == "analog" else _load_windows(case)
+    windows = {"analog": [], "ww": None, "wwe": None}[kind]
+    if windows is None:
+        windows = _load_windows(case, "_auto" if kind == "wwe" else "")
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:
         if "checks" in settings:
@@ -74,17 +90,22 @@ def run(case_name: str, arm: str, histories: int, seeds, threads: int | None, ma
     OUT.mkdir(parents=True, exist_ok=True)
     for seed in seeds:
         results = model.simulate_transport(
-            total_particles=histories, seed=seed, threads=threads, weight_window_maps=maps and bool(windows)
+            total_particles=histories,
+            max_runtime=seconds,
+            seed=seed,
+            threads=threads,
+            weight_window_maps=maps and bool(windows),
         )
         r = results[case.tally]
         mean, rel = r.mean[0], r.relative_error[0]
+        n = r.n_histories
         t = results.time_to_error(case.tally, 0.05)
-        secs = t["seconds_per_history"] * histories
+        secs = t["seconds_per_history"] * n
         record = {
             "case": case_name,
             "arm": arm,
             "seed": seed,
-            "histories": histories,
+            "histories": n,
             "threads": threads,
             "mean": mean,
             "relative_error": rel,
@@ -94,6 +115,7 @@ def run(case_name: str, arm: str, histories: int, seeds, threads: int | None, ma
             "vov": (r.variance_of_variance or [None])[0],
             "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
             "ww": results.weight_window_stats,
+            "findings": [f["code"] for f in results.diagnose()],
             "when": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
         with open(OUT / "results.jsonl", "a") as f:
@@ -130,7 +152,8 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("case")
     r.add_argument("arm")
-    r.add_argument("--histories", type=int, required=True)
+    r.add_argument("--histories", type=int)
+    r.add_argument("--seconds", type=float, help="wall time per run instead of --histories")
     r.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4])
     r.add_argument("--threads", type=int)
     r.add_argument("--maps", action="store_true")
@@ -142,7 +165,9 @@ def main() -> None:
         for name in names:
             generate(name, a.histories, a.threads, a.energy_bins)
     else:
-        run(a.case, a.arm, a.histories, a.seeds, a.threads, a.maps)
+        if (a.histories is None) == (a.seconds is None):
+            ap.error("give one of --histories and --seconds")
+        run(a.case, a.arm, a.histories, a.seeds, a.threads, a.maps, a.seconds)
 
 
 if __name__ == "__main__":
