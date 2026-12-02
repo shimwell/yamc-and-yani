@@ -16,13 +16,22 @@ from pathlib import Path
 
 
 def pooled(runs):
-    """Inverse-variance pooled mean and its standard error, over runs that
-    scored."""
-    scored = [r for r in runs if r["mean"] > 0 and r["relative_error"] > 0]
-    if not scored:
+    """The mean over runs of equal effort, and its standard error from their
+    scatter (from the runs' own errors when there is one run).
+
+    Not inverse-variance weighting: a run that under-samples a heavy tail
+    reads low and reports a small variance with it, so weighting by the
+    variance would pull the pooled mean down with it.
+    """
+    means = [r["mean"] for r in runs]
+    n = len(means)
+    if n == 0:
         return 0.0, float("inf")
-    w = [1.0 / (r["mean"] * r["relative_error"]) ** 2 for r in scored]
-    return sum(wi * r["mean"] for wi, r in zip(w, scored)) / sum(w), 1.0 / math.sqrt(sum(w))
+    m = sum(means) / n
+    if n == 1:
+        return m, runs[0]["mean"] * runs[0]["relative_error"]
+    var = sum((x - m) ** 2 for x in means) / (n - 1)
+    return m, math.sqrt(var / n)
 
 
 def main() -> None:
