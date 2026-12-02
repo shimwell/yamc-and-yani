@@ -254,15 +254,25 @@ The interactive plot renders in Jupyter notebooks and can be saved as HTML (with
 
 <!-- doctest: skip -->
 ```python
-plot = geometry.plot(basis="xz", color_by="material", outline="cell", resolution=400000)
+plot = geometry.plot(basis="xz", color_by="material", outline="cell")
 plot.to_html("geometry.html")   # interactive HTML
 plot.to_png("geometry.png")     # static image
 png = plot.to_png()             # or the bytes, with no file
 
 # Also works on individual cells and regions
-plot = cell.plot(basis="xz", resolution=400000)
-plot = region.plot(basis="xz", resolution=400000)
+plot = cell.plot(basis="xz")
+plot = region.plot(basis="xz")
 ```
+
+``resolution`` is the slice's pixel budget, 400,000 by default (about 630
+pixels square), or an explicit ``(h, v)``. ``color_by="material"`` gives every
+cell of a material the material's colour, whether the cell is CSG or a mesh
+volume of a CAD fill; ``"cell"`` (the default) gives each cell its own. A
+colour comes from the id alone, so a material or cell has the same colour in
+every plot, and void is light grey. ``colors={id: "#rrggbb"}`` overrides it.
+The PNG has a legend beside the slice naming each material or cell shown (by
+its ``name``, or ``Material 3`` / ``Cell 3`` without one); the interactive
+viewer has the same legend, where a click on a swatch changes the colour.
 
 The geometry viewer below is rendered live when the docs are built (drag to pan, scroll to zoom):
 

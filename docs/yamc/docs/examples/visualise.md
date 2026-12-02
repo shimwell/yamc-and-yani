@@ -58,12 +58,12 @@ model = yamc.Model(geometry=geometry, source=source)
 ## 2D slice of a CSG geometry
 
 ``plot`` slices the geometry on a plane and colours it by cell or by
-material. In a Jupyter notebook the plot is interactive (pan, zoom, move the
+material, each with the same colour in every plot and named in the legend. In a Jupyter notebook the plot is interactive (pan, zoom, move the
 slice); ``to_html`` saves that viewer and ``to_png`` a picture.
 
 ```python
 for color_by in ("cell", "material"):
-    plot = geometry.plot(basis="xz", width=(2800.0, 1400.0), color_by=color_by, resolution=300_000)
+    plot = geometry.plot(basis="xz", width=(2800.0, 1400.0), color_by=color_by)
     plot.to_png(f"tokamak_by_{color_by}.png")
 ```
 
@@ -93,7 +93,7 @@ assembly.add(target, name="target")
 cassette = yamc.MeshGeometry.from_cadquery(
     assembly, materials={"cassette": steel, "target": tungsten}
 )
-cassette.plot(basis="xz", resolution=200_000).to_png("cassette.png")
+cassette.plot(basis="xz", color_by="material").to_png("cassette.png")
 
 # a lower port through the wall layers, under the plasma, with the cassette in it
 port = yamc.Cylinder(axis="z", x0=830.0, radius=130.0)
@@ -110,7 +110,7 @@ hybrid = yamc.Geometry(
         yamc.Cell(region=vessel_back.above & ~in_port & world.below),
     ]
 )
-hybrid.plot(basis="xz", origin=(830.0, 0.0, -500.0), width=(800.0, 600.0), resolution=300_000).to_png(
+hybrid.plot(basis="xz", origin=(830.0, 0.0, -500.0), width=(800.0, 600.0), color_by="material").to_png(
     "hybrid_cassette.png"
 )
 ```
@@ -128,7 +128,6 @@ plane are drawn.
 ```python
 model.plot(
     basis="xz", width=(2800.0, 1400.0), color_by="material", n_samples=200_000, plane_tolerance=20.0,
-    resolution=300_000,
 ).to_png("tokamak_with_source.png")
 ```
 
