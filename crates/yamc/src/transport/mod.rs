@@ -762,8 +762,11 @@ pub(crate) fn transport_particle<T: Tracker>(
                         tracker,
                     );
                 }
-            } else if let Some((index, check)) = crossing.filter(|_| dist_crossing < dist_collision)
+            } else if let Some((index, check)) =
+                crossing.filter(|_| dist_crossing < dist_collision && !crossing_on_surface)
             {
+                // (A face on a surface the collision comes before is left for
+                // a later flight: stopping on the surface would lose it.)
                 // A window check at a voxel face, before the collision: fly to
                 // the face, check, and sample the rest of the flight afresh
                 // from there on the next step (flights are memoryless).
