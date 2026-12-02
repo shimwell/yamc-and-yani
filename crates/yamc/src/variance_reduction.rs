@@ -405,9 +405,127 @@ pub struct WeightWindowGeneratorDeGVR {
     /// Absolute weight floor of the generated windows. Default 1e-38.
     #[serde(default = "default_weight_floor")]
     pub weight_floor: f64,
+    /// Choose the energy groups during generation instead of taking
+    /// `energy_bins` (which must then be `None`). Both passes score each
+    /// particle's flux in [`Self::fine_energy_bins`]; after the extrapolation,
+    /// adjacent groups whose windows agree within `ratio` everywhere are
+    /// merged ([`Self::merge_energy_groups`]), and the returned windows use
+    /// the merged groups, which can differ per particle.
+    #[serde(default)]
+    pub auto_energy_groups: bool,
 }
 
+/// Fine groups per decade the fiducial pass of an automatic grouping scores.
+pub const AUTO_GROUPS_PER_DECADE: usize = 2;
+
+/// A fine group's flux in a voxel takes part in merging only below this
+/// relative error: one that few histories reached says nothing about the
+/// window's shape, and its noise would keep apart groups that agree.
+pub const AUTO_GROUPS_MAX_RELATIVE_ERROR: f64 = 0.25;
+
 impl WeightWindowGeneratorDeGVR {
+    /// The fine energy groups (eV) an automatic grouping scores `particle`'s
+    /// fiducial flux in: [`AUTO_GROUPS_PER_DECADE`] log-spaced groups per
+    /// decade from 1e-5 eV (neutrons) or 1 eV (photons) up to 1 GeV, so every
+    /// energy a particle can have falls in a group, as a window has no bound
+    /// outside its groups. Groups nothing reaches are merged away.
+    pub fn fine_energy_bins(particle: ParticleType) -> Vec<f64> {
+        let low_decade: i32 = match particle {
+            ParticleType::Neutron => -5,
+            ParticleType::Photon => 0,
+        };
+        let high_decade: i32 = 9;
+        let per = AUTO_GROUPS_PER_DECADE as i32;
+        (low_decade * per..=high_decade * per)
+            .map(|k| 10f64.powf(f64::from(k) / f64::from(per)))
+            .collect()
+    }
+
+    /// This generator with explicit `energy_bins` and no automatic grouping.
+    pub fn with_energy_bins(&self, energy_bins: Option<Vec<f64>>) -> Self {
+        Self {
+            energy_bins,
+            auto_energy_groups: false,
+            ..self.clone()
+        }
+    }
+
+    /// Merge adjacent groups of a fine flux field, returning the edges of the
+    /// merged groups (always starting at `bins[0]` and ending at the last
+    /// edge, so the merged groups cover what the fine ones did).
+    ///
+    /// `flux` and `relative_error` are flat over (group, voxel) for the
+    /// groups `bins` edges. [`Self::build_bounds`] normalises each group to its
+    /// peak, so a group's window shape is its flux over its peak flux. Groups
+    /// are joined from the lowest energy up while, in every voxel, the largest
+    /// and smallest normalised flux of the joined groups are within `ratio`
+    /// of each other: one window for them all is then within a window width
+    /// of each group's own. Only fluxes with a relative error below
+    /// [`AUTO_GROUPS_MAX_RELATIVE_ERROR`] take part, and a group with no such
+    /// flux joins its neighbours.
+    pub fn merge_energy_groups(
+        &self,
+        bins: &[f64],
+        flux: &[f64],
+        relative_error: &[f64],
+    ) -> Vec<f64> {
+        let nv = self.mesh.num_voxels();
+        let ng = bins.len().saturating_sub(1);
+        let mut edges = vec![bins[0]];
+        let mut lo = vec![f64::INFINITY; nv];
+        let mut hi = vec![0.0_f64; nv];
+        for (g, &edge) in bins.iter().enumerate().take(ng) {
+            let base = g * nv;
+            let reliable = |v: usize| {
+                let f = flux[base + v];
+                let r = relative_error[base + v];
+                f > 0.0 && f.is_finite() && r.is_finite() && r < AUTO_GROUPS_MAX_RELATIVE_ERROR
+            };
+            let peak = (0..nv)
+                .filter(|&v| reliable(v))
+                .map(|v| flux[base + v])
+                .fold(0.0_f64, f64::max);
+            if peak <= 0.0 {
+                continue;
+            }
+            let shape = |v: usize| flux[base + v] / peak;
+            let fits = (0..nv).all(|v| {
+                !reliable(v)
+                    || hi[v] == 0.0
+                    || hi[v].max(shape(v)) <= self.ratio * lo[v].min(shape(v))
+            });
+            if !fits {
+                edges.push(edge);
+                lo.fill(f64::INFINITY);
+                hi.fill(0.0);
+            }
+            for v in (0..nv).filter(|&v| reliable(v)) {
+                lo[v] = lo[v].min(shape(v));
+                hi[v] = hi[v].max(shape(v));
+            }
+        }
+        edges.push(bins[ng]);
+        edges
+    }
+
+    /// Sum a fine flux field (flat over (group, voxel) for the groups `bins`
+    /// edges) into the groups `merged` edges, which must be a subset of
+    /// `bins` with the same end points.
+    pub fn collapse_groups(&self, bins: &[f64], flux: &[f64], merged: &[f64]) -> Vec<f64> {
+        let nv = self.mesh.num_voxels();
+        let mut out = vec![0.0; (merged.len() - 1) * nv];
+        let mut m = 0;
+        for g in 0..bins.len() - 1 {
+            while m + 2 < merged.len() && bins[g] >= merged[m + 1] {
+                m += 1;
+            }
+            for v in 0..nv {
+                out[m * nv + v] += flux[g * nv + v];
+            }
+        }
+        out
+    }
+
     /// Number of energy groups (`energy_bins.len() - 1`, or 1 when there is
     /// no energy binning).
     pub fn n_groups(&self) -> usize {
@@ -478,6 +596,12 @@ impl WeightWindowGeneratorDeGVR {
             ));
         }
         if let Some(bins) = &self.energy_bins {
+            if self.auto_energy_groups {
+                return Err(
+                    "energy_bins='auto' chooses the groups, so no group edges can be given too"
+                        .to_string(),
+                );
+            }
             if bins.len() < 2 {
                 return Err("energy_bins requires at least 2 edges".to_string());
             }
@@ -697,7 +821,7 @@ impl WeightWindowBounds {
 
 #[cfg(test)]
 mod tests {
-    use super::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
+    use super::{WeightWindowBounds, WeightWindowGeneratorDeGVR, AUTO_GROUPS_PER_DECADE};
     use yamc_particle::ParticleType;
     use yamc_tallies::RegularRectangularMesh;
 
@@ -844,6 +968,76 @@ mod tests {
         assert_eq!(w.window([0.5, 0.5, 0.5], 3e6), None);
     }
 
+    #[test]
+    fn fine_energy_bins_cover_every_energy_at_two_per_decade() {
+        let neutron = WeightWindowGeneratorDeGVR::fine_energy_bins(ParticleType::Neutron);
+        assert_eq!(neutron.len(), 14 * AUTO_GROUPS_PER_DECADE + 1);
+        assert!(
+            (neutron[0] - 1e-5).abs() < 1e-18 && (neutron[neutron.len() - 1] - 1e9).abs() < 1e-3
+        );
+        assert!(neutron.windows(2).all(|w| w[1] > w[0]));
+        let photon = WeightWindowGeneratorDeGVR::fine_energy_bins(ParticleType::Photon);
+        assert_eq!(photon.len(), 9 * AUTO_GROUPS_PER_DECADE + 1);
+        assert!((photon[0] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn groups_merge_while_their_windows_agree_within_the_ratio() {
+        // Four voxels, five groups. Groups 0 and 1 have one shape; group 2 is
+        // 2.5x off it in voxel 2, still within ratio 5 of 0 and 1 together;
+        // group 3 falls 50x faster, so it starts a new group; group 4 scored
+        // nothing and joins it.
+        let generator = degvr(3.0, 5.0, 4.0);
+        let bins = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        #[rustfmt::skip]
+        let flux = [
+            8.0, 4.0, 2.0, 1.0,
+            4.0, 2.0, 1.0, 0.5,
+            8.0, 4.0, 5.0, 1.0,
+            8.0, 4.0, 0.04, 0.02,
+            0.0, 0.0, 0.0, 0.0,
+        ];
+        let rel = [0.05; 20];
+        let merged = generator.merge_energy_groups(&bins, &flux, &rel);
+        assert_eq!(merged, [1.0, 4.0, 6.0]);
+        let collapsed = generator.collapse_groups(&bins, &flux, &merged);
+        assert_eq!(collapsed, [20.0, 10.0, 8.0, 2.5, 8.0, 4.0, 0.04, 0.02]);
+        // A stricter ratio splits group 2 off too; groups 0 and 1 have the
+        // same shape, so they still merge.
+        assert_eq!(
+            degvr(3.0, 1.5, 4.0).merge_energy_groups(&bins, &flux, &rel),
+            [1.0, 3.0, 4.0, 6.0]
+        );
+    }
+
+    #[test]
+    fn noisy_fluxes_do_not_keep_groups_apart() {
+        // Group 1 disagrees only in a voxel few histories reached.
+        let generator = degvr(3.0, 5.0, 4.0);
+        let bins = [1.0, 2.0, 3.0];
+        let flux = [8.0, 4.0, 2.0, 1.0, 8.0, 4.0, 2.0, 100.0];
+        let mut rel = [0.05; 8];
+        rel[7] = 0.9;
+        assert_eq!(
+            generator.merge_energy_groups(&bins, &flux, &rel),
+            [1.0, 3.0]
+        );
+        rel[7] = 0.05;
+        assert_eq!(
+            generator.merge_energy_groups(&bins, &flux, &rel),
+            [1.0, 2.0, 3.0]
+        );
+    }
+
+    #[test]
+    fn auto_groups_refuse_explicit_edges() {
+        let mut generator = degvr(3.0, 5.0, 4.0);
+        generator.auto_energy_groups = true;
+        assert!(generator.validate().is_ok());
+        generator.energy_bins = Some(vec![1.0, 2.0]);
+        assert!(generator.validate().unwrap_err().contains("auto"));
+    }
+
     fn degvr(survival_factor: f64, ratio: f64, n: f64) -> WeightWindowGeneratorDeGVR {
         WeightWindowGeneratorDeGVR {
             mesh: mesh_2x1x2(),
@@ -855,6 +1049,7 @@ mod tests {
             survival_factor,
             max_split: 10,
             weight_floor: 1e-38,
+            auto_energy_groups: false,
         }
     }
 

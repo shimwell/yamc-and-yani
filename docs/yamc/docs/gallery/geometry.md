@@ -49,7 +49,7 @@ module = yamc.Geometry(
         yamc.Cell(region=wall_back.above & blanket_back.below & sides, material=breeder),
     ]
 )
-module.plot(basis="xz", origin=(5.0, 0.0, 0.0), width=(30.0, 20.0), resolution=400_000).to_png("blanket_module.png")
+module.plot(basis="xz", origin=(5.0, 0.0, 0.0), width=(30.0, 20.0), color_by="material").to_png("blanket_module.png")
 ```
 
 ![Blanket module slice](geometry/blanket_module.png)
@@ -85,7 +85,7 @@ gyroid_module = yamc.Geometry(
         yamc.Cell(region=world.below & ~first_wall & ~inside),
     ]
 )
-gyroid_module.plot(basis="xy", origin=(20.0, 0.0, 0.0), width=(50.0, 50.0), resolution=400_000).to_png(
+gyroid_module.plot(basis="xy", origin=(20.0, 0.0, 0.0), width=(50.0, 50.0), color_by="material").to_png(
     "gyroid_module.png"
 )
 ```
@@ -93,6 +93,8 @@ gyroid_module.plot(basis="xy", origin=(20.0, 0.0, 0.0), width=(50.0, 50.0), reso
 ![Gyroid lattice blanket module](geometry/gyroid_module.png)
 
 ## CSG tokamak
+
+<!-- run-online: tokamak -->
 
 A ``TokamakShape`` describes a plasma's cross section. ``FluxSurface`` turns
 it into a surface, and ``OffsetSurface`` makes the surface a fixed distance
@@ -124,7 +126,7 @@ tokamak = yamc.Geometry(
         yamc.Cell(region=blanket_back.above & world.below),
     ]
 )
-tokamak.plot(basis="xz", width=(2800.0, 1200.0), resolution=400_000).to_png("tokamak.png")
+tokamak.plot(basis="xz", width=(2800.0, 1200.0), color_by="material").to_png("tokamak.png")
 ```
 
 ![CSG tokamak first wall and blanket](geometry/tokamak.png)
@@ -157,7 +159,7 @@ stellarator = yamc.Geometry(
         yamc.Cell(region=blanket_back.above & world.below),
     ]
 )
-stellarator.plot(basis="xy", width=(2200.0, 2200.0), resolution=400_000).to_png("stellarator.png")
+stellarator.plot(basis="xy", width=(2200.0, 2200.0), color_by="material").to_png("stellarator.png")
 ```
 
 ![CSG stellarator first wall and blanket, seen from above](geometry/stellarator.png)
@@ -204,7 +206,7 @@ assembly.add(coolant, name="coolant")
 cad_module = yamc.MeshGeometry.from_cadquery(
     assembly, materials={"casing": eurofer, "breeder": breeder, "coolant": helium}
 )
-cad_module.plot(basis="xz", resolution=400_000).to_png("cad_module.png")
+cad_module.plot(basis="xz", color_by="material").to_png("cad_module.png")
 for name, volume in zip(cad_module.volume_names, cad_module.volume_measures):
     print(f"{name}: {volume:.0f} cm3")
 ```
@@ -234,7 +236,7 @@ hybrid = yamc.Geometry(
         yamc.Cell(region=room.below & slot.above & ~shield_block),
     ]
 )
-hybrid.plot(basis="xz", width=(240.0, 240.0), resolution=400_000).to_png("hybrid.png")
+hybrid.plot(basis="xz", width=(240.0, 240.0), color_by="material").to_png("hybrid.png")
 ```
 
 ![CAD module filling a CSG cell, beside a CSG shield block](geometry/hybrid.png)

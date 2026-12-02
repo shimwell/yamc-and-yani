@@ -219,7 +219,7 @@ impl PyRegion {
     /// Args:
     ///     origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
     ///     width: Width of the plot (tuple/list of 2 floats). Defaults to bbox width or (10,10).
-    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 40000.
+    ///     resolution: Raster resolution as a total pixel budget (int) or an explicit (h, v) tuple. Defaults to 400000, a picture about 630 pixels square.
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///     outline: Add outline around regions - "cell" or None. Defaults to "cell".
     ///     axis_units: Units for axis labels - "mm", "cm", "m", or "km". Defaults to "cm".

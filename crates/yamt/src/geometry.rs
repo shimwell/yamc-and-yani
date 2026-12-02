@@ -314,8 +314,11 @@ impl MeshGeometry {
 
     /// Build from an existing topology (builds BVH trees and computes volumes).
     pub fn from_topology(mut topo: MeshTopology) -> Self {
+        // The SIMD tier this CPU runs, once per process, only when asked for
+        // with the `YAMT_VERBOSE` environment variable: a script that loads a
+        // mesh should not print it. `simd_info()` returns the same details.
         #[cfg(feature = "simd")]
-        {
+        if std::env::var_os("YAMT_VERBOSE").is_some() {
             static PRINT_ONCE: std::sync::Once = std::sync::Once::new();
             PRINT_ONCE.call_once(crate::accel::simd::print_simd_info);
         }

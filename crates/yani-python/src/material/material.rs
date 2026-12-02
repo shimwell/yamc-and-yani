@@ -1347,7 +1347,9 @@ impl PyMaterial {
     /// for that reaction.
     ///
     /// Args:
-    ///     reaction (Union[int, str]): Either an MT number or reaction name.
+    ///     reaction (Union[int, str]): An MT number, an ENDF reaction name such
+    ///         as ``"(n,gamma)"``, or a tally score name such as
+    ///         ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
     ///     temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
     ///         uses material.temperature, else the only available temperature if
     ///         there is just one, else 294 K.
@@ -1355,6 +1357,10 @@ impl PyMaterial {
     /// Returns:
     ///     Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
     ///     the macroscopic cross section in 1/cm, on the energy grid in eV.
+    ///
+    /// Raises:
+    ///     ValueError: If the reaction name is unknown, or no nuclide of the
+    ///         material has data for the reaction.
     #[pyo3(text_signature = "(self, reaction, temperature=None)")]
     #[pyo3(signature = (reaction, temperature=None))]
     fn macroscopic_cross_section(
@@ -1369,13 +1375,13 @@ impl PyMaterial {
         let temp_ref = temperature.as_deref();
         // Handle both int and str inputs
         if let Ok(mt_number) = reaction.extract::<i32>() {
-            // Integer MT number
-            Ok(self.internal.macroscopic_cross_section(mt_number, temp_ref))
+            self.internal
+                .macroscopic_cross_section(mt_number, temp_ref)
+                .map_err(PyValueError::new_err)
         } else if let Ok(reaction_name) = reaction.extract::<String>() {
-            // String reaction name
-            Ok(self
-                .internal
-                .macroscopic_cross_section(reaction_name, temp_ref))
+            self.internal
+                .macroscopic_cross_section(reaction_name, temp_ref)
+                .map_err(PyValueError::new_err)
         } else {
             Err(pyo3::exceptions::PyTypeError::new_err(
                 "reaction must be an integer MT number or a string reaction name",

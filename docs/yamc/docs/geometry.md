@@ -223,7 +223,7 @@ void_cell = yamc.Cell(region=box & outer_cyl.above, name="void")
 
 ### Geometry
 
-A ``Geometry`` is constructed from a list of cells. Cell IDs are auto-assigned if not set. Material IDs are not assigned by the ``Geometry``: every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), and a ``Geometry`` refuses two different materials with the same ID.
+A ``Geometry`` is constructed from a list of cells. IDs are not assigned by the ``Geometry``: every ``Cell`` and every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), so a ``Tally`` can filter on cells or materials before the ``Geometry`` exists. A ``Geometry`` refuses two cells with the same ID, and two different materials with the same ID.
 
 <!-- doctest: skip -->
 ```python
@@ -259,15 +259,25 @@ The interactive plot renders in Jupyter notebooks and can be saved as HTML (with
 
 <!-- doctest: skip -->
 ```python
-plot = geometry.plot(basis="xz", color_by="material", outline="cell", resolution=400000)
+plot = geometry.plot(basis="xz", color_by="material", outline="cell")
 plot.to_html("geometry.html")   # interactive HTML
 plot.to_png("geometry.png")     # static image
 png = plot.to_png()             # or the bytes, with no file
 
 # Also works on individual cells and regions
-plot = cell.plot(basis="xz", resolution=400000)
-plot = region.plot(basis="xz", resolution=400000)
+plot = cell.plot(basis="xz")
+plot = region.plot(basis="xz")
 ```
+
+``resolution`` is the slice's pixel budget, 400,000 by default (about 630
+pixels square), or an explicit ``(h, v)``. ``color_by="material"`` gives every
+cell of a material the material's colour, whether the cell is CSG or a mesh
+volume of a CAD fill; ``"cell"`` (the default) gives each cell its own. A
+colour comes from the id alone, so a material or cell has the same colour in
+every plot, and void is light grey. ``colors={id: "#rrggbb"}`` overrides it.
+The PNG has a legend beside the slice naming each material or cell shown (by
+its ``name``, or ``Material 3`` / ``Cell 3`` without one); the interactive
+viewer has the same legend, where a click on a swatch changes the colour.
 
 The geometry viewer below is rendered live when the docs are built (drag to pan, scroll to zoom):
 
@@ -493,6 +503,12 @@ The tets of neighbouring volumes meet face to face on the surfaces they share,
 and their outer faces are exactly the surface triangles transport tracks
 against. ``geometry.mesh_report`` says what the mesher did, including what it
 repaired to make the tets conformal.
+
+The mesher prints nothing as it works, apart from warnings about a mesh that
+had to fall back to a less exact method. Set the ``YAMM_VERBOSE`` environment
+variable to see its progress (candidate points, filters, improvement passes
+and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
+the tracker uses printed when the first mesh is built.
 
 The volumes are named after the assembly's parts. ``material_tags="assembly_materials"`` names them by each part's ``cq.Material`` instead, and a list gives a tag per solid.
 

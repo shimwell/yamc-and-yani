@@ -47,6 +47,7 @@ use std::sync::Arc;
 
 mod composition;
 mod id;
+pub use id::IdAllocator;
 mod loading;
 mod macro_xs;
 mod photon;

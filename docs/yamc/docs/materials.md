@@ -138,6 +138,12 @@ mat = yamc.Material(
 )
 ```
 
+Without a ``temperature`` a material runs at 294 K when its nuclear data
+covers it (a library holding a single other temperature runs at that one). A
+transport run then loads only that temperature of each nuclide, so leaving it
+unset costs no memory; a query such as ``macroscopic_cross_section`` at another
+temperature still finds every temperature the library carries.
+
 Properties are readable after construction.
 
 ```python

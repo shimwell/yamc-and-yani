@@ -37,7 +37,8 @@ pub struct RunProvenance {
     /// sources and physics settings plus the nuclear-data-library map;
     /// excludes seed, total_particles, verbose, diagnostics, the
     /// tallies subtree (tallies are observation-only) and the values of
-    /// the material ids (see `material_slots`).
+    /// the material, cell and surface ids (see `material_slots` and
+    /// `cell_slots`).
     pub fingerprint: String,
     /// Per-isotope / per-element nuclear-data provenance, e.g.
     /// `"n:Co58" -> "endf-b8.1"`, `"p:Fe" -> "endf-b8.1"`. Also folded
@@ -58,6 +59,14 @@ pub struct RunProvenance {
     /// slot holds. Empty when reading results written before it was recorded.
     #[serde(default)]
     pub material_slots: BTreeMap<u32, u32>,
+    /// Each geometry cell's id, mapped to the cell's slot in the geometry's
+    /// cell list. `combine_results` matches cell filters through it, as it
+    /// does material filters through `material_slots`: every cell gets an id
+    /// when it is built, so two builds of one model number their cells
+    /// differently. Empty when reading results written before it was
+    /// recorded.
+    #[serde(default)]
+    pub cell_slots: BTreeMap<u32, u32>,
     /// Compute path that produced the run: `"cpu"` or `"gpu"`. GPU runs
     /// carry no Welford merge state and are refused by `combine_results`.
     pub compute: String,

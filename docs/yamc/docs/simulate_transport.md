@@ -7,6 +7,8 @@
 
 ### model.simulate_transport()
 
+<!-- run-online: neutrons_and_photons -->
+
 <!-- doctest: skip -->
 ```python
 results = model.simulate_transport()
@@ -113,9 +115,17 @@ The ``verbose`` argument on ``Model`` is a list of independent flags selecting w
 - ``"eta"``: progress lines that also show elapsed wall-clock and ETA.
 - ``"tally"``: each tally's running mean ± std (rel. err) as it converges.
 - ``"summary"``: the end-of-run completion line and per-tally final statistics.
-- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), plus the transmutation chain file.
+- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), one per element's photon data, plus the transmutation chain file.
 
 Any combination is allowed. The default (pass nothing, or ``None``) is ``["eta", "tally", "summary"]``. An empty list ``[]`` prints nothing, not even the end-of-run summary.
+
+On a terminal the progress line is redrawn in place. When stdout is not a terminal (a log file, ``nohup``, CI) lines are appended instead: one per chunk for a run with ``total_particles``, and for a run stopped by ``max_runtime`` or convergence targets, with ``"eta"``, a line at doubling intervals (at most a minute apart) with the time left of the budget and the time the targets are projected to need:
+
+```text
+Progress: 1310720 particles  elapsed 41.0s, convergence targets projected in ~6m 12s, 19m 19s left of max_runtime
+```
+
+The projection scales each target from where it stands now: a relative error or standard deviation falls as one over the square root of the histories, and a variance of the variance as one over the histories.
 
 <!-- doctest: skip -->
 ```python
@@ -296,6 +306,15 @@ Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` 
 ### Lost particles and geometry debugging
 
 If a particle crosses into a region not covered by any cell, or reaches an unbounded cell with no surface ahead of it (a missing vacuum boundary), it is "lost". YAMC prints diagnostics, kills the particle and counts it towards ``max_lost_particles``.
+
+A source that puts particles outside the geometry is caught before transport.
+1,000 source particles are sampled by strength, as the run samples them, and
+when more of them than ``max_lost_particles`` are born in no cell (or, for a
+``MeshGeometry``, outside its vacuum box) the run is refused with a
+``ValueError`` that names the source, a site it missed with and the extent of
+the geometry. The usual cause is a CAD model that is not around the origin,
+where a ``NeutronSource()`` sits by default. Raise ``max_lost_particles`` to run
+anyway when losing those particles is intended.
 
 On a triangulated ``MeshGeometry`` a particle is also lost at a point the mesh cannot place (a stray or flipped facet makes the test rays disagree), and where it leaves a volume through a crack in the volume's surface (see [Mesh geometry](method.md#mesh-geometry)). A defective mesh therefore shows up as particles lost at the defect, rather than as particles carried on as void and leaking out uncounted.
 

@@ -37,3 +37,4 @@ the code that draws it:
 - [Sources](gallery/sources.md): point, ring, mesh and plasma sources
 - [Visualisation](gallery/visualise.md): 2D slices and 3D views of a model
 - [Particle tracks](gallery/particle_tracks.md): neutron and photon histories
+- [Run in your browser](gallery/online.md): short examples that open in yamc online, nothing to install

@@ -93,12 +93,37 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
 |---|---|---|
 | ``mesh`` | -- | the regular mesh the windows are defined on |
 | ``particle`` | ``"neutron"`` | particle type the windows act on |
-| ``energy_bins`` | ``None`` | energy group edges (eV); ``None`` is a single group |
+| ``energy_bins`` | ``None`` | energy group edges (eV); ``None`` is a single group; ``"auto"`` chooses the groups during generation (below) |
 | ``density_reduction`` | ``None`` (auto) | reduced-density factor ``N`` for the extrapolation; ``None`` computes it from a particle-free optical-depth ray-trace (source to deepest voxel), ``N = max(5, tau / 7)`` (continuous). Pass a float (``>= 2``) to override. |
 | ``ratio`` | ``5`` | upper/lower bound ratio (window width) |
 | ``survival_factor`` | ``3`` | sets the roulette survival weight |
 | ``max_split`` | ``10`` | most copies one split may create |
 | ``weight_floor`` | ``1e-38`` | absolute weight below which a particle plays roulette, the floor being its survivor weight |
+
+Whether windows should depend on energy, and where the group edges should go,
+depends on the source, materials and geometry, so it is hard to pick before a
+run. ``energy_bins="auto"`` leaves it to the generation. Both passes score each
+particle's flux in fine groups, two per decade from 1e-5 eV (1 eV for photons)
+to 1 GeV. After the extrapolation, adjacent groups are merged, from the lowest
+energy up, while in every voxel the windows of the merged groups stay within
+``ratio`` of each other, so one window for them all is within a window width of
+each group's own. Only fluxes with a relative error below 25% take part, so a
+voxel few histories reached does not keep groups apart.
+
+```python
+gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="auto")
+windows = model.generate_weight_windows(gen)
+print(windows.energy_bins)                       # the groups chosen
+print(windows.generation["fine_energy_bins"])    # the fine groups they came from
+```
+
+14 MeV neutrons in a thick polyethylene block get four or five groups (thermal,
+epithermal, slowing down, fast), while a thin aluminium rod, where every energy
+falls off alike, gets one. Each particle of a coupled generation gets its own
+groups. The choice firms up as the passes converge: with too few histories,
+noise in the fine groups splits groups that agree. The fine groups also give
+the passes many more bins to converge, so with ``relative_error`` as the stop
+condition the generation takes longer than with one group.
 
 By default ``density_reduction`` is auto: ``N`` is derived, before the two
 generation passes, from the problem's optical thickness ``tau`` (a particle-free
@@ -301,6 +326,8 @@ Windows change only the variance and the cost, never the mean. A run with window
 **Is it worth it?** Compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
 
 ## Photon sources
+
+<!-- run-online: weight_windows -->
 
 Weight windows are per particle type: set ``particle=`` on both the
 generator and the bounds, and the collision handler applies each window only to

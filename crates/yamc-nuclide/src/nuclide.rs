@@ -1509,7 +1509,9 @@ impl Nuclide {
     /// Automatically loads data if not already loaded, using the nuclide name and config.
     ///
     /// # Arguments
-    /// * `reaction` - Either an MT number (i32) or reaction name (String/&str) like "(n,gamma)" or "fission"
+    /// * `reaction` - Either an MT number (i32) or reaction name (String/&str):
+    ///   an ENDF name such as "(n,gamma)", or a tally score name such as
+    ///   "H3-production" (see [`crate::data::reaction_mt`])
     /// * `temperature` - Optional temperature string
     pub fn microscopic_cross_section<R>(
         &mut self,
@@ -1523,12 +1525,8 @@ impl Nuclide {
         // Convert the reaction parameter to an MT number
         let mt = match reaction.into() {
             ReactionIdentifier::Mt(mt_num) => mt_num,
-            ReactionIdentifier::Name(name) => {
-                // Use the REACTION_MT mapping to convert string to MT number
-                crate::data::REACTION_MT.get(name.as_str())
-                    .copied()
-                    .ok_or_else(|| format!("Unknown reaction name '{name}'. Available reactions can be found in REACTION_MT mapping."))?
-            }
+            ReactionIdentifier::Name(name) => crate::data::reaction_mt(&name)
+                .ok_or_else(|| crate::data::unknown_reaction_message(&name))?,
         };
         // Check if we need to load data automatically
         if self.loaded_temperatures.is_empty() {

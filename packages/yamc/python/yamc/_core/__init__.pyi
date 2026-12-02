@@ -221,9 +221,10 @@ class Cell:
     boolean operators ``&``, ``|``, ``~`` and the halfspace operators
     ``+``, ``-``) with an optional :class:`Material`. Cells with no
     material are void -- particles free-stream through them with no
-    interactions. Each cell may carry an optional integer id and string
-    name; ids are auto-assigned when the cell is added to a
-    :class:`Geometry` if the user did not set one.
+    interactions. Every cell has an integer id from construction: the
+    ``id=`` given, or else a fresh one, as materials and surfaces do, so a
+    :class:`Tally` can filter on a cell before its :class:`Geometry` is
+    built. A cell may also carry a string name.
     
     A cell may also be *filled* by a :class:`MeshGeometry` (a
     triangulated CAD body): inside the cell's region a particle is
@@ -326,7 +327,8 @@ class Cell:
         
         Args:
             region: CSG region bounding the cell.
-            id: Optional unique integer id (auto-assigned by Geometry).
+            id: Optional unique integer id. Without one the cell gets a
+                fresh id that no other cell in the process has used.
             name: Optional name label.
             material: Material for the cell. When ``fill`` is given this
                 is the complement, filling the region minus the mesh body.
@@ -1145,6 +1147,36 @@ class Element:
         Returns:
             List[str]: Isotope names sorted by mass number (e.g. ["Fe54", "Fe56"]).
         """
+    def microscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Microscopic cross section of the element at its natural isotopic
+        abundance, in barns.
+        
+        The isotopes' cross sections weighted by their natural atom fractions,
+        on the union of their energy grids. The data loads on first use from
+        ``yamc.neutron_cross_section_data``, as for
+        :meth:`Nuclide.microscopic_cross_section`.
+        
+        Args:
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,2n)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
+            temperature (Optional[str]): Temperature key (e.g. ``"294"``). If
+                not given, the only available temperature if there is just one,
+                else 294 K.
+        
+        Returns:
+            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
+            the cross section in barns, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the element has no natural isotopes, the reaction name
+                is unknown, or no isotope has data for the reaction.
+        
+        Examples:
+            >>> li = yamc.Element("Li")
+            >>> xs, energy = li.microscopic_cross_section("H3-production")
+        """
 
 @typing.final
 class Enriched:
@@ -1421,9 +1453,9 @@ class Geometry:
     A CSG geometry: a list of cells defining the simulation domain.
     
     A Geometry collects :class:`Cell` objects into a complete spatial
-    description for transport. Cell IDs are auto-assigned where the user did
-    not set them; every :class:`Material` already has one from construction.
-    The geometry validates that surface IDs are unique, and that no two
+    description for transport. Every :class:`Cell` and :class:`Material`
+    already has an ID from construction, which the geometry keeps. The
+    geometry validates that cell and surface IDs are unique, and that no two
     different Material objects share an ID, across the cells and their mesh
     fills, on construction.
     
@@ -2459,7 +2491,9 @@ class Material:
         for that reaction.
         
         Args:
-            reaction (Union[int, str]): Either an MT number or reaction name.
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,gamma)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
             temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
                 uses material.temperature, else the only available temperature if
                 there is just one, else 294 K.
@@ -2467,6 +2501,10 @@ class Material:
         Returns:
             Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
             the macroscopic cross section in 1/cm, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the reaction name is unknown, or no nuclide of the
+                material has data for the reaction.
         """
     def transmute(self, schedule: typing.Any, data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: typing.Optional[typing.Any] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12) -> TransmutationResults:
         r"""
@@ -3096,7 +3134,8 @@ class MeshGeometry:
 @typing.final
 class MeshSliceData:
     r"""
-    Rich return type for ``Tally.extract_mesh_slice()``.
+    Rich return type for ``Tally.extract_mesh_slice()`` and
+    ``TallyResult.extract_mesh_slice()``.
     
     Behaves like a 2D list of floats for backward compatibility
     (``np.array(tally.extract_mesh_slice(...))`` still works), while also
@@ -4354,12 +4393,20 @@ class Nuclide:
                 - energy (Optional[List[float]]): Present when reaction has its own grid
         """
     @property
-    def reaction_mts(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
-        List of MT numbers available for the (first) loaded temperature.
+        The MT numbers the nuclide has reaction data for, sorted.
+        
+        When no data has been loaded yet it loads from
+        ``yamc.neutron_cross_section_data``, as
+        :meth:`microscopic_cross_section` does.
         
         Returns:
-            Optional[List[int]]: List of MT identifiers or None if no data.
+            List[int]: The MT numbers.
+        
+        Raises:
+            ValueError: If no data is loaded and none can be: the nuclide has no
+                name, or no cross-section library is configured for it.
         """
     @property
     def energy(self) -> typing.Optional[typing.Any]:
@@ -4463,8 +4510,9 @@ class Nuclide:
         Get microscopic cross section data for a specific reaction and temperature.
         
         Args:
-            reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-                like "(n,gamma)", "(n,elastic)", "fission", etc.
+            reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+                name such as "(n,gamma)" or "fission", or a tally score name such
+                as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
             temperature (Optional[str]): Temperature to use. If None, uses the single
                 loaded temperature if only one is available.
         
@@ -5292,6 +5340,19 @@ class RegularCylindricalMesh:
         r"""
         Total number of cells (``nr * nphi * nz``).
         """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell boundaries along each axis, ``(r_edges, phi_edges, z_edges)``:
+        radii in cm, angles in radians and heights in cm relative to
+        ``origin``, with ``nr + 1``, ``nphi + 1`` and ``nz + 1`` values.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell centres along each axis, ``(r_centers, phi_centers, z_centers)``,
+        midway between the :attr:`edges`.
+        """
     def __new__(cls, r_bounds: tuple[builtins.float, builtins.float], z_bounds: tuple[builtins.float, builtins.float], shape: typing.Sequence[builtins.int], phi_bounds: tuple[builtins.float, builtins.float] = (0.0, 6.283185307179586), origin: typing.Sequence[builtins.float] = [0.0, 0.0, 0.0]) -> RegularCylindricalMesh: ...
     def element_volume(self, bin: builtins.int) -> builtins.float:
         r"""
@@ -5359,6 +5420,20 @@ class RegularRectangularMesh:
         
         This is also the length of a mesh tally's flat result array, and the
         number of weight-window bounds expected per energy group.
+        """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel boundaries along each axis, ``(x_edges, y_edges, z_edges)`` in
+        cm: ``nx + 1``, ``ny + 1`` and ``nz + 1`` values from ``lower_left`` to
+        ``upper_right``, as ``matplotlib``'s ``pcolormesh`` takes them.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel centres along each axis, ``(x_centers, y_centers, z_centers)``
+        in cm: ``nx``, ``ny`` and ``nz`` values, midway between the
+        :attr:`edges`.
         """
     def __new__(cls, lower_left: typing.Sequence[builtins.float], upper_right: typing.Sequence[builtins.float], shape: typing.Any) -> RegularRectangularMesh: ...
     @classmethod
@@ -6426,6 +6501,37 @@ class TallyResult:
         r"""
         A human-readable multi-line summary: mean +/- std, figure of merit,
         the higher-moment reliability metrics, and the pass/fail checks.
+        """
+    def extract_mesh_slice(self, basis: builtins.str = 'xy', slice_coord: typing.Optional[builtins.float] = None, score_index: builtins.int = 0, energy_index: typing.Optional[builtins.int] = None, value: builtins.str = 'mean') -> MeshSliceData:
+        r"""
+        Extract a 2D slice of a mesh tally result for plotting, as
+        :meth:`Tally.extract_mesh_slice` does for a tally's last run.
+        
+        The values are this result's, so two runs of one tally can be sliced
+        side by side, and a result scaled with :meth:`with_source_strength` or
+        converted with :meth:`to` slices in its own units.
+        
+        Args:
+            basis: Slice plane, ``"xy"``, ``"xz"`` or ``"yz"``.
+            slice_coord: Position along the fixed axis (default: the mesh
+                centre). The slice is the layer of voxels holding it.
+            score_index: Which score to extract, 0-indexed (default: 0).
+            energy_index: Which energy bin (default: the sum over all).
+            value: ``"mean"``, ``"standard_deviation"`` or
+                ``"relative_error"`` (default: ``"mean"``).
+        
+        Returns:
+            A :class:`MeshSliceData` with ``values`` (rows along the vertical
+            axis), ``h_edges``, ``v_edges``, ``extent``, ``h_label`` and
+            ``v_label``.
+        
+        Raises:
+            ValueError: If the tally has no rectangular mesh or an argument is
+                out of range.
+        
+        Examples:
+            >>> s = results[flux].extract_mesh_slice(basis="xz")
+            >>> plt.imshow(s.values, extent=s.extent, origin="lower")
         """
     def to_numpy(self, field: builtins.str = 'mean') -> typing.Any:
         r"""
@@ -8459,13 +8565,16 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``compute``, ``yamc_version``, ``mpi_size`` and ``mpi_rank``. One
+        ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
+        ``mpi_rank``. One
         entry per ``simulate_transport`` run; concatenated by
         ``combine_results``.
         
         ``material_slots`` maps each geometry material's id to the first slot
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
+        ``cell_slots`` does the same for cells: each geometry cell's id mapped
+        to its slot in the geometry's cell list.
         
         ``data_releases`` maps each library keyword the run downloaded data
         from, and the absolute path of each local release folder it read data
@@ -8741,6 +8850,9 @@ class WeightWindowBounds:
           ``None`` for the fiducial pass, which runs without windows).
           ``bin_relative_error`` is the relative error 95% of this particle's
           scored window-mesh bins reached, which ``relative_error`` watches.
+        - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
+          edges both passes scored this particle in, which these windows'
+          ``energy_bins`` were merged from; ``None`` otherwise.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -8838,6 +8950,12 @@ class WeightWindowGeneratorDeGVR:
     Args:
         mesh: RegularRectangularMesh the windows are generated on.
         energy_bins: Energy group edges in eV, ascending. None = single group.
+            ``"auto"`` chooses the groups during generation: both passes score
+            each particle's flux in fine groups (two per decade), and after the
+            extrapolation adjacent groups whose windows agree within ``ratio``
+            in every voxel are merged. The windows returned carry the chosen groups as their
+            ``energy_bins`` (each particle its own), and ``generation`` lists
+            the fine groups they were chosen from.
         particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
             ``["neutron", "photon"]`` to generate a window per particle from a
             single coupled generation. A single string returns one
@@ -8875,7 +8993,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:

@@ -455,6 +455,61 @@ impl PyTallyResult {
         }
     }
 
+    /// Extract a 2D slice of a mesh tally result for plotting, as
+    /// :meth:`Tally.extract_mesh_slice` does for a tally's last run.
+    ///
+    /// The values are this result's, so two runs of one tally can be sliced
+    /// side by side, and a result scaled with :meth:`with_source_strength` or
+    /// converted with :meth:`to` slices in its own units.
+    ///
+    /// Args:
+    ///     basis: Slice plane, ``"xy"``, ``"xz"`` or ``"yz"``.
+    ///     slice_coord: Position along the fixed axis (default: the mesh
+    ///         centre). The slice is the layer of voxels holding it.
+    ///     score_index: Which score to extract, 0-indexed (default: 0).
+    ///     energy_index: Which energy bin (default: the sum over all).
+    ///     value: ``"mean"``, ``"standard_deviation"`` or
+    ///         ``"relative_error"`` (default: ``"mean"``).
+    ///
+    /// Returns:
+    ///     A :class:`MeshSliceData` with ``values`` (rows along the vertical
+    ///     axis), ``h_edges``, ``v_edges``, ``extent``, ``h_label`` and
+    ///     ``v_label``.
+    ///
+    /// Raises:
+    ///     ValueError: If the tally has no rectangular mesh or an argument is
+    ///         out of range.
+    ///
+    /// Examples:
+    ///     >>> s = results[flux].extract_mesh_slice(basis="xz")
+    ///     >>> plt.imshow(s.values, extent=s.extent, origin="lower")
+    #[pyo3(signature = (basis="xy", slice_coord=None, score_index=0, energy_index=None, value="mean"))]
+    pub fn extract_mesh_slice(
+        &self,
+        basis: &str,
+        slice_coord: Option<f64>,
+        score_index: usize,
+        energy_index: Option<usize>,
+        value: &str,
+    ) -> PyResult<crate::tally::PyMeshSliceData> {
+        let data = match value {
+            "mean" => self.mean(),
+            "standard_deviation" => self.standard_deviation(),
+            "relative_error" => self.relative_error(),
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "value must be 'mean', 'standard_deviation' or 'relative_error', got {value:?}"
+                )))
+            }
+        };
+        let values = self
+            .inner
+            .tally
+            .extract_mesh_slice_from(&data, basis, slice_coord, score_index, energy_index)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        crate::tally::mesh_slice_data(&self.inner.tally, values, basis)
+    }
+
     /// A tally field reshaped to ``self.shape`` as a numpy ``ndarray``.
     ///
     /// Args:
@@ -1178,13 +1233,16 @@ impl PyTransportResults {
     /// Provenance of the run(s) behind these results: a list of dicts
     /// with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
     /// ``data_libraries``, ``data_releases``, ``material_slots``,
-    /// ``compute``, ``yamc_version``, ``mpi_size`` and ``mpi_rank``. One
+    /// ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
+    /// ``mpi_rank``. One
     /// entry per ``simulate_transport`` run; concatenated by
     /// ``combine_results``.
     ///
     /// ``material_slots`` maps each geometry material's id to the first slot
     /// of the geometry's material store holding it, which is how
     /// ``combine_results`` tells which material a material filter's id names.
+    /// ``cell_slots`` does the same for cells: each geometry cell's id mapped
+    /// to its slot in the geometry's cell list.
     ///
     /// ``data_releases`` maps each library keyword the run downloaded data
     /// from, and the absolute path of each local release folder it read data
@@ -1218,6 +1276,7 @@ impl PyTransportResults {
                 d.set_item("data_libraries", run.data_libraries.clone())?;
                 d.set_item("data_releases", data_releases_dict(py, &run.data_releases)?)?;
                 d.set_item("material_slots", run.material_slots.clone())?;
+                d.set_item("cell_slots", run.cell_slots.clone())?;
                 d.set_item("compute", run.compute.clone())?;
                 d.set_item("yamc_version", run.yamc_version.clone())?;
                 d.set_item("mpi_size", run.mpi_size)?;

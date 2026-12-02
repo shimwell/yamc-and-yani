@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from yamc._core import reduce_mesh_tally_block
+from yamc._core import sources as _sources
 
 if TYPE_CHECKING:
     import yamc
@@ -738,25 +739,12 @@ VTK_VERTEX = 1
 
 
 def _sample_source_points(sources, samples):
-    """Sample sources; return (points, energies, source_ids) arrays."""
-    # Accept a single source or a list
-    if not isinstance(sources, (list, tuple)):
-        sources = [sources]
-
-    all_points = []
-    all_energies = []
-    all_source_ids = []
-
-    for src_idx, src in enumerate(sources):
-        # Batch-sample in the Rust core instead of one crossing per particle.
-        positions, energies = src.sample_n(samples)
-        all_points.extend(positions)
-        all_energies.extend(energies)
-        all_source_ids.extend([src_idx] * len(positions))
-
-    points = np.asarray(all_points, dtype="float64").reshape(-1, 3)
-    energies = np.asarray(all_energies, dtype="float64")
-    source_ids = np.asarray(all_source_ids, dtype="int32")
+    """``samples`` points from the sources in all, shared out by strength as
+    transport picks them; return (points, energies, source_ids) arrays."""
+    positions, energies, source_ids = _sources._sample_n_by_source(sources, samples)
+    points = np.asarray(positions, dtype="float64").reshape(-1, 3)
+    energies = np.asarray(energies, dtype="float64")
+    source_ids = np.asarray(source_ids, dtype="int32")
     return points, energies, source_ids
 
 
@@ -807,15 +795,18 @@ def source_to_vtkhdf(
 ) -> None:
     """Write source sample points to a VTK-HDF UnstructuredGrid file.
 
-    Samples each source ``samples`` times and writes the positions as a
-    point cloud.  Each point carries ``energy`` and ``source_id``
-    PointData so sources can be distinguished in ParaView.
+    Samples ``samples`` points in all, each from a source picked by its
+    strength as transport picks them (see :func:`yamc.sources.sample_n`), and
+    writes the positions as a point cloud, so the cloud follows the emission.
+    Each point carries ``energy`` and ``source_id`` (the index of its source
+    in the list) PointData so sources can be distinguished in ParaView.
 
     Args:
         filename: Output ``.vtkhdf`` path.
         sources: A single :class:`yamc.NeutronSource` (or :class:`yamc.PhotonSource`) or a list of
             them.
-        samples: Number of sample points *per source* (default 1 000).
+        samples: Number of sample points in all, shared out between the
+            sources by strength (default 1 000).
         length_units: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;
@@ -862,8 +853,8 @@ def model_to_vtkhdf(
             (default 10 000).
         datasets: Geometry CellData arrays to write.  Any combination of
             ``"material_id"`` and ``"cell_id"``.
-        samples: Number of sample points per source for the source block
-            (default 1 000).
+        samples: Number of sample points in the source block, in all,
+            shared out between the sources by strength (default 1 000).
         length_units: Unit of the written coordinates, ``"cm"``
             (default, yamc's own), ``"m"``, ``"mm"`` or ``"km"``. Only positions are
             scaled, so files written with the same unit overlay in ParaView;

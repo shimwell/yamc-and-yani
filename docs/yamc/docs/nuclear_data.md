@@ -109,6 +109,10 @@ print(nuclide.available_temperatures)  # ["250", "294", "600", "900", "1200", "2
 print(nuclide.reaction_mts)            # [1, 2, 3, 4, 27, 32, ..., 444, 901]
 ```
 
+``reaction_mts`` loads the nuclide's data on first use, from
+``yamc.neutron_cross_section_data``, and raises ``ValueError`` when no library
+is configured for it.
+
 Microscopic cross sections are retrieved by reaction name or MT number. Each call returns ``(xs_values, energy_grid)``. Different reactions may have different energy grids.
 
 ```python
@@ -116,7 +120,26 @@ xs_total, energy = nuclide.microscopic_cross_section(reaction=1, temperature="29
 xs_elastic, energy = nuclide.microscopic_cross_section(reaction=2, temperature="294")         # elastic
 xs_ngamma, energy = nuclide.microscopic_cross_section(reaction="(n,gamma)", temperature="294")
 xs_nt, energy = nuclide.microscopic_cross_section(reaction="(n,t)", temperature="294")
+xs_h3, energy = nuclide.microscopic_cross_section(reaction="H3-production", temperature="294")  # MT 205
 ```
+
+A reaction name is an ENDF name such as ``"(n,gamma)"`` or ``"(n,Xt)"``, or one
+of the names a tally scores that stands for one reaction, so the same name
+works in a cross-section plot and in a ``Tally``:
+
+| Name | MT | ENDF name |
+|---|---|---|
+| ``"total"`` | 1 | ``(n,total)`` |
+| ``"elastic"`` | 2 | ``(n,elastic)`` |
+| ``"inelastic"`` | 4 | ``(n,level)`` |
+| ``"absorption"`` | 27 | ``(n,absorption)`` |
+| ``"fission"`` | 18 | ``(n,fission)`` |
+| ``"H1-production"`` to ``"He4-production"`` | 203 to 207 | ``(n,Xp)`` to ``(n,Xa)`` |
+
+An unknown name raises ``ValueError``, with a suggestion when it differs from a
+known one only in case. ``Material.macroscopic_cross_section`` takes the same
+names, and raises ``ValueError`` when none of the material's nuclides has data
+for the reaction.
 
 Plotting cross sections with matplotlib (the figure below is rendered live from this code when the docs are built):
 
@@ -150,6 +173,14 @@ _b = _S(); plt.savefig(_b, format="svg", bbox_inches="tight"); print(_b.getvalue
 ```
 
 ### Elements and natural abundances
+
+An element's microscopic cross section, in barns, weights its isotopes' cross
+sections by their natural abundances. It takes the same reaction names as a
+nuclide:
+
+```python
+xs, energy = yamc.Element("Li").microscopic_cross_section(reaction="H3-production", temperature="294")
+```
 
 Element data is available via the ``yamc.data`` module.
 
