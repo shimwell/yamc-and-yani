@@ -1,0 +1,805 @@
+//! Structured findings about weight windows, for people and for programs.
+//!
+//! Every check of the windows, before a run and after it, produces a
+//! [`Finding`]: a stable `code` a program can act on, a severity, the numbers
+//! behind it, the window bins it applies to, a message and the change it
+//! suggests. The warnings a run prints are the findings' messages, so a person
+//! reading the terminal and a program reading `diagnose()` see the same thing.
+//!
+//! Bins are flat window bins, `group * num_voxels + voxel`, the order of
+//! `lower_bounds` and of the weight-window maps.
+
+use std::collections::BTreeMap;
+
+use yamc_particle::particle::Particle;
+use yamc_particle::ParticleType;
+use yamc_physics::util::bank::WeightWindowCounts;
+
+use crate::variance_reduction::{WeightWindowBounds, WindowCoverage};
+use crate::ww_maps::{Side, WeightWindowMap};
+
+/// How much a finding matters.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum Severity {
+    /// Worth knowing; nothing need change.
+    Info,
+    /// The windows work against the run here: change them.
+    Warning,
+}
+
+impl Severity {
+    /// The name a finding is reported under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+        }
+    }
+}
+
+/// One thing a check found about the weight windows.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Finding {
+    /// Stable identifier of the check, e.g. `"split_budget"`.
+    pub code: String,
+    pub severity: Severity,
+    /// The particle whose windows it is about, when it is about one.
+    pub particle: Option<ParticleType>,
+    /// What was found, in a sentence or two.
+    pub message: String,
+    /// What to change.
+    pub suggest: String,
+    /// The numbers behind it, by name.
+    pub values: BTreeMap<String, f64>,
+    /// Window bins it applies to, worst first, at most [`MAX_BINS`]; empty
+    /// when it applies to the windows as a whole or the bins are not known.
+    pub bins: Vec<usize>,
+}
+
+/// The most bins a finding lists.
+pub const MAX_BINS: usize = 1000;
+
+impl Finding {
+    fn new(code: &str, severity: Severity, particle: Option<ParticleType>) -> Self {
+        Self {
+            code: code.to_string(),
+            severity,
+            particle,
+            message: String::new(),
+            suggest: String::new(),
+            values: BTreeMap::new(),
+            bins: Vec::new(),
+        }
+    }
+
+    fn message(mut self, message: impl Into<String>) -> Self {
+        self.message = message.into();
+        self
+    }
+
+    fn suggest(mut self, suggest: impl Into<String>) -> Self {
+        self.suggest = suggest.into();
+        self
+    }
+
+    fn value(mut self, name: &str, v: f64) -> Self {
+        self.values.insert(name.to_string(), v);
+        self
+    }
+
+    /// Bins with a score, listed worst (largest score) first.
+    fn bins_by(mut self, mut scored: Vec<(usize, f64)>) -> Self {
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        scored.dedup_by_key(|(bin, _)| *bin);
+        self.bins = scored.into_iter().take(MAX_BINS).map(|(b, _)| b).collect();
+        self
+    }
+
+    /// The message and the suggestion, as a run prints them.
+    pub fn printed(&self) -> String {
+        if self.suggest.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{} {}", self.message, self.suggest)
+        }
+    }
+}
+
+fn kind(p: ParticleType) -> String {
+    format!("{p:?}").to_lowercase()
+}
+
+// ---------------------------------------------------------------------------
+// Before a run
+// ---------------------------------------------------------------------------
+
+/// Checks of the windows that need no transport: against the source particles
+/// `births` (sampled on a stream of their own) and against the windows' own
+/// shape.
+pub fn check_windows(windows: &[&WeightWindowBounds], births: &[Particle]) -> Vec<Finding> {
+    // One split makes at most max_split copies and one roulette raises a
+    // weight at most max_split-fold, so a source particle further than this
+    // from its window is still outside it after its first collision.
+    const FAR: f64 = 10.0;
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut out = Vec::new();
+    for &ww in windows {
+        let p = ww.particle;
+        let k = kind(p);
+        let lowest = ww
+            .lower_bounds
+            .iter()
+            .copied()
+            .filter(|&l| l > 0.0)
+            .reduce(f64::min);
+        if let Some(lowest) = lowest.filter(|&l| ww.weight_floor > l) {
+            let below: Vec<(usize, f64)> = ww
+                .lower_bounds
+                .iter()
+                .enumerate()
+                .filter(|&(_, &l)| l > 0.0 && l < ww.weight_floor)
+                .map(|(b, &l)| (b, ww.weight_floor / l))
+                .collect();
+            out.push(
+                Finding::new("weight_floor_above_windows", Severity::Warning, Some(p))
+                    .message(format!(
+                        "weight_floor {:.3e} is above the lowest lower bound of the {k} windows \
+                         ({lowest:.3e}), so below it the floor overrides them.",
+                        ww.weight_floor
+                    ))
+                    .suggest("Set weight_floor below every lower bound.")
+                    .value("weight_floor", ww.weight_floor)
+                    .value("lowest_lower_bound", lowest)
+                    .value("bins_below_floor", below.len() as f64)
+                    .bins_by(below),
+            );
+        }
+        out.extend(steep_neighbours(ww));
+        out.extend(steep_groups(ww));
+        out.extend(missing_windows(ww));
+
+        let born: Vec<_> = births.iter().filter(|b| b.particle_type == p).collect();
+        if born.is_empty() {
+            continue;
+        }
+        if let Some(bins) = ww.energy_bins.as_ref() {
+            let share = |n: usize| n as f64 / born.len() as f64;
+            if let Some(&bottom) = bins.first() {
+                let below = born.iter().filter(|b| b.energy < bottom).count();
+                if 2 * below > born.len() {
+                    out.push(
+                        Finding::new("energy_bins_above_source", Severity::Warning, Some(p))
+                            .message(format!(
+                                "the {k} windows' energy bins start at {bottom:.4e} eV, above \
+                                 the energy of {:.0}% of the source particles, which have no \
+                                 window, and slowing down never gives them one.",
+                                100.0 * share(below)
+                            ))
+                            .suggest("Extend the energy bins down over the source energies.")
+                            .value("source_share", share(below))
+                            .value("lowest_edge_eV", bottom),
+                    );
+                }
+            }
+            if let Some(&top) = bins.last() {
+                let above = born.iter().filter(|b| b.energy > top).count();
+                if 2 * above > born.len() {
+                    out.push(
+                        Finding::new("energy_bins_below_source", Severity::Warning, Some(p))
+                            .message(format!(
+                                "the {k} windows' energy bins end at {top:.4e} eV, below the \
+                                 energy of {:.0}% of the source particles, which have no window \
+                                 until they fall below it.",
+                                100.0 * share(above)
+                            ))
+                            .suggest("Extend the energy bins up over the source energies.")
+                            .value("source_share", share(above))
+                            .value("highest_edge_eV", top),
+                    );
+                }
+            }
+        }
+        let located: Vec<(usize, f64, f64)> = born
+            .iter()
+            .filter_map(|b| {
+                let bin = ww.locate(b.position, b.energy)?;
+                let (lower, upper) = ww.bounds_at(bin)?;
+                Some((bin, b.weight / upper, lower / b.weight))
+            })
+            .collect();
+        if located.is_empty() {
+            continue;
+        }
+        let high = median(located.iter().map(|l| l.1).collect());
+        let low = median(located.iter().map(|l| l.2).collect());
+        let source_bins = |pick: fn(&(usize, f64, f64)) -> f64| {
+            located.iter().map(|l| (l.0, pick(l))).collect::<Vec<_>>()
+        };
+        if high > FAR {
+            out.push(
+                Finding::new("windows_below_source_weight", Severity::Warning, Some(p))
+                    .message(format!(
+                        "the {k} windows where most source particles are born sit {high:.0} \
+                         times below the source weight, so each is split that many times at its \
+                         first collisions."
+                    ))
+                    .suggest(
+                        "Windows are usually scaled so the source weight falls in the window at \
+                         the source.",
+                    )
+                    .value("factor", high)
+                    .bins_by(source_bins(|l| l.1)),
+            );
+        }
+        if low > FAR {
+            out.push(
+                Finding::new("windows_above_source_weight", Severity::Warning, Some(p))
+                    .message(format!(
+                        "the {k} windows where most source particles are born sit {low:.0} \
+                         times above the source weight, so most are lost to roulette at their \
+                         first collision."
+                    ))
+                    .suggest(
+                        "Windows are usually scaled so the source weight falls in the window at \
+                         the source.",
+                    )
+                    .value("factor", low)
+                    .bins_by(source_bins(|l| l.2)),
+            );
+        }
+    }
+    out
+}
+
+/// Neighbouring voxels of one group whose windows differ by more than
+/// `max_split`. A particle crossing into the lower one arrives more than
+/// `max_split` times too heavy, more than one split can correct, and between
+/// collisions nothing checks it at all.
+fn steep_neighbours(ww: &WeightWindowBounds) -> Option<Finding> {
+    let [nx, ny, nz] = ww.mesh.shape();
+    let nv = nx * ny * nz;
+    // A relative tolerance, so a step of exactly max_split (as computed in
+    // floating point) is not counted.
+    let limit = ww.max_split as f64 * (1.0 + 1e-9);
+    let mut steep: Vec<(usize, f64)> = Vec::new();
+    let mut pairs = 0usize;
+    let mut worst = 1.0f64;
+    for g in 0..ww.n_groups() {
+        let base = g * nv;
+        let at = |ix: usize, iy: usize, iz: usize| base + ix + nx * (iy + ny * iz);
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for ix in 0..nx {
+                    let a = at(ix, iy, iz);
+                    let la = ww.lower_bounds[a];
+                    if la <= 0.0 {
+                        continue;
+                    }
+                    let next = [
+                        (ix + 1 < nx).then(|| at(ix + 1, iy, iz)),
+                        (iy + 1 < ny).then(|| at(ix, iy + 1, iz)),
+                        (iz + 1 < nz).then(|| at(ix, iy, iz + 1)),
+                    ];
+                    for b in next.into_iter().flatten() {
+                        let lb = ww.lower_bounds[b];
+                        if lb <= 0.0 {
+                            continue;
+                        }
+                        pairs += 1;
+                        let ratio = la.max(lb) / la.min(lb);
+                        if ratio > limit {
+                            worst = worst.max(ratio);
+                            steep.push((if la < lb { a } else { b }, ratio));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if steep.is_empty() {
+        return None;
+    }
+    let share = steep.len() as f64 / pairs.max(1) as f64;
+    let severity = if share > 0.01 {
+        Severity::Warning
+    } else {
+        Severity::Info
+    };
+    let k = kind(ww.particle);
+    Some(
+        Finding::new("steep_neighbours", severity, Some(ww.particle))
+            .message(format!(
+                "{} pairs of neighbouring {k} window voxels ({:.1}% of pairs) differ by more \
+                 than max_split={}, up to {worst:.3e}-fold: a particle crossing into the lower \
+                 one arrives too heavy for one split to correct.",
+                steep.len(),
+                100.0 * share,
+                ww.max_split
+            ))
+            .suggest(
+                "Use a finer window mesh where the windows fall steeply, or a coarser one \
+                 overall if the steps are noise from a short generation.",
+            )
+            .value("pairs", steep.len() as f64)
+            .value("share", share)
+            .value("worst_ratio", worst)
+            .bins_by(steep),
+    )
+}
+
+/// Voxels whose windows in neighbouring energy groups differ by more than
+/// `max_split`: a particle slowing down from one group to the next is split or
+/// rouletted that much at its next check. Each group's windows are scaled to
+/// that group's own flux, so large steps between groups are common deep in a
+/// shield, where the fast flux has fallen much further than the slow.
+fn steep_groups(ww: &WeightWindowBounds) -> Option<Finding> {
+    let n_g = ww.n_groups();
+    if n_g < 2 {
+        return None;
+    }
+    let nv = ww.num_voxels();
+    // A relative tolerance, so a step of exactly max_split (as computed in
+    // floating point) is not counted.
+    let limit = ww.max_split as f64 * (1.0 + 1e-9);
+    let mut steep: Vec<(usize, f64)> = Vec::new();
+    let mut pairs = 0usize;
+    let mut worst = 1.0f64;
+    for g in 0..n_g - 1 {
+        for v in 0..nv {
+            let (a, b) = (g * nv + v, (g + 1) * nv + v);
+            let (la, lb) = (ww.lower_bounds[a], ww.lower_bounds[b]);
+            if la <= 0.0 || lb <= 0.0 {
+                continue;
+            }
+            pairs += 1;
+            let ratio = la.max(lb) / la.min(lb);
+            if ratio > limit {
+                worst = worst.max(ratio);
+                steep.push((if la < lb { a } else { b }, ratio));
+            }
+        }
+    }
+    if steep.is_empty() {
+        return None;
+    }
+    let share = steep.len() as f64 / pairs.max(1) as f64;
+    let k = kind(ww.particle);
+    Some(
+        Finding::new("steep_groups", Severity::Info, Some(ww.particle))
+            .message(format!(
+                "in {} voxels ({:.1}%) the {k} windows of neighbouring energy groups differ by \
+                 more than max_split={}, up to {worst:.3e}-fold, so a particle changing group \
+                 there is split or rouletted that much.",
+                steep.len(),
+                100.0 * share,
+                ww.max_split
+            ))
+            .suggest(
+                "Expected deep in a shield. If those voxels matter and the maps show heavy \
+                 splitting or roulette there, try fewer energy groups.",
+            )
+            .value("voxels", steep.len() as f64)
+            .value("share", share)
+            .value("worst_ratio", worst)
+            .bins_by(steep),
+    )
+}
+
+/// Bins without a window (a negative lower bound), where particles run
+/// analog: usually voxels the generation never reached.
+fn missing_windows(ww: &WeightWindowBounds) -> Option<Finding> {
+    let nv = ww.num_voxels();
+    let missing: Vec<(usize, f64)> = ww
+        .lower_bounds
+        .iter()
+        .enumerate()
+        .filter(|&(_, &l)| l < 0.0)
+        .map(|(b, _)| (b, 0.0))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let share = missing.len() as f64 / ww.lower_bounds.len().max(1) as f64;
+    let k = kind(ww.particle);
+    let mut per_group = String::new();
+    if ww.n_groups() > 1 {
+        let counts: Vec<String> = (0..ww.n_groups())
+            .map(|g| {
+                let n = missing.iter().filter(|(b, _)| b / nv == g).count();
+                format!("{:.0}%", 100.0 * n as f64 / nv as f64)
+            })
+            .collect();
+        per_group = format!(" (by group: {})", counts.join(", "));
+    }
+    let severity = if share > 0.2 {
+        Severity::Warning
+    } else {
+        Severity::Info
+    };
+    let mut finding = Finding::new("missing_windows", severity, Some(ww.particle))
+        .message(format!(
+            "{:.1}% of the {k} window bins have no window{per_group}; particles there run \
+             analog.",
+            100.0 * share
+        ))
+        .suggest(
+            "Bins outside the geometry or in void need none. Inside material they are \
+             usually where the generation never reached: run it longer, or with a lower \
+             relative_error target.",
+        )
+        .value("bins", missing.len() as f64)
+        .value("share", share);
+    // Listed in bin order: the shape of the gap matters more than an order.
+    finding.bins = missing.iter().take(MAX_BINS).map(|(b, _)| *b).collect();
+    Some(finding)
+}
+
+// ---------------------------------------------------------------------------
+// After a run
+// ---------------------------------------------------------------------------
+
+/// Share of histories that may reach the weight-window split budget before
+/// the run warns. With DeGVR windows on 3D concrete, steel and air models, up
+/// to 1.5% of histories reached it. Lifting the budget a hundredfold there cut
+/// the deepest tally's error per history by up to a quarter, but transported
+/// up to about 80% more particles, so the run was no more efficient: below this
+/// share there is nothing to change. A large share usually means windows that
+/// split far more than the flux falls.
+pub const SPLIT_BUDGET_WARN_SHARE: f64 = 0.05;
+/// A run warns when this share of collisions of a windowed particle found no
+/// window.
+pub const NO_WINDOW_WARN_SHARE: f64 = 0.10;
+/// A run warns when this share of splits needed more than `max_split` copies.
+pub const CAPPED_WARN_SHARE: f64 = 0.20;
+/// A voxel's particles arrive "far" too heavy when their mean excess over the
+/// window is this many e-folds beyond what one `max_split` split corrects.
+pub const HEAVY_MARGIN_EFOLDS: f64 = 1.0;
+/// Fewest checks above (or below) the window before a voxel's mean is judged.
+pub const MIN_MAP_CHECKS: u64 = 20;
+
+/// Findings from what the windows did in a run: its totals, how much of the
+/// geometry the windows covered and, when the run kept them, the per-voxel
+/// maps (in the order of `windows`).
+pub fn check_run(
+    counts: &WeightWindowCounts,
+    coverage: &[WindowCoverage],
+    windows: &[&WeightWindowBounds],
+    maps: &[WeightWindowMap],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let c = counts;
+    let map_for = |p: ParticleType| maps.iter().find(|m| m.particle == p);
+    let no_maps_hint = if maps.is_empty() {
+        " Run with weight_window_maps=True to see where."
+    } else {
+        ""
+    };
+    if c.histories > 0
+        && c.histories_at_split_budget as f64 >= SPLIT_BUDGET_WARN_SHARE * c.histories as f64
+    {
+        let share = c.histories_at_split_budget as f64 / c.histories as f64;
+        let mut f = Finding::new("split_budget", Severity::Warning, None)
+            .message(format!(
+                "{} of {} histories ({:.1}%) reached the weight-window split budget of {} \
+                 copies, which refused {} more. Tallies stay unbiased, but what these histories \
+                 reach last gets fewer, heavier particles, and this many histories at the budget \
+                 usually means the windows split far more than the flux falls: they drop faster \
+                 than the flux from voxel to voxel, or sit far below the source weight.",
+                c.histories_at_split_budget,
+                c.histories,
+                100.0 * share,
+                c.split_budget,
+                c.splits_cut_short,
+            ))
+            .suggest(format!(
+                "Regenerate the windows, or use a coarser window mesh.{no_maps_hint}"
+            ))
+            .value("share", share)
+            .value("copies_refused", c.splits_cut_short as f64);
+        if let Some(m) = maps.iter().find(|m| m.field("splits_cut_short").is_some()) {
+            f.particle = Some(m.particle);
+            let refused = m.field("splits_cut_short").unwrap_or(&[]);
+            f = f.bins_by(
+                refused
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &n)| n > 0)
+                    .map(|(b, &n)| (b, n as f64))
+                    .collect(),
+            );
+        }
+        out.push(f);
+    }
+    if c.weight_floor_roulettes > 0 {
+        out.push(
+            Finding::new("weight_floor_roulettes", Severity::Warning, None)
+                .message(format!(
+                    "the weight floor played {} roulettes inside the windows, which killed {} \
+                     particles. The roulette keeps the tallies unbiased, but a floor above the \
+                     windows overrides them there.",
+                    c.weight_floor_roulettes, c.weight_floor_kills,
+                ))
+                .suggest("Set weight_floor below every window's lower bound.")
+                .value("roulettes", c.weight_floor_roulettes as f64)
+                .value("kills", c.weight_floor_kills as f64),
+        );
+    }
+    let collisions = c.checks + c.no_window;
+    if c.checks == 0 && c.no_window > 0 {
+        out.push(
+            Finding::new("windows_never_acted", Severity::Warning, None)
+                .message(format!(
+                    "the weight windows acted at none of the {} collisions of their particle \
+                     types: every one was outside the window mesh or energy bins, or in a voxel \
+                     without a window, so the windows did nothing.",
+                    c.no_window,
+                ))
+                .suggest("Check the window mesh and energy bins cover where particles go.")
+                .value("collisions", c.no_window as f64),
+        );
+    } else if collisions > 0 && c.no_window as f64 > NO_WINDOW_WARN_SHARE * collisions as f64 {
+        let share = c.no_window as f64 / collisions as f64;
+        let mut f = Finding::new("no_window_collisions", Severity::Warning, None)
+            .message(format!(
+                "{:.0}% of collisions of windowed particles found no window: outside the window \
+                 mesh or energy bins, or in a voxel without one. Particles there run analog.",
+                100.0 * share
+            ))
+            .suggest(format!(
+                "Extend the window mesh or energy bins, or generate longer so every voxel \
+                 gets a window.{no_maps_hint}"
+            ))
+            .value("share", share);
+        if let Some(m) = maps.iter().find(|m| m.field("no_window").is_some()) {
+            let nw = m.field("no_window").unwrap_or(&[]);
+            f = f.bins_by(
+                nw.iter()
+                    .enumerate()
+                    .filter(|&(_, &n)| n > 0)
+                    .map(|(b, &n)| (b, n as f64))
+                    .collect(),
+            );
+        }
+        out.push(f);
+    }
+    if c.split_events > 0
+        && c.splits_capped_at_max_split as f64 > CAPPED_WARN_SHARE * c.split_events as f64
+    {
+        let share = c.splits_capped_at_max_split as f64 / c.split_events as f64;
+        out.push(
+            Finding::new("splits_capped", Severity::Warning, None)
+                .message(format!(
+                    "{:.0}% of splits needed more than max_split copies: particles arrive far \
+                     heavier than their windows, because neighbouring windows differ by more \
+                     than max_split, or particles stream across voxels between collisions.",
+                    100.0 * share
+                ))
+                .suggest(format!(
+                    "A finer window mesh where the windows fall steeply.{no_maps_hint}"
+                ))
+                .value("share", share),
+        );
+    }
+    for cov in coverage.iter().filter(|c| !c.short_on.is_empty()) {
+        out.push(
+            Finding::new("mesh_short_of_geometry", Severity::Info, Some(cov.particle))
+                .message(format!(
+                    "the {} window mesh covers {:.1}% of the geometry's bounding box and stops \
+                     short on {}; particles outside it run analog.",
+                    kind(cov.particle),
+                    100.0 * cov.fraction,
+                    cov.short_on.join(", ")
+                ))
+                .suggest("Extend the window mesh over the whole geometry, unless that part needs no windows.")
+                .value("fraction", cov.fraction),
+        );
+    }
+    for &ww in windows {
+        if let Some(m) = map_for(ww.particle) {
+            out.extend(check_map(ww, m));
+        }
+    }
+    out
+}
+
+/// Per-voxel findings from one window's map.
+fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let k = kind(ww.particle);
+    let one_split = (ww.max_split as f64).ln();
+    let above = m.mean_log_distance(Side::Above);
+    let below = m.mean_log_distance(Side::Below);
+    let n_above = m.field("above_window").unwrap_or(&[]);
+    let n_below = m.field("below_window").unwrap_or(&[]);
+    let checks = m.field("checks").unwrap_or(&[]);
+    let total_checks: u64 = checks.iter().sum();
+
+    // Too heavy: particles arrive more e-folds above the window than one
+    // split corrects, plus a margin.
+    let heavy: Vec<(usize, f64)> = above
+        .iter()
+        .zip(n_above)
+        .enumerate()
+        .filter(|&(_, (&a, &n))| n >= MIN_MAP_CHECKS && a > one_split + HEAVY_MARGIN_EFOLDS)
+        .map(|(b, (&a, _))| (b, a))
+        .collect();
+    if !heavy.is_empty() {
+        let worst = heavy.iter().map(|h| h.1).fold(0.0, f64::max);
+        let heavy_checks: u64 = heavy.iter().map(|(b, _)| checks[*b]).sum();
+        let share = heavy_checks as f64 / total_checks.max(1) as f64;
+        let severity = if share > 0.01 {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        out.push(
+            Finding::new("arrive_too_heavy", severity, Some(ww.particle))
+                .message(format!(
+                    "in {} {k} window bins (with {:.1}% of the checks) particles arrive on \
+                     average more than {:.1} e-folds above their window, up to {worst:.1} \
+                     ({:.3e}-fold): more than one split corrects. The windows fall faster than \
+                     particles can follow there, or particles cross several voxels between \
+                     collisions.",
+                    heavy.len(),
+                    100.0 * share,
+                    one_split + HEAVY_MARGIN_EFOLDS,
+                    worst.exp()
+                ))
+                .suggest(
+                    "A finer window mesh there, smoother windows, or (for streaming paths) \
+                     windows checked as particles cross voxels.",
+                )
+                .value("bins", heavy.len() as f64)
+                .value("check_share", share)
+                .value("worst_efolds", worst)
+                .bins_by(heavy),
+        );
+    }
+
+    // Split on the way in, rouletted on the way back: particles arrive far
+    // below their window.
+    let light: Vec<(usize, f64)> = below
+        .iter()
+        .zip(n_below)
+        .enumerate()
+        .filter(|&(_, (&d, &n))| n >= MIN_MAP_CHECKS && d > one_split + HEAVY_MARGIN_EFOLDS)
+        .map(|(b, (&d, _))| (b, d))
+        .collect();
+    if !light.is_empty() {
+        let worst = light.iter().map(|l| l.1).fold(0.0, f64::max);
+        let kills: u64 = m.field("roulette_kills").unwrap_or(&[]).iter().sum();
+        let copies: u64 = m.field("split_copies").unwrap_or(&[]).iter().sum();
+        out.push(
+            Finding::new("arrive_too_light", Severity::Info, Some(ww.particle))
+                .message(format!(
+                    "in {} {k} window bins particles arrive on average more than {:.1} e-folds \
+                     below their window, up to {worst:.1}, typically scattering back from deeper \
+                     voxels with lighter windows. The run rouletted {kills} particles and split \
+                     off {copies} copies.",
+                    light.len(),
+                    one_split + HEAVY_MARGIN_EFOLDS,
+                ))
+                .suggest(
+                    "Expected behind a steep window gradient. If it costs much (many kills \
+                     against copies), the windows fall faster than the flux.",
+                )
+                .value("bins", light.len() as f64)
+                .value("worst_efolds", worst)
+                .value("roulette_kills", kills as f64)
+                .value("split_copies", copies as f64)
+                .bins_by(light),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yamc_tallies::RegularRectangularMesh;
+
+    fn window(lower: Vec<f64>, groups: Option<Vec<f64>>) -> WeightWindowBounds {
+        let n = lower.len() / groups.as_ref().map_or(1, |g| g.len() - 1);
+        WeightWindowBounds {
+            mesh: RegularRectangularMesh::new([0.0; 3], [n as f64, 1.0, 1.0], [n, 1, 1]),
+            particle: ParticleType::Neutron,
+            energy_bins: groups,
+            upper_bounds: lower.iter().map(|l| l * 5.0).collect(),
+            lower_bounds: lower,
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+        }
+    }
+
+    fn codes(f: &[Finding]) -> Vec<&str> {
+        f.iter().map(|f| f.code.as_str()).collect()
+    }
+
+    #[test]
+    fn steep_neighbours_names_the_lower_voxel() {
+        let ww = window(vec![1.0, 0.5, 0.001, 0.0005], None);
+        let f = check_windows(&[&ww], &[]);
+        assert_eq!(codes(&f), ["steep_neighbours"]);
+        assert_eq!(f[0].bins, [2]);
+        assert!((f[0].values["worst_ratio"] - 500.0).abs() < 1e-9);
+        assert_eq!(f[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn steep_groups_and_missing_windows() {
+        // Two voxels, two groups; voxel 1 of group 1 has no window.
+        let ww = window(vec![1.0, 0.5, 1e-3, -1.0], Some(vec![1.0, 10.0, 100.0]));
+        let f = check_windows(&[&ww], &[]);
+        assert_eq!(codes(&f), ["steep_groups", "missing_windows"]);
+        assert_eq!(f[0].bins, [2]);
+        assert_eq!(f[1].bins, [3]);
+        assert!((f[1].values["share"] - 0.25).abs() < 1e-12);
+        assert!(f[1].message.contains("by group: 0%, 50%"));
+        assert_eq!(f[1].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn source_weight_far_from_the_windows() {
+        let ww = window(vec![1e-3, 1e-3], None);
+        let births: Vec<Particle> = (0..10)
+            .map(|_| Particle::new([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], 1e6))
+            .collect();
+        let f = check_windows(&[&ww], &births);
+        assert_eq!(codes(&f), ["windows_below_source_weight"]);
+        assert_eq!(f[0].bins, [0]);
+        assert!((f[0].values["factor"] - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn run_totals_give_findings() {
+        let counts = WeightWindowCounts {
+            histories: 100,
+            histories_at_split_budget: 10,
+            split_budget: 10_000,
+            split_events: 100,
+            splits_capped_at_max_split: 50,
+            checks: 80,
+            no_window: 20,
+            ..Default::default()
+        };
+        let f = check_run(&counts, &[], &[], &[]);
+        assert_eq!(
+            codes(&f),
+            ["split_budget", "no_window_collisions", "splits_capped"]
+        );
+        assert!(f[0].suggest.contains("weight_window_maps=True"));
+        let quiet = WeightWindowCounts {
+            histories: 100,
+            checks: 10,
+            ..Default::default()
+        };
+        assert!(check_run(&quiet, &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn maps_locate_heavy_and_light_arrivals() {
+        use crate::ww_maps::{MapField, WeightWindowMapAccumulator};
+        let ww = window(vec![1.0, 0.1], None);
+        let acc = WeightWindowMapAccumulator::new(&ww);
+        for _ in 0..30 {
+            acc.add(MapField::Checks, 1, 1);
+            acc.add(MapField::AboveWindow, 1, 1);
+            acc.add_log_distance(1, Side::Above, 5.0);
+            acc.add(MapField::Checks, 0, 1);
+            acc.add(MapField::BelowWindow, 0, 1);
+            acc.add_log_distance(0, Side::Below, 6.0);
+        }
+        let map = acc.snapshot(&ww);
+        let f = check_run(&WeightWindowCounts::default(), &[], &[&ww], &[map]);
+        assert_eq!(codes(&f), ["arrive_too_heavy", "arrive_too_light"]);
+        assert_eq!(f[0].bins, [1]);
+        assert_eq!(f[1].bins, [0]);
+        assert!((f[0].values["worst_efolds"] - 5.0).abs() < 1e-6);
+    }
+}

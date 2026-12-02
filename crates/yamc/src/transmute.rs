@@ -516,8 +516,10 @@ impl Model {
             // The transports below run with transmutation tallies, which keeps
             // them quiet about the windows, so the warnings are said once here.
             if crate::mpi_context::MpiContext::init().is_root() {
-                for warning in self.weight_window_warnings()? {
-                    eprintln!("WARNING: {warning}");
+                for f in self.check_weight_windows()? {
+                    if f.severity == crate::ww_diagnose::Severity::Warning {
+                        eprintln!("WARNING: {}", f.printed());
+                    }
                 }
             }
             println!("Scouting transport for the flux spectrum the product screening needs...");

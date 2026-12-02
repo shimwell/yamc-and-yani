@@ -392,6 +392,7 @@ impl PyModel {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             last_weight_window_maps: Vec::new(),
+            last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -1022,16 +1023,35 @@ impl PyModel {
         }
     }
 
-    /// Problems with the model's weight windows that show before any transport,
-    /// as the messages a run prints as warnings: windows that sit more than ten
-    /// times below or above the source weight where most source particles are
-    /// born, energy bins that miss most source particles, and a weight floor
-    /// above some lower bounds. An empty list when there is nothing to say;
-    /// ``ValueError`` when a run would refuse the model.
-    pub fn weight_window_warnings(&self) -> PyResult<Vec<String>> {
-        self.inner
-            .weight_window_warnings()
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+    /// Check the model's weight windows without transporting anything.
+    ///
+    /// Returns findings, the same dicts as ``TransportResults.diagnose()``
+    /// (see there for the keys). Against 1,000 source particles: windows more
+    /// than ten times below or above the source weight where most source
+    /// particles are born (``windows_below_source_weight``,
+    /// ``windows_above_source_weight``) and energy bins that miss most of them
+    /// (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+    /// windows alone: a weight floor above some lower bounds
+    /// (``weight_floor_above_windows``), neighbouring voxels whose windows
+    /// differ by more than ``max_split`` (``steep_neighbours``), the same
+    /// between neighbouring energy groups (``steep_groups``), and bins without
+    /// a window (``missing_windows``). A run prints the ``"warning"`` ones.
+    /// An empty list when there is nothing to say.
+    ///
+    /// Raises:
+    ///     ValueError: A run would refuse the model.
+    pub fn check_weight_windows<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        let findings = self
+            .inner
+            .check_weight_windows()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        findings
+            .iter()
+            .map(|f| crate::simulation::results::finding_dict(py, f))
+            .collect()
     }
 
     /// Estimate the auto DeGVR density-reduction factor N and the optical depth

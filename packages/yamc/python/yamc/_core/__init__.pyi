@@ -3627,14 +3627,25 @@ class Model:
             ``variance_reduction=[ww]``; pass a returned list straight through as
             ``variance_reduction=windows``.
         """
-    def weight_window_warnings(self) -> builtins.list[builtins.str]:
+    def check_weight_windows(self) -> builtins.list[dict]:
         r"""
-        Problems with the model's weight windows that show before any transport,
-        as the messages a run prints as warnings: windows that sit more than ten
-        times below or above the source weight where most source particles are
-        born, energy bins that miss most source particles, and a weight floor
-        above some lower bounds. An empty list when there is nothing to say;
-        ``ValueError`` when a run would refuse the model.
+        Check the model's weight windows without transporting anything.
+        
+        Returns findings, the same dicts as ``TransportResults.diagnose()``
+        (see there for the keys). Against 1,000 source particles: windows more
+        than ten times below or above the source weight where most source
+        particles are born (``windows_below_source_weight``,
+        ``windows_above_source_weight``) and energy bins that miss most of them
+        (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+        windows alone: a weight floor above some lower bounds
+        (``weight_floor_above_windows``), neighbouring voxels whose windows
+        differ by more than ``max_split`` (``steep_neighbours``), the same
+        between neighbouring energy groups (``steep_groups``), and bins without
+        a window (``missing_windows``). A run prints the ``"warning"`` ones.
+        An empty list when there is nothing to say.
+        
+        Raises:
+            ValueError: A run would refuse the model.
         """
     def estimate_density_reduction(self, generator: WeightWindowGeneratorDeGVR) -> tuple[builtins.float, builtins.float]:
         r"""
@@ -8726,6 +8737,33 @@ class TransportResults:
             >>> per_second = results.with_source_strength(5e15)
             >>> per_pulse = results.with_source_strength(1e19, per="pulse")
             >>> per_second[heating].to("W/cm3").mean
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        What is wrong, or worth knowing, about how the weight windows worked in
+        this run, as findings a person can read and a program can act on.
+        
+        Each finding is a dict:
+        
+        - ``code``: a stable name for the check, e.g. ``"split_budget"``;
+        - ``severity``: ``"warning"`` (the windows work against the run: the run
+          printed it) or ``"info"`` (worth knowing; nothing need change);
+        - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
+          the windows together;
+        - ``message`` and ``suggest``: what was found and what to change;
+        - ``values``: the numbers behind it, by name;
+        - ``bins``: the window bins it applies to, worst first, as flat indices
+          into ``lower_bounds`` and the ``weight_window_maps`` arrays (at most
+          1,000; empty when it applies to the windows as a whole).
+        
+        The findings of ``Model.check_weight_windows()``, made before the run,
+        come first. Then those from what the windows did: ``split_budget``,
+        ``weight_floor_roulettes``, ``windows_never_acted``,
+        ``no_window_collisions``, ``splits_capped`` and
+        ``mesh_short_of_geometry``, and, from a run with
+        ``weight_window_maps=True``, ``arrive_too_heavy`` and
+        ``arrive_too_light``, which say where. An empty list for a run without
+        windows, and for combined, reloaded or transmutation-step results.
         """
     def combine(self, *others: typing.Any) -> TransportResults:
         r"""

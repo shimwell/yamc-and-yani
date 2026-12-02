@@ -414,6 +414,35 @@ def test_weight_window_maps_add_up_to_the_run_totals(tmp_path):
 
 
 @requires_data
+def test_diagnose_names_the_problem_and_where():
+    """Windows falling tenfold per voxel, much faster than the flux, send
+    histories to the split budget; the findings say so, and with maps say
+    where particles arrive too heavy."""
+    model, _, _ = _rod_with_falling_windows()
+    results = model.simulate_transport(total_particles=100, seed=1, weight_window_maps=True)
+    found = {f["code"]: f for f in results.diagnose()}
+    budget = found["split_budget"]
+    assert budget["severity"] == "warning"
+    assert budget["values"]["share"] > 0.05
+    assert budget["bins"] and "weight_window_maps" not in budget["suggest"]
+    heavy = found["arrive_too_heavy"]
+    assert heavy["particle"] == "neutron" and heavy["bins"]
+    assert all(0 <= b < 8 for b in heavy["bins"])
+    assert heavy["values"]["worst_efolds"] > math.log(10) + 1
+    # Without maps the same totals give the finding, pointing at the maps.
+    plain = {f["code"]: f for f in model.simulate_transport(total_particles=100, seed=1).diagnose()}
+    assert "weight_window_maps=True" in plain["split_budget"]["suggest"]
+    assert "arrive_too_heavy" not in plain
+    # The pre-run check sees the steps between voxels, tenfold, at max_split:
+    # not more than max_split, so nothing to say there.
+    assert "steep_neighbours" not in {f["code"] for f in model.check_weight_windows()}
+    # A run without windows has nothing to say.
+    bare, _, _ = _rod_with_falling_windows()
+    bare.variance_reduction = []
+    assert bare.simulate_transport(total_particles=10, seed=1).diagnose() == []
+
+
+@requires_data
 def test_time_to_error_projects_from_transport_time():
     """The projection scales the run's transport time per history by the
     squared ratio of the worst bin's error to the target."""
@@ -443,8 +472,9 @@ def test_time_to_error_projects_from_transport_time():
 
 
 @requires_data
-def test_weight_window_warnings():
-    """Windows that cannot work as set are caught before any transport."""
+def test_check_weight_windows():
+    """Windows that cannot work as set are caught before any transport, as
+    findings with a code, the numbers behind them and the bins they name."""
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
     )
@@ -459,18 +489,31 @@ def test_weight_window_warnings():
     tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")
     good = [0.3 / 1.6**i for i in range(8)]  # falling about as the flux does
 
-    def warnings(**ww):
+    def findings(**ww):
         windows = [yamc.WeightWindowBounds(mesh=mesh, **ww)] if ww else []
         model = yamc.Model(geometry=geom, source=src, tallies=[tally], variance_reduction=windows)
-        return " ".join(model.weight_window_warnings())
+        return {f["code"]: f for f in model.check_weight_windows()}
 
-    assert warnings() == ""
-    assert warnings(lower_bounds=good) == ""
-    assert "below the source weight" in warnings(lower_bounds=[x * 1e-3 for x in good])
-    assert "above the source weight" in warnings(lower_bounds=[x * 1e3 for x in good])
-    assert "energy bins end" in warnings(lower_bounds=good, energy_bins=[1e-5, 1e5])
-    assert "energy bins start" in warnings(lower_bounds=good, energy_bins=[2e6, 2e7])
-    assert "weight_floor" in warnings(lower_bounds=good, weight_floor=1e-1)
+    assert findings() == {}
+    assert findings(lower_bounds=good) == {}
+    low = findings(lower_bounds=[x * 1e-3 for x in good])["windows_below_source_weight"]
+    assert low["severity"] == "warning" and low["particle"] == "neutron"
+    assert "below the source weight" in low["message"]
+    assert low["values"]["factor"] > 10 and low["bins"] == [0]
+    assert "above the source weight" in findings(lower_bounds=[x * 1e3 for x in good])[
+        "windows_above_source_weight"
+    ]["message"]
+    assert "energy_bins_below_source" in findings(lower_bounds=good, energy_bins=[1e-5, 1e5])
+    assert "energy_bins_above_source" in findings(lower_bounds=good, energy_bins=[2e6, 2e7])
+    floor = findings(lower_bounds=good, weight_floor=1e-1)["weight_floor_above_windows"]
+    assert floor["bins"] == [7, 6, 5, 4, 3]  # lowest windows first
+    # A hundredfold step between voxels 3 and 4 names voxel 4, where particles
+    # arrive too heavy; a missing window is listed too.
+    step = good[:4] + [x * 1e-2 for x in good[4:]]
+    steep = findings(lower_bounds=step)["steep_neighbours"]
+    assert steep["bins"] == [4] and steep["values"]["worst_ratio"] == pytest.approx(160.0)
+    hole = findings(lower_bounds=good[:7] + [-1.0])["missing_windows"]
+    assert hole["bins"] == [7] and hole["severity"] == "info"
 
     # Non-finite bounds and a window with no width are refused outright.
     with pytest.raises(ValueError, match="finite"):

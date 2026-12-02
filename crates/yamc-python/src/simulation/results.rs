@@ -917,6 +917,10 @@ pub struct PyTransportResults {
     /// them; empty otherwise, and for combined, reloaded or transmutation-step
     /// results.
     pub weight_window_maps: Vec<yamc::ww_maps::WeightWindowMap>,
+    /// What the weight-window checks found before and after the run; empty
+    /// without windows, and for combined, reloaded or transmutation-step
+    /// results.
+    pub weight_window_findings: Vec<yamc::ww_diagnose::Finding>,
     /// Why the run stopped, or `None` for GPU runs and for combined or
     /// reloaded results.
     pub stop_reason: Option<&'static str>,
@@ -1183,6 +1187,7 @@ impl PyTransportResults {
             weight_window_counts: self.weight_window_counts,
             weight_window_coverage: self.weight_window_coverage.clone(),
             weight_window_maps: self.weight_window_maps.clone(),
+            weight_window_findings: self.weight_window_findings.clone(),
             stop_reason: self.stop_reason,
         })
     }
@@ -1372,6 +1377,37 @@ impl PyTransportResults {
         Ok(Some(out))
     }
 
+    /// What is wrong, or worth knowing, about how the weight windows worked in
+    /// this run, as findings a person can read and a program can act on.
+    ///
+    /// Each finding is a dict:
+    ///
+    /// - ``code``: a stable name for the check, e.g. ``"split_budget"``;
+    /// - ``severity``: ``"warning"`` (the windows work against the run: the run
+    ///   printed it) or ``"info"`` (worth knowing; nothing need change);
+    /// - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
+    ///   the windows together;
+    /// - ``message`` and ``suggest``: what was found and what to change;
+    /// - ``values``: the numbers behind it, by name;
+    /// - ``bins``: the window bins it applies to, worst first, as flat indices
+    ///   into ``lower_bounds`` and the ``weight_window_maps`` arrays (at most
+    ///   1,000; empty when it applies to the windows as a whole).
+    ///
+    /// The findings of ``Model.check_weight_windows()``, made before the run,
+    /// come first. Then those from what the windows did: ``split_budget``,
+    /// ``weight_floor_roulettes``, ``windows_never_acted``,
+    /// ``no_window_collisions``, ``splits_capped`` and
+    /// ``mesh_short_of_geometry``, and, from a run with
+    /// ``weight_window_maps=True``, ``arrive_too_heavy`` and
+    /// ``arrive_too_light``, which say where. An empty list for a run without
+    /// windows, and for combined, reloaded or transmutation-step results.
+    fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.weight_window_findings
+            .iter()
+            .map(|f| finding_dict(py, f))
+            .collect()
+    }
+
     /// Provenance of the run(s) behind these results: a list of dicts
     /// with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
     /// ``data_libraries``, ``data_releases``, ``material_slots``,
@@ -1519,6 +1555,7 @@ impl PyTransportResults {
             weight_window_counts: None,
             weight_window_coverage: Vec::new(),
             weight_window_maps: Vec::new(),
+            weight_window_findings: Vec::new(),
             stop_reason: None,
         })
     }
@@ -1725,6 +1762,32 @@ pub(crate) fn citations_list<'py>(
     Ok(list)
 }
 
+/// One weight-window finding as the dict ``diagnose()`` returns.
+pub(crate) fn finding_dict<'py>(
+    py: Python<'py>,
+    f: &yamc::ww_diagnose::Finding,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("code", &f.code)?;
+    d.set_item("severity", f.severity.name())?;
+    d.set_item(
+        "particle",
+        f.particle.map(|p| match p {
+            yamc::track::ParticleType::Neutron => "neutron",
+            yamc::track::ParticleType::Photon => "photon",
+        }),
+    )?;
+    d.set_item("message", &f.message)?;
+    d.set_item("suggest", &f.suggest)?;
+    let values = PyDict::new(py);
+    for (k, v) in &f.values {
+        values.set_item(k, v)?;
+    }
+    d.set_item("values", values)?;
+    d.set_item("bins", f.bins.clone())?;
+    Ok(d)
+}
+
 /// The dict of ``weight_window_stats``, from a run's window counts.
 pub(crate) fn weight_window_counts_dict<'py>(
     py: Python<'py>,
@@ -1771,6 +1834,7 @@ pub(crate) fn build_results(
         weight_window_counts: model.last_weight_window_counts,
         weight_window_coverage: model.last_weight_window_coverage.clone(),
         weight_window_maps: model.last_weight_window_maps.clone(),
+        weight_window_findings: model.last_weight_window_findings.clone(),
         stop_reason: model.last_stop_reason.map(|r| r.name()),
         ..PyTransportResults::from(inner)
     })
@@ -1792,6 +1856,7 @@ impl From<TransportResults> for PyTransportResults {
             weight_window_counts: None,
             weight_window_coverage: Vec::new(),
             weight_window_maps: Vec::new(),
+            weight_window_findings: Vec::new(),
             stop_reason: None,
         }
     }
@@ -1821,6 +1886,7 @@ pub(crate) fn combine_inner(
         weight_window_counts: None,
         weight_window_coverage: Vec::new(),
         weight_window_maps: Vec::new(),
+        weight_window_findings: Vec::new(),
         stop_reason: None,
     })
 }

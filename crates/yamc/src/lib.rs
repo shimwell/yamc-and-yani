@@ -14,6 +14,7 @@ pub mod track;
 mod transport;
 pub mod util;
 pub mod variance_reduction;
+pub mod ww_diagnose;
 pub mod ww_maps;
 
 // `Model::transmute`: the transport-coupled driver over `yani-transmute`.
