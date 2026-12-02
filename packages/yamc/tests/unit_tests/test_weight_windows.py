@@ -1188,6 +1188,14 @@ def test_crossing_checks_split_across_a_void_and_stay_unbiased():
         # Crossing checks happen in the gap's voxels (z 10 to 30), where
         # there are no collisions.
         assert sum(m["crossing_checks"][2:6]) > 0
+    # Collision checks alone let heavy neutrons cross the gap unchecked, and
+    # the findings say where; entry checks leave nothing to report there.
+    found = {f["code"]: f for f in runs["collision"].diagnose()}
+    unchecked = found["unchecked_heavy_crossings"]
+    assert unchecked["particle"] == "neutron"
+    assert set(unchecked["bins"]) & {2, 3, 4, 5}
+    assert "entry" in unchecked["suggest"]
+    assert "unchecked_heavy_crossings" not in {f["code"] for f in runs["entry"].diagnose()}
     # Beyond the gap the flux agrees, voxel by voxel, within the statistics.
     a, ae = runs["collision"]["flux"].mean, runs["collision"]["flux"].standard_deviation
     for name in ("entry", "exit"):
