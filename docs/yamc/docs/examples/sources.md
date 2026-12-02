@@ -2,7 +2,9 @@
 
 Where particles start, at what energy and in which direction. A source's
 ``sample_n`` draws birth sites and energies without running any transport,
-which is how each source on this page is checked by eye.
+which is how each source on this page is checked by eye. For a list of sources,
+``yamc.sources.sample_n(sources, n)`` shares the ``n`` draws out by strength,
+as transport picks between them.
 
 ```python
 import matplotlib.pyplot as plt
@@ -86,17 +88,8 @@ plasma = yamc.sources.tokamak_source(
 )
 
 
-def sample(sources, n, seed=1):
-    """Birth sites and energies from a list of sources, shared by strength as transport does."""
-    strengths = np.array([source.strength for source in sources])
-    counts = np.random.default_rng(seed).multinomial(n, strengths / strengths.sum())
-    samples = [source.sample_n(int(k)) for source, k in zip(sources, counts) if k]
-    positions = np.concatenate([np.array(p) for p, _ in samples])
-    energies = np.concatenate([np.array(e) for _, e in samples])
-    return positions, energies
-
-
-positions, energies = sample(plasma, 40_000)
+# Birth sites shared out between the sources by strength, as transport picks them.
+positions, energies = (np.array(a) for a in yamc.sources.sample_n(plasma, 40_000, seed=1))
 radius = np.hypot(positions[:, 0], positions[:, 1])
 fig, ax = plt.subplots(figsize=(5, 6), layout="constrained")
 points = ax.scatter(radius, positions[:, 2], c=energies / 1e6, s=1, cmap="plasma")
@@ -140,7 +133,7 @@ stellarator_plasma = yamc.sources.stellarator_source(
     ion_temperature_separatrix=0.1e3,
     pedestal_rho=0.8,
 )
-positions, _ = sample(stellarator_plasma, 40_000)
+positions = np.array(yamc.sources.sample_n(stellarator_plasma, 40_000, seed=1)[0])
 fig, ax = plt.subplots(figsize=(5, 5), layout="constrained")
 ax.scatter(positions[:, 0], positions[:, 1], s=1, alpha=0.3)
 ax.set_aspect("equal")

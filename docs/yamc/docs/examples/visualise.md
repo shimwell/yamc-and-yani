@@ -143,13 +143,12 @@ sampled birth sites:
 
 ```python
 geometry.to_vtkhdf("tokamak_geometry.vtkhdf", resolution=3_000_000)
-model.to_vtkhdf("tokamak.vtkhdf", resolution=400_000, samples=2)
+model.to_vtkhdf("tokamak.vtkhdf", resolution=400_000, samples=30_000)
 ```
 
-``samples`` is per source, and this plasma is 15,836 sources, so two each
-already gives 31,672 points. Each source gets the same number whatever its
-strength, so the cloud fills the plasma evenly rather than peaking where the
-emission does.
+``samples`` is the number of points in all. This plasma is 15,836 sources, and
+each point comes from a source picked by its strength, as transport picks them,
+so the cloud is densest where the emission peaks.
 
 The same files in PyVista, the geometry cut in half to show inside:
 
