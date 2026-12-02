@@ -1,4 +1,6 @@
-# Sources
+# Sources gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Sources](../sources.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 Where particles start, at what energy and in which direction. A source's
 ``sample_n`` draws birth sites and energies without running any transport,
@@ -177,7 +179,7 @@ Two lines of equal intensity, from 1 cm3 of Co-60.
 
 The same call on a material irradiated with ``material.transmute`` gives the
 decay photons of everything the irradiation made, which is the source for a
-shutdown dose calculation; see the [Variance reduction](variance_reduction.md)
+shutdown dose calculation; see the [Variance reduction](../examples/variance_reduction.md)
 example's photon flask for this source in a shield.
 
 ## Regular mesh source

@@ -1,6 +1,9 @@
 # Nuclear data
 
+!!! example "See it in use"
+    Pictures: [Nuclear data gallery](gallery/nuclear_data.md).
 
+    Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md), [What TBR does my blanket give?](examples/tbr_sweep.md).
 
 ### Config the nuclear data
 

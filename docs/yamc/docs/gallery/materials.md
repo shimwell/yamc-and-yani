@@ -1,4 +1,6 @@
-# Materials
+# Materials gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Materials](../materials.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 The materials of a helium-cooled pebble bed blanket, built the ways yamc
 offers: from elements and nuclides, with enriched lithium, from the PNNL

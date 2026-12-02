@@ -1,5 +1,9 @@
 # Usage
 
+**Usage: what each feature does and every option it takes.** For a complete
+calculation from an evaluation to a validated answer, see the
+[Examples](examples/endf_to_transmutation.md).
+
 The examples on this page assume the nuclear data settings are made, as in
 [Getting started](getting_started.md): `neutron_cross_section_data` and the
 three `transmutation_*` subsections have no default, and a calculation that

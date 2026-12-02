@@ -113,7 +113,7 @@ nav:
   - Method: method.md
   - Validation: validation.md
   - Examples:
-    - From an ENDF file to a transmutation: examples/endf_to_transmutation.md
+    - Does my own ENDF evaluation activate iron like the library?: examples/endf_to_transmutation.md
   - API reference: api.md
   # Absolute, because the PDF is written by the exporter after the build and
   # is not a file in docs/ for MkDocs to resolve a relative link against.
