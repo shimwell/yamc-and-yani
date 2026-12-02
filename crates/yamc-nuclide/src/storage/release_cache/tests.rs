@@ -911,8 +911,17 @@ fn origin_serves_a_readable_release_for_every_keyword() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let client = build_client(Timeouts::DEFAULT).expect("client");
-    let get = |url: &str| -> Result<Option<Vec<u8>>, String> {
+    // This checks what the origin serves, not how fast: the cache-busting
+    // query reaches the origin itself, whose multi-megabyte manifests can take
+    // longer than a download's timeouts from a busy CI runner, so it allows
+    // minutes and retries a request that times out or fails to connect.
+    let client = build_client(Timeouts {
+        connect: std::time::Duration::from_secs(30),
+        read: std::time::Duration::from_secs(300),
+        ..Timeouts::DEFAULT
+    })
+    .expect("client");
+    let get_once = |url: &str| -> Result<Option<Vec<u8>>, String> {
         let r = client
             .get(format!("{url}?release-check={bust}"))
             .send()
@@ -922,6 +931,16 @@ fn origin_serves_a_readable_release_for_every_keyword() {
         }
         let r = r.error_for_status().map_err(|e| describe(&e))?;
         Ok(Some(r.bytes().map_err(|e| describe(&e))?.to_vec()))
+    };
+    let get = |url: &str| -> Result<Option<Vec<u8>>, String> {
+        let mut last = String::new();
+        for _ in 0..3 {
+            match get_once(url) {
+                Ok(found) => return Ok(found),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     };
     let allow_unpublished =
         std::env::var("YAMC_DATA_RELEASE_ALLOW_UNPUBLISHED").is_ok_and(|v| v == "1");
