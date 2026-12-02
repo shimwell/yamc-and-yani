@@ -2035,7 +2035,7 @@ impl Model {
             }
             let mut material = (**material_arc).clone();
             material
-                .ensure_nuclides_loaded()
+                .ensure_nuclides_loaded_for_transport()
                 .map_err(|e| format!("{}: {e}", material_label(&material, i)))?;
             *material_arc = Arc::new(material);
         }
