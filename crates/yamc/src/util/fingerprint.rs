@@ -8,12 +8,13 @@
 //! run parameters -- seed, particle count, threads, time budget -- are
 //! per-call `TransportSettings` and never on the Model at all), the
 //! `tallies` subtree (tallies are observation-only and may legitimately
-//! differ between combinable runs), and the values of the material and
-//! surface ids. These ids label geometry objects rather than changing what
-//! is sampled, and automatic ones depend on what else the process built.
-//! They are replaced by their first slot in the serialized geometry, keeping
-//! the sharing pattern part of the identity. `combine_results` matches
-//! material filters through [`Model::material_slots`].
+//! differ between combinable runs), and the values of the material, cell
+//! and surface ids. These ids label geometry objects rather than changing
+//! what is sampled, and automatic ones depend on what else the process
+//! built. They are replaced by their first slot in the serialized geometry,
+//! keeping the sharing pattern part of the identity. `combine_results`
+//! matches material and cell filters through [`Model::material_slots`] and
+//! [`Model::cell_slots`].
 //!
 //! `combine_results` refuses to pool results whose fingerprints differ:
 //! two runs only estimate the same quantities if they sampled the same
@@ -123,6 +124,19 @@ impl Model {
         slots
     }
 
+    /// Each geometry cell's id, mapped to the cell's slot in the geometry's
+    /// cell list: the run provenance `combine_results` matches cell filters
+    /// through, by the cell each id names.
+    pub fn cell_slots(&self) -> BTreeMap<u32, u32> {
+        let mut slots = BTreeMap::new();
+        for (slot, cell) in self.geometry.cells().iter().enumerate() {
+            if let Some(id) = cell.cell_id {
+                slots.entry(id).or_insert(slot as u32);
+            }
+        }
+        slots
+    }
+
     /// The model's tallies as the last transport left them, finalized with
     /// that run's provenance, so they combine like any `simulate_transport`
     /// result. `n_histories` is what the run actually ran.
@@ -141,6 +155,7 @@ impl Model {
             data_libraries: self.data_libraries(),
             data_releases: self.data_releases(),
             material_slots: self.material_slots(),
+            cell_slots: self.cell_slots(),
             compute: compute.to_string(),
             yamc_version,
             mpi_size: crate::mpi_context::mpi_size(),
@@ -191,7 +206,8 @@ impl Model {
             }
             if let Some(geometry) = map.get_mut("geometry") {
                 label_materials_by_slot(geometry);
-                label_surfaces_by_slot(geometry);
+                label_ids_in_order(geometry, "surface_id");
+                label_ids_in_order(geometry, "cell_id");
             }
         }
         let combined = serde_json::json!({
@@ -236,38 +252,41 @@ fn label_materials_by_slot(geometry: &mut serde_json::Value) {
     }
 }
 
-/// Replace serialized surface IDs with their first slot in the geometry.
+/// Replace every serialized `key` id (`"surface_id"`, `"cell_id"`) with the
+/// order it first appears in the geometry.
 ///
-/// Surface IDs link tallies to boundaries, but do not change the sampled
-/// physics. Keeping the sharing pattern while discarding the numeric labels
-/// lets separately built copies of one model have the same fingerprint.
-fn label_surfaces_by_slot(geometry: &mut serde_json::Value) {
-    fn visit(value: &mut serde_json::Value, slots: &mut HashMap<u64, u64>) {
+/// Surface IDs link tallies to boundaries and cell IDs link tallies to
+/// cells, but neither changes the sampled physics, and both are handed out
+/// when the objects are built. Keeping the sharing pattern while discarding
+/// the numeric labels lets separately built copies of one model have the
+/// same fingerprint.
+fn label_ids_in_order(geometry: &mut serde_json::Value, key: &str) {
+    fn visit(value: &mut serde_json::Value, key: &str, slots: &mut HashMap<u64, u64>) {
         match value {
             serde_json::Value::Object(map) => {
-                if let Some(id_value) = map.get_mut("surface_id")
+                if let Some(id_value) = map.get_mut(key)
                     && let Some(id) = id_value.as_u64()
                 {
                     let slot = slots.len() as u64;
                     let label = slots.entry(id).or_insert(slot);
                     *id_value = (*label).into();
                 }
-                for (key, value) in map.iter_mut() {
-                    if key != "surface_id" {
-                        visit(value, slots);
+                for (k, value) in map.iter_mut() {
+                    if k != key {
+                        visit(value, key, slots);
                     }
                 }
             }
             serde_json::Value::Array(items) => {
                 for item in items {
-                    visit(item, slots);
+                    visit(item, key, slots);
                 }
             }
             _ => {}
         }
     }
 
-    visit(geometry, &mut HashMap::new());
+    visit(geometry, key, &mut HashMap::new());
 }
 
 /// Last two components of a data path: `"/home/x/endf-b8.1/Co58.arrow"`
@@ -302,8 +321,18 @@ mod tests {
 
     /// Two nested spheres, one material each: `ids[i]` is the id of the
     /// material in slot `i` (`None` leaves it to the geometry), `densities[i]`
-    /// its density.
+    /// its density. The cells have ids 1 and 2.
     fn shells_model(ids: [Option<u32>; 2], densities: [f64; 2], surface_ids: [usize; 2]) -> Model {
+        shells_model_with_cell_ids(ids, densities, surface_ids, [1, 2])
+    }
+
+    /// [`shells_model`] with the core and shell cells' ids given.
+    fn shells_model_with_cell_ids(
+        ids: [Option<u32>; 2],
+        densities: [f64; 2],
+        surface_ids: [usize; 2],
+        cell_ids: [u32; 2],
+    ) -> Model {
         let sphere = |surface_id, radius, boundary| {
             Arc::new(Surface {
                 surface_id: Some(surface_id),
@@ -340,8 +369,8 @@ mod tests {
         let shell = Region::new_from_halfspace(HalfspaceType::Above(inner))
             .intersection(&Region::new_from_halfspace(HalfspaceType::Below(outer)));
         let cells = vec![
-            Cell::new(Some(1), core, None, Some(0)),
-            Cell::new(Some(2), shell, None, Some(1)),
+            Cell::new(Some(cell_ids[0]), core, None, Some(0)),
+            Cell::new(Some(cell_ids[1]), shell, None, Some(1)),
         ];
         Model::new(Geometry::new(cells, materials).unwrap(), vec![], vec![])
     }
@@ -369,6 +398,26 @@ mod tests {
             .fingerprint()
             .unwrap();
         assert_eq!(relabelled, reference);
+    }
+
+    #[test]
+    fn cell_ids_are_not_part_of_the_fingerprint() {
+        let model =
+            |cell_ids| shells_model_with_cell_ids([Some(1), Some(2)], [2.0, 3.0], [1, 2], cell_ids);
+        let reference = model([1, 2]).fingerprint().unwrap();
+        for cell_ids in [[30, 31], [2, 1], [100, 7]] {
+            assert_eq!(
+                model(cell_ids).fingerprint().unwrap(),
+                reference,
+                "{cell_ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cell_slots_map_each_id_to_its_slot() {
+        let model = shells_model_with_cell_ids([Some(1), Some(2)], [2.0, 3.0], [1, 2], [40, 9]);
+        assert_eq!(model.cell_slots(), BTreeMap::from([(40, 0), (9, 1)]));
     }
 
     #[test]

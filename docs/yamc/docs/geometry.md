@@ -218,7 +218,7 @@ void_cell = yamc.Cell(region=box & outer_cyl.above, name="void")
 
 ### Geometry
 
-A ``Geometry`` is constructed from a list of cells. Cell IDs are auto-assigned if not set. Material IDs are not assigned by the ``Geometry``: every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), and a ``Geometry`` refuses two different materials with the same ID.
+A ``Geometry`` is constructed from a list of cells. IDs are not assigned by the ``Geometry``: every ``Cell`` and every ``Material`` gets one when it is built (the ``id=`` given, or else a fresh one), so a ``Tally`` can filter on cells or materials before the ``Geometry`` exists. A ``Geometry`` refuses two cells with the same ID, and two different materials with the same ID.
 
 <!-- doctest: skip -->
 ```python

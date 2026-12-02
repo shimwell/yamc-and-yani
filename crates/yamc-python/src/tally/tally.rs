@@ -35,10 +35,10 @@ pub struct PyTally {
 /// Resolve a `Cell` or sequence of `Cell`s into the cell ids a `CellFilter`
 /// bins over.
 ///
-/// Cell ids are assigned when a cell is added to a `Geometry`, so a tally built
-/// before its geometry sees `cell_id == None`. That is a user ordering mistake,
-/// not a bug, so it must surface as a normal Python exception rather than a
-/// panic crossing the FFI boundary.
+/// Every cell built in Python has an id from construction, so a tally can be
+/// made before its geometry. A cell with none came from somewhere that set
+/// none, and is refused with a normal Python exception rather than a panic
+/// crossing the FFI boundary.
 pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
     let py_cells: Vec<pyo3::PyRef<'_, PyCell>> =
         if let Ok(list) = cells.extract::<Vec<pyo3::PyRef<'_, PyCell>>>() {
@@ -64,9 +64,7 @@ pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
                     None => String::new(),
                 };
                 pyo3::exceptions::PyValueError::new_err(format!(
-                    "cannot filter on a Cell with no id{label}: ids are assigned when the \
-                     cell is added to a Geometry, so build the Geometry before the Tally, \
-                     or give the cell an explicit id with Cell(id=...)"
+                    "cannot filter on a Cell with no id{label}: give it one with Cell(id=...)"
                 ))
             })
         })

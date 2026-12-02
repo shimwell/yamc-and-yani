@@ -78,9 +78,9 @@ pub fn compute_single_volume(
 /// A CSG geometry: a list of cells defining the simulation domain.
 ///
 /// A Geometry collects :class:`Cell` objects into a complete spatial
-/// description for transport. Cell IDs are auto-assigned where the user did
-/// not set them; every :class:`Material` already has one from construction.
-/// The geometry validates that surface IDs are unique, and that no two
+/// description for transport. Every :class:`Cell` and :class:`Material`
+/// already has an ID from construction, which the geometry keeps. The
+/// geometry validates that cell and surface IDs are unique, and that no two
 /// different Material objects share an ID, across the cells and their mesh
 /// fills, on construction.
 ///
@@ -123,7 +123,9 @@ impl PyGeometry {
             py_cell_refs.push(pycell_ref);
         }
 
-        // Step 1: Auto-assign cell IDs to cells that don't have them
+        // Step 1: cell ids must be unique. Every Python-built Cell has one
+        // from construction; any cell that still has none gets a fresh one
+        // from the same allocator.
         let mut used_cell_ids: HashSet<u32> = HashSet::new();
         let mut cells_needing_ids: Vec<usize> = Vec::new();
 
@@ -154,18 +156,12 @@ impl PyGeometry {
             }
         }
 
-        // Generate IDs for cells that need them
-        let mut next_cell_id = 1u32;
         for &index in &cells_needing_ids {
-            while used_cell_ids.contains(&next_cell_id) {
-                next_cell_id += 1;
-            }
             py_cell_refs[index]
                 .try_borrow_mut()?
                 .inner
-                .set_cell_id(next_cell_id);
-            used_cell_ids.insert(next_cell_id);
-            next_cell_id += 1;
+                .assign_cell_id(None)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
         }
 
         // Step 2: two different Material objects with one id are refused
