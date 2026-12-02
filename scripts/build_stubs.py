@@ -65,6 +65,7 @@ SUBMODULES: dict[str, list[str]] = {
         "CylindricalRing",
         "MeshDistribution",
         "fusion_neutron_spectrum",
+        "sample_n",
         "TokamakShape",
         "tokamak_source",
         "tokamak_ion_density",
@@ -191,8 +192,14 @@ SUBMOD_HEADER = (
     "    Material,\n"
     "    NeutronSource,\n"
     "    PhotonCoefficients,\n"
+    "{transport_imports}"
     ")\n"
 )
+
+# Names the header imports only for a package whose _core has them: yani's
+# stub omits the transport surface (see OMITTED), so it has no PhotonSource
+# for sources.sample_n's signature to name.
+SUBMOD_TRANSPORT_IMPORTS = "    PhotonSource,\n"
 
 
 # Members the bindings crate defines but a given wheel does not register.
@@ -308,7 +315,11 @@ def relocate_submodules(pkg: Package) -> None:
         extra = SUBMODULE_EXTRA.get(mod, "")
         names = fns + ([extra.split(":", 1)[0]] if extra else [])
         all_list = "".join(f'    "{name}",\n' for name in names)
-        header = SUBMOD_HEADER.format(package=pkg.name)
+        header = SUBMOD_HEADER.format(
+            package=pkg.name,
+            transport_imports="" if "PhotonSource" in OMITTED.get(pkg.name, set())
+            else SUBMOD_TRANSPORT_IMPORTS,
+        )
         text = f"{header}\n__all__ = [\n{all_list}]\n\n{body}\n"
         if extra:
             text += f"\n{extra}"
