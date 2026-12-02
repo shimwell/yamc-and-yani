@@ -369,22 +369,25 @@ try {
     "no neutron_cross_section_data is an ordinary error naming the setting", out);
 
   // -- A Rust panic is a Python exception ----------------------------------
-  // The lithium sphere with its source outside the geometry: every history is
-  // lost, and transport stops with a Rust panic ("Maximum lost particles
-  // exceeded"). pyo3 turns the panic into PanicException, and the
-  // interpreter carries on. Until core#396 a zero direction vector was the
-  // trigger; it raises ValueError since. If core comes to raise an ordinary
-  // exception here too, this needs another input that panics.
+  // The lithium sphere with a gap cut into it: a hollow shell from 50 to 60 cm
+  // that no cell fills. Every neutron that reaches the gap is lost, and
+  // transport stops with a Rust panic ("Maximum lost particles exceeded").
+  // pyo3 turns the panic into PanicException, and the interpreter carries on.
+  // Until core#396 a zero direction vector was the trigger, and until the
+  // source check before transport a source outside the sphere; both raise
+  // ValueError now. If core comes to raise an ordinary exception for lost
+  // particles too, this needs another input that panics.
   //
   // 100 histories, not the example's run to convergence. The first panic
   // comes once 11 are lost either way, but more follow before the run stops,
   // each with its lost-particle diagnostics: at 10 000 that was 145 panics and
   // over a minute here, at 100 it is 7 and under a second.
+  const gap = "region=sphere.below & (yamc.Sphere(radius=50.0).below | yamc.Sphere(radius=60.0).above),";
   const lost = examples["Lithium sphere"]
-    .replace("position=(0.0, 0.0, 0.0)", "position=(100.0, 0.0, 0.0)")
+    .replace("region=sphere.below,", gap)
     .replace("simulate_transport()", "simulate_transport(total_particles=100)");
-  check(lost.includes("position=(100.0, 0.0, 0.0)") && lost.includes("total_particles=100)"),
-    "the script moves the source out of the sphere and runs 100 histories");
+  check(lost.includes(gap) && lost.includes("total_particles=100)"),
+    "the script cuts a gap into the sphere and runs 100 histories");
   out = await runCode(lost);
   check(out.includes("PanicException") && !out.includes("Restarting Python"), "a Rust panic is a Python exception, not a crash", out);
   out = await runCode(examples["Lithium sphere"]);
