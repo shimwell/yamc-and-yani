@@ -21,7 +21,6 @@ import time
 
 import cases
 import run as suite
-import yamc
 
 
 def _arm_model(case, arm):
