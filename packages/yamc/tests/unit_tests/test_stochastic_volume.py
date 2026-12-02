@@ -32,13 +32,13 @@ def test_geometry_populates_all_cells():
     geometry = yamc.Geometry([cell1, cell2])
     volumes = geometry.calculate_volume(samples=1_000_000, seed=42)
 
-    assert 1 in volumes
-    assert 2 in volumes
+    assert cell1.id in volumes
+    assert cell2.id in volumes
     # Check volumes are reasonable
     analytical_1 = 4.0 / 3.0 * math.pi * 3.0**3
     analytical_2 = 4.0 / 3.0 * math.pi * 2.0**3
-    assert abs(volumes[1].volume - analytical_1) / analytical_1 < 0.02
-    assert abs(volumes[2].volume - analytical_2) / analytical_2 < 0.05  # smaller sphere, more variance
+    assert abs(volumes[cell1.id].volume - analytical_1) / analytical_1 < 0.02
+    assert abs(volumes[cell2.id].volume - analytical_2) / analytical_2 < 0.05  # smaller sphere, more variance
     # Check cells in geometry have volumes set
     for c in geometry.cells:
         assert c.volume is not None
@@ -83,12 +83,12 @@ def test_concentric_shells():
     geometry = yamc.Geometry([inner_cell, shell_cell])
     volumes = geometry.calculate_volume(samples=1_000_000, seed=42)
 
-    total = volumes[1].volume + volumes[2].volume
+    total = volumes[inner_cell.id].volume + volumes[shell_cell.id].volume
     analytical_outer = 4.0 / 3.0 * math.pi * r_outer**3
     assert abs(total - analytical_outer) / analytical_outer < 0.02
 
     analytical_inner = 4.0 / 3.0 * math.pi * r_inner**3
-    assert abs(volumes[1].volume - analytical_inner) / analytical_inner < 0.03
+    assert abs(volumes[inner_cell.id].volume - analytical_inner) / analytical_inner < 0.03
 
 
 def test_seed_reproducibility():

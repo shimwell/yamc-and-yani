@@ -11,9 +11,10 @@ use yamc::geometry::cell::Cell;
 /// boolean operators ``&``, ``|``, ``~`` and the halfspace operators
 /// ``+``, ``-``) with an optional :class:`Material`. Cells with no
 /// material are void -- particles free-stream through them with no
-/// interactions. Each cell may carry an optional integer id and string
-/// name; ids are auto-assigned when the cell is added to a
-/// :class:`Geometry` if the user did not set one.
+/// interactions. Every cell has an integer id from construction: the
+/// ``id=`` given, or else a fresh one, as materials and surfaces do, so a
+/// :class:`Tally` can filter on a cell before its :class:`Geometry` is
+/// built. A cell may also carry a string name.
 ///
 /// A cell may also be *filled* by a :class:`MeshGeometry` (a
 /// triangulated CAD body): inside the cell's region a particle is
@@ -129,7 +130,8 @@ impl PyCell {
     ///
     /// Args:
     ///     region: CSG region bounding the cell.
-    ///     id: Optional unique integer id (auto-assigned by Geometry).
+    ///     id: Optional unique integer id. Without one the cell gets a
+    ///         fresh id that no other cell in the process has used.
     ///     name: Optional name label.
     ///     material: Material for the cell. When ``fill`` is given this
     ///         is the complement, filling the region minus the mesh body.
@@ -184,7 +186,10 @@ impl PyCell {
         // The Cell itself only carries a `material_idx` assigned when it's
         // placed into a Geometry; keep the original PyMaterial reference so
         // PyGeometry::new can dedupe and flatten materials at construction.
-        let mut inner = Cell::new(id, region.region, name, None);
+        let mut inner = Cell::new(None, region.region, name, None);
+        inner
+            .assign_cell_id(id)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
         inner.volume = volume;
         Ok(PyCell {
             inner,

@@ -41,8 +41,8 @@ first_wall = yamc.Sphere(radius=100)
 outer = yamc.Sphere(radius=150, boundary="vacuum")
 void = yamc.Cell(region=first_wall.below)
 blanket = yamc.Cell(region=first_wall.above & outer.below, material=breeder)
-blanket_geometry = yamc.Geometry([void, blanket])
 tbr = yamc.Tally(scores=["H3-production"], cells=blanket, name="tbr")
+blanket_geometry = yamc.Geometry([void, blanket])
 
 analog_blanket = yamc.Model(geometry=blanket_geometry, source=yamc.NeutronSource(), tallies=[tbr])
 biased_blanket = yamc.Model(

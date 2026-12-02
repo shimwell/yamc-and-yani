@@ -1,5 +1,27 @@
 use crate::geo::{BoundingBox, FlatRegion, Region};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+use yamc_materials::material::IdAllocator;
+
+/// Hands out the automatic cell ids, as materials have their own allocator.
+///
+/// The Python `Cell` gives every cell an id when it is built (the `id=` given,
+/// or else a fresh one from here), so a tally can filter on a cell before any
+/// geometry exists. Every explicit id is recorded, so an automatic id never
+/// repeats one in use already. An explicit id set later can still repeat an
+/// automatic one; a geometry refuses two cells with one id.
+///
+/// Internal constructors do not allocate: [`Cell::new`] and deserialization
+/// keep the id they are given, and a core [`crate::geometry::Geometry`]
+/// numbers any cell that still has none.
+static CELL_IDS: Mutex<IdAllocator> = Mutex::new(IdAllocator::new("cell"));
+
+fn cell_ids() -> MutexGuard<'static, IdAllocator> {
+    // Each update is a single step, so a panic elsewhere while the lock was
+    // held cannot have left the allocator half-updated.
+    CELL_IDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// A Cell represents a geometric region
 /// Cells are defined by:
@@ -65,6 +87,9 @@ impl From<Cell> for CellSerde {
 
 impl From<CellSerde> for Cell {
     fn from(spec: CellSerde) -> Self {
+        if let Some(id) = spec.cell_id {
+            cell_ids().reserve(id);
+        }
         let mut cell = Cell::new(spec.cell_id, spec.region, spec.name, spec.material_idx);
         cell.volume = spec.volume;
         cell
@@ -266,9 +291,28 @@ impl Cell {
         }
     }
 
-    /// Set the cell ID
+    /// Set the cell's id, reserving it so no automatic id repeats it.
     pub fn set_cell_id(&mut self, cell_id: u32) {
+        cell_ids().reserve(cell_id);
         self.cell_id = Some(cell_id);
+    }
+
+    /// Give the cell `cell_id`, or a fresh id when it is `None`, and return
+    /// the id. The Python `Cell` constructor calls this, so every cell a user
+    /// builds has an id before any geometry exists.
+    ///
+    /// # Errors
+    /// When a fresh id is wanted and every id is in use.
+    pub fn assign_cell_id(&mut self, cell_id: Option<u32>) -> Result<u32, String> {
+        let id = match cell_id {
+            Some(id) => {
+                cell_ids().reserve(id);
+                id
+            }
+            None => cell_ids().allocate()?,
+        };
+        self.cell_id = Some(id);
+        Ok(id)
     }
 
     /// Get the cell ID
@@ -309,4 +353,54 @@ fn search_box(bx: BoundingBox) -> Option<BoundingBox> {
         bx.lower_left.map(|v| v - pad),
         bx.upper_right.map(|v| v + pad),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::{HalfspaceType, Surface};
+
+    fn cell(id: Option<u32>) -> Cell {
+        let s = Surface::new_sphere(0.0, 0.0, 0.0, 1.0, Some(1), None);
+        Cell::new(
+            id,
+            Region::new_from_halfspace(HalfspaceType::Below(Arc::new(s))),
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn automatic_cell_ids_are_unique_and_skip_explicit_ones() {
+        // Absolute values depend on what else ran in this process, so the ids
+        // to reserve are taken relative to a fresh one.
+        let probe = cell(None).assign_cell_id(None).unwrap();
+        let mut by_setter = cell(None);
+        by_setter.set_cell_id(probe + 1);
+        let by_assign = cell(None).assign_cell_id(Some(probe + 2)).unwrap();
+        let deserialized = Cell::from(CellSerde {
+            cell_id: Some(probe + 3),
+            ..CellSerde::from(cell(None))
+        });
+        let explicit = [probe + 1, by_assign, deserialized.cell_id.unwrap()];
+        assert_eq!(explicit, [probe + 1, probe + 2, probe + 3]);
+
+        let automatic: Vec<u32> = (0..100)
+            .map(|_| cell(None).assign_cell_id(None).unwrap())
+            .collect();
+        for id in &automatic {
+            assert!(
+                *id > probe && !explicit.contains(id),
+                "{id} repeats {explicit:?}"
+            );
+        }
+        let distinct: std::collections::HashSet<_> = automatic.iter().collect();
+        assert_eq!(distinct.len(), automatic.len());
+    }
+
+    #[test]
+    fn internal_constructors_do_not_allocate() {
+        assert_eq!(cell(None).cell_id, None);
+        assert_eq!(cell(Some(7)).clone().cell_id, Some(7));
+    }
 }

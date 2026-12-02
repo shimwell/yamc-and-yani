@@ -221,9 +221,10 @@ class Cell:
     boolean operators ``&``, ``|``, ``~`` and the halfspace operators
     ``+``, ``-``) with an optional :class:`Material`. Cells with no
     material are void -- particles free-stream through them with no
-    interactions. Each cell may carry an optional integer id and string
-    name; ids are auto-assigned when the cell is added to a
-    :class:`Geometry` if the user did not set one.
+    interactions. Every cell has an integer id from construction: the
+    ``id=`` given, or else a fresh one, as materials and surfaces do, so a
+    :class:`Tally` can filter on a cell before its :class:`Geometry` is
+    built. A cell may also carry a string name.
     
     A cell may also be *filled* by a :class:`MeshGeometry` (a
     triangulated CAD body): inside the cell's region a particle is
@@ -326,7 +327,8 @@ class Cell:
         
         Args:
             region: CSG region bounding the cell.
-            id: Optional unique integer id (auto-assigned by Geometry).
+            id: Optional unique integer id. Without one the cell gets a
+                fresh id that no other cell in the process has used.
             name: Optional name label.
             material: Material for the cell. When ``fill`` is given this
                 is the complement, filling the region minus the mesh body.
@@ -1421,9 +1423,9 @@ class Geometry:
     A CSG geometry: a list of cells defining the simulation domain.
     
     A Geometry collects :class:`Cell` objects into a complete spatial
-    description for transport. Cell IDs are auto-assigned where the user did
-    not set them; every :class:`Material` already has one from construction.
-    The geometry validates that surface IDs are unique, and that no two
+    description for transport. Every :class:`Cell` and :class:`Material`
+    already has an ID from construction, which the geometry keeps. The
+    geometry validates that cell and surface IDs are unique, and that no two
     different Material objects share an ID, across the cells and their mesh
     fills, on construction.
     
@@ -8459,13 +8461,16 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``compute``, ``yamc_version``, ``mpi_size`` and ``mpi_rank``. One
+        ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
+        ``mpi_rank``. One
         entry per ``simulate_transport`` run; concatenated by
         ``combine_results``.
         
         ``material_slots`` maps each geometry material's id to the first slot
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
+        ``cell_slots`` does the same for cells: each geometry cell's id mapped
+        to its slot in the geometry's cell list.
         
         ``data_releases`` maps each library keyword the run downloaded data
         from, and the absolute path of each local release folder it read data

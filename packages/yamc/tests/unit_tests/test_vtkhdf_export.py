@@ -594,7 +594,7 @@ def test_cell_to_vtkhdf(tmp_path, sphere_geometry):
         cd = root["CellData"]
         assert "material_id" in cd
         assert "cell_id" in cd
-        assert np.any(cd["cell_id"][()] == 1)
+        assert np.any(cd["cell_id"][()] == cell.id)
 
 
 def test_region_to_vtkhdf(tmp_path, sphere_geometry):
