@@ -4150,8 +4150,9 @@ impl Model {
         }
         merged.sort();
 
-        // Print tracking summary if enabled
-        if print_tracking_summary && is_root && !merged.tracks.is_empty() {
+        // Print tracking summary if enabled, with the "summary" verbosity, so
+        // verbose=[] keeps a run with capture_tracks silent.
+        if print_tracking_summary && is_root && self.verbose.summary && !merged.tracks.is_empty() {
             println!(
                 "Tracked {} particles from {} histories with {} total events",
                 merged.tracks.len(),

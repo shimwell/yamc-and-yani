@@ -190,13 +190,17 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         ttb_photon_energy,
     ) = read_bremsstrahlung(dir, z)?;
 
-    println!(
-        "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
-        z,
-        n_energy,
-        n_shells,
-        profile_pdf.len()
-    );
+    // One line per element, with the "nuclear_data" verbosity, as the neutron
+    // files are logged.
+    if yamc_nuclide::load_logging_enabled() {
+        println!(
+            "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
+            z,
+            n_energy,
+            n_shells,
+            profile_pdf.len()
+        );
+    }
 
     Ok(PhotonInteraction {
         name,

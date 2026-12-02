@@ -160,7 +160,7 @@ pub fn generate_bcc_interior_points(
     // Filter candidates: must be inside boundary and far enough from surface.
     // Use BVH nearest_point_on_surface (O(log n)) instead of O(n) vertex scan.
     // Parallelize with rayon for large candidate sets.
-    eprintln!(
+    crate::progress!(
         "    [bcc] {} candidates, {} boundary tris, filtering...",
         candidates.len(),
         boundary_triangles.len()
@@ -179,7 +179,7 @@ pub fn generate_bcc_interior_points(
     retain_candidates(&mut candidates, is_interior);
     let mut points = candidates;
 
-    eprintln!(
+    crate::progress!(
         "    [bcc] filtered to {} interior points in {:.1}s",
         points.len(),
         t_filter.elapsed().as_secs_f64()

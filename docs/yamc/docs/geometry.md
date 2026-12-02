@@ -489,6 +489,12 @@ and their outer faces are exactly the surface triangles transport tracks
 against. ``geometry.mesh_report`` says what the mesher did, including what it
 repaired to make the tets conformal.
 
+The mesher prints nothing as it works, apart from warnings about a mesh that
+had to fall back to a less exact method. Set the ``YAMM_VERBOSE`` environment
+variable to see its progress (candidate points, filters, improvement passes
+and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
+the tracker uses printed when the first mesh is built.
+
 The volumes are named after the assembly's parts. ``material_tags="assembly_materials"`` names them by each part's ``cq.Material`` instead, and a list gives a tag per solid.
 
 ``tolerance`` (chordal deflection, cm, default 0.5) and ``angular_tolerance`` (radians, default 0.2, about 11.5 degrees) each take one number for every solid, or a dict keyed by material tag (every solid with that tag) or by 1-based solid ID. Solids the dict does not name take the default. A surface two solids share is meshed at the finer of their two values, so the mesh stays watertight, and the ``from_cadquery`` docstring lists the other cases where a solid is meshed finer than it asks. On curved surfaces the angular tolerance is what limits how far the facets sag from the CAD, so it is the one to tighten for a thin curved wall.

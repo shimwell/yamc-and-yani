@@ -109,7 +109,7 @@ The ``verbose`` argument on ``Model`` is a list of independent flags selecting w
 - ``"eta"``: progress lines that also show elapsed wall-clock and ETA.
 - ``"tally"``: each tally's running mean ± std (rel. err) as it converges.
 - ``"summary"``: the end-of-run completion line and per-tally final statistics.
-- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), plus the transmutation chain file.
+- ``"nuclear_data"``: one line per nuclear-data file as it loads (nuclide and path), one per element's photon data, plus the transmutation chain file.
 
 Any combination is allowed. The default (pass nothing, or ``None``) is ``["eta", "tally", "summary"]``. An empty list ``[]`` prints nothing, not even the end-of-run summary.
 
