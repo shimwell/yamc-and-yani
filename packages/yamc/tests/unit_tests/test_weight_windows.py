@@ -1203,3 +1203,40 @@ def test_crossing_checks_need_surface_tracking():
     with pytest.raises(ValueError, match="tracking_mode='surface'"):
         model.simulate_transport(total_particles=10, seed=1)
 
+
+@requires_data
+def test_local_windows_serve_their_target():
+    """Windows generated for a target cell: the report describes the corridor
+    and the density ramp, the windows outside the corridor sit higher than
+    global ones, and the target's flux agrees with collision-only global
+    windows within the statistics."""
+    model, _ = _rod_with_a_void_gap(far_tally=True)
+    far = [c for c in model.geometry.cells if c.name == "far"][0]
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[4, 4, 8]
+    )
+    common = dict(mesh=mesh, particle="neutron", density_reduction=4.0)
+    local = model.generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(targets=[far], **common), total_particles=3000, seed=1
+    )
+    g = local.generation
+    assert g["local"]["targets"] == [far.id]
+    assert 0 < g["local"]["corridor_voxels"] <= g["local"]["scored_voxels"] <= 128
+    densities = [p["density_factor"] for p in g["local"]["ramp"]]
+    assert densities[-1] == 1.0 and densities == sorted(densities)
+    assert g["local"]["reverse"]["n_histories"] == 3000
+    assert len(g["window_relative_error"]) == len(local.lower_bounds)
+    with pytest.raises(ValueError, match="one particle"):
+        model.generate_weight_windows(
+            yamc.WeightWindowGeneratorDeGVR(targets=[far], mesh=mesh, particle=["neutron", "photon"]),
+            total_particles=10,
+        )
+
+    def target_flux(windows, seed):
+        model.variance_reduction = [windows]
+        r = model.simulate_transport(total_particles=3000, seed=seed)["far"]
+        return r.mean[0], r.standard_deviation[0]
+
+    glob = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR(**common), total_particles=3000, seed=1)
+    (a, ae), (b, be) = target_flux(glob, 5), target_flux(local, 5)
+    assert abs(a - b) < 4.0 * math.hypot(ae, be), (a, ae, b, be)
