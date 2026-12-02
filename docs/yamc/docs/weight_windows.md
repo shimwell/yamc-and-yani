@@ -276,6 +276,44 @@ Three things also print a warning, whatever the ``verbose`` setting:
 
 The split budget is not a setting: the warnings point at the windows instead.
 
+### Where the windows acted
+
+The counts above say whether the windows acted, not where. A run with
+``weight_window_maps=True`` keeps the same outcomes for every energy group and
+voxel of each window's mesh:
+
+<!-- doctest: skip -->
+```python
+import numpy as np
+
+results = model.simulate_transport(total_particles=100_000, weight_window_maps=True)
+m = results.weight_window_maps["neutron"]
+shape = m["shape"]  # (n_groups, nz, ny, nx), the order of lower_bounds
+splits = np.reshape(m["split_copies"], shape)
+too_heavy = np.reshape(m["mean_log_above"], shape)
+windows.to_vtkhdf("windows.vtkhdf", results=results)  # bounds and maps, for ParaView
+```
+
+Each entry has ``checks``, ``in_window``, ``above_window`` and
+``below_window`` (the checks that found the weight inside, above and at or
+below its window), ``split_events``, ``split_copies``, ``roulette_kills``,
+``roulette_survivals``, ``weight_floor_events``, ``splits_cut_short`` and
+``no_window``, plus two measures of how well the windows fit the particles
+that reach them:
+
+- ``mean_log_above``: how many e-folds too heavy particles arrive, over the
+  checks above the window. Up to about ``ln(max_split)`` (2.3 for the default
+  10) is what windows falling with the flux give. Much more means the windows
+  fall faster than particles can follow, or particles stream across voxels
+  without a collision to check them.
+- ``mean_log_below``: how many e-folds too light particles arrive, over the
+  checks at or below the window, typically particles scattering back from
+  deeper voxels. Large values mean particles split on the way in only to be
+  rouletted on the way back.
+
+Ten counters per bin is real memory on a fine mesh with many groups, so maps
+are off by default. They cost no extra particles, and the means do not change.
+
 ## Judging windows
 
 Windows change only the variance and the cost, never the mean. A run with windows that disagrees with an analog run by more than its statistics is a bug, so report it. Everything else comes down to whether the windows put particles where the tally needs them, at a cost worth paying. Read the diagnostics in this order.
@@ -295,7 +333,17 @@ Windows change only the variance and the cost, never the mean. A run with window
 | ``particles`` per history far above analog with no gain at depth | windows splitting where the tally does not need it | windows built for this tally's region |
 | ``coverage`` fraction below 1 | the window mesh stops short of the geometry, so particles outside it run analog | a window mesh over the whole geometry |
 
-**Is it worth it?** Compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
+**Is it worth it?** ``results.time_to_error(tally, 0.05, bins=...)`` projects
+the transport time for the chosen bins (for example the voxels of the region
+you care about) to reach a 5% relative error, from the 1/sqrt(N) fall of each
+bin's error and this run's transport time per history. It leaves out loading
+data and setting up, so a short trial run projects the same time as a long
+one, and it is the one number to compare windows, meshes and settings by: the
+smaller, the better. Add the generation's ``transport_time`` (above) to
+compare the whole cost. It returns ``inf`` while a chosen bin has not scored.
+It trusts the error estimates, so check the bins' ``variance_of_variance`` too.
+
+Otherwise, compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
 
 ## Photon sources
 

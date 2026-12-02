@@ -238,14 +238,26 @@ impl WeightWindowBounds {
     /// `energy`, or `None` when there is no window (outside the mesh,
     /// outside the energy binning, or a sentinel voxel).
     pub fn window(&self, position: [f64; 3], energy: f64) -> Option<(f64, f64)> {
+        self.bounds_at(self.locate(position, energy)?)
+    }
+
+    /// The flat bin (`group * num_voxels + voxel`) a particle at `position`
+    /// with `energy` falls in, or `None` outside the mesh or the energy
+    /// binning. A bin can still have no window (see [`Self::bounds_at`]).
+    pub fn locate(&self, position: [f64; 3], energy: f64) -> Option<usize> {
         let voxel = self.mesh.get_bin(position)?;
         let group = self.group(energy)?;
-        let idx = group * self.num_voxels() + voxel;
-        let lower = *self.lower_bounds.get(idx)?;
+        Some(group * self.num_voxels() + voxel)
+    }
+
+    /// Lower/upper bounds of flat bin `bin`, or `None` for a sentinel voxel
+    /// (a negative lower bound) or a bin out of range.
+    pub fn bounds_at(&self, bin: usize) -> Option<(f64, f64)> {
+        let lower = *self.lower_bounds.get(bin)?;
         if lower < 0.0 {
             return None;
         }
-        Some((lower, self.upper_bounds[idx]))
+        Some((lower, self.upper_bounds[bin]))
     }
 
     /// How much of `geometry` this mesh covers: the fraction, and the axes it

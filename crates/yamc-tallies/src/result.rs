@@ -44,6 +44,24 @@ pub struct WorstBin {
     pub histories_needed: u64,
 }
 
+/// How many histories a set of bins of a tally result needs before each
+/// reaches a target relative error; see [`TallyResult::histories_to_error`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorProjection {
+    /// The bin projected to need the most histories (flat index, in the order
+    /// of `mean`), or `None` when no selected bin scored.
+    pub bin: Option<usize>,
+    /// That bin's relative error now.
+    pub relative_error: f64,
+    /// Projected total histories at which every selected bin that scored
+    /// reaches the target, from the 1/sqrt(N) fall of the relative error.
+    /// At least the histories already run. `None` when a selected bin has
+    /// not scored, since nothing projects its error.
+    pub histories_needed: Option<u64>,
+    /// Selected bins that have not scored.
+    pub unscored: usize,
+}
+
 /// Immutable snapshot of a tally's finalized results.
 #[derive(Debug, Clone)]
 pub struct TallyResult {
@@ -600,6 +618,65 @@ impl TallyResult {
             }
         }
         worst
+    }
+
+    /// How many histories the bins `bins` (flat indices into `mean`; every bin
+    /// when `None`) need before each reaches `target` relative error, from the
+    /// 1/sqrt(N) fall of the error. A bin that has not scored has no error to
+    /// project, so any such bin leaves `histories_needed` `None` and is
+    /// counted in `unscored`.
+    pub fn histories_to_error(
+        &self,
+        target: f64,
+        bins: Option<&[usize]>,
+    ) -> Result<ErrorProjection, String> {
+        if !(target > 0.0 && target.is_finite()) {
+            return Err(format!(
+                "the target relative error must be positive and finite, got {target}"
+            ));
+        }
+        let n_bins = self.mean.len();
+        let all: Vec<usize>;
+        let selected = match bins {
+            Some(b) => {
+                if let Some(&bad) = b.iter().find(|&&i| i >= n_bins) {
+                    return Err(format!(
+                        "bin {bad} is out of range for a tally with {n_bins} bins"
+                    ));
+                }
+                if b.is_empty() {
+                    return Err("bins is empty: select at least one bin".to_string());
+                }
+                b
+            }
+            None => {
+                all = (0..n_bins).collect();
+                &all
+            }
+        };
+        let n = self.n_histories.max(1) as f64;
+        let mut worst: Option<(usize, f64)> = None;
+        let mut unscored = 0;
+        for &bin in selected {
+            let rel = self.relative_error[bin];
+            if self.mean[bin] == 0.0 || !rel.is_finite() {
+                unscored += 1;
+                continue;
+            }
+            if worst.is_none_or(|(_, r)| rel > r) {
+                worst = Some((bin, rel));
+            }
+        }
+        let histories_needed = match (worst, unscored) {
+            (Some((_, rel)), 0) => Some((n * (rel / target).powi(2)).ceil().max(n) as u64),
+            _ => None,
+        };
+        Ok(ErrorProjection {
+            bin: worst.map(|(b, _)| b),
+            relative_error: worst.map_or(f64::NAN, |(_, r)| r),
+            histories_needed,
+            unscored,
+        })
     }
 
     /// Relative variance of the variance of the per-history total score.
@@ -1578,6 +1655,32 @@ mod tests {
         // Nothing scored, no worst bin.
         r.mean = vec![0.0; 3];
         assert!(r.worst_bin().is_none());
+    }
+
+    /// The projection takes the worst selected bin, never asks for fewer
+    /// histories than were run, and says when a selected bin never scored.
+    #[test]
+    fn histories_to_error_projects_the_worst_selected_bin() {
+        let mut r = with_mean(scored(Score::Flux(FluxScore)), vec![1.0, 2.0, 0.0]);
+        r.n_histories = 1000;
+        r.relative_error = vec![0.20, 0.05, 0.0];
+        let all = r.histories_to_error(0.10, Some(&[0, 1])).unwrap();
+        assert_eq!(
+            (all.bin, all.histories_needed, all.unscored),
+            (Some(0), Some(4000), 0)
+        );
+        // Bin 1 has already reached 0.10, so the histories run are enough.
+        let met = r.histories_to_error(0.10, Some(&[1])).unwrap();
+        assert_eq!(met.histories_needed, Some(1000));
+        // Every bin, including the one that never scored.
+        let unscored = r.histories_to_error(0.10, None).unwrap();
+        assert_eq!(
+            (unscored.bin, unscored.histories_needed, unscored.unscored),
+            (Some(0), None, 1)
+        );
+        assert!(r.histories_to_error(0.0, None).is_err());
+        assert!(r.histories_to_error(0.1, Some(&[3])).is_err());
+        assert!(r.histories_to_error(0.1, Some(&[])).is_err());
     }
 
     /// A strength replaces the one before rather than multiplying it, and

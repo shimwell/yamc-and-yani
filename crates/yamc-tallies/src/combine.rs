@@ -563,6 +563,7 @@ mod tests {
             seed,
             n_histories: 0,
             elapsed_secs: 1.0,
+            transport_secs: None,
             fingerprint: fingerprint.into(),
             data_libraries: BTreeMap::new(),
             data_releases: BTreeMap::new(),

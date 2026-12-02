@@ -264,20 +264,23 @@ def _tracks_to_vtkhdf(self, filename, *, length_units="cm"):
     tracks_to_vtkhdf(filename, self, length_units=length_units)
 
 
-def _weight_windows_to_vtkhdf(self, filename, *, length_units="cm"):
+def _weight_windows_to_vtkhdf(self, filename, *, results=None, length_units="cm"):
     """Write the lower and upper bounds to a VTK-HDF ImageData file for
     ParaView, one pair of arrays per energy group, NaN where a voxel has no
-    window.
+    window. With ``results`` from a run with ``weight_window_maps=True``, also
+    write what these windows did in that run, voxel by voxel.
 
     Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
+        results (TransportResults): A run whose ``weight_window_maps`` to
+            write beside the bounds; ``None`` (default) writes the bounds only.
         length_units (str): Unit of the written coordinates, ``"cm"``
             (default), ``"m"``, ``"mm"`` or ``"km"``.
     """
     from yamc.vtkhdf import weight_windows_to_vtkhdf
-    weight_windows_to_vtkhdf(filename, self, length_units=length_units)
+    weight_windows_to_vtkhdf(filename, self, results=results, length_units=length_units)
 
 
 def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):

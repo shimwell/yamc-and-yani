@@ -3648,7 +3648,7 @@ class Model:
         Examples:
             >>> model = yamc.Model.from_json("blanket_v3.json")
         """
-    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None) -> TransportResults:
+    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False) -> TransportResults:
         r"""
         Run the Monte Carlo simulation.
         
@@ -3761,6 +3761,11 @@ class Model:
                 refused with the reason:
                 ``compute='gpu'``, overlay tallies,
                 mesh tallies and per-nuclide tally bins.
+            weight_window_maps: Keep per-voxel maps of what the weight windows
+                did, read back from ``results.weight_window_maps`` and written
+                beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+                Ten counters per window bin (energy group times voxel), so off
+                by default. Ignored without weight windows; CPU only.
                 ``model.data_uncertainty_coverage()`` lists what the evaluations
                 cover. Default ``None``.
         
@@ -8515,6 +8520,43 @@ class TransportResults:
           not fill its box.
         """
     @property
+    def weight_window_maps(self) -> typing.Optional[dict]:
+        r"""
+        Per-voxel maps of what the weight windows did, from a run with
+        ``weight_window_maps=True``, or ``None`` otherwise (and for combined,
+        reloaded or transmutation-step results).
+        
+        A dict keyed by particle (``"neutron"``, ``"photon"``), one entry per
+        window. Each entry has ``shape``, ``(n_groups, nz, ny, nx)`` of the
+        window, ``energy_bins`` (``None`` for one group), and flat lists in
+        that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
+        
+        - ``checks``: collisions at which the window was checked;
+        - ``in_window``, ``above_window`` and ``below_window``: checks that
+          found the weight inside, above (so it splits) and at or below (so it
+          plays roulette) the window;
+        - ``split_events`` and ``split_copies``: splits, and the copies they
+          made;
+        - ``roulette_kills`` and ``roulette_survivals``;
+        - ``weight_floor_events``: roulettes against ``weight_floor``;
+        - ``splits_cut_short``: copies the history's split budget refused;
+        - ``no_window``: collisions in a voxel with no window (collisions
+          outside the mesh or the energy bins have no voxel, so only
+          ``weight_window_stats["no_window"]`` counts them);
+        - ``mean_log_above``: over the checks above the window, the mean
+          ``ln(w / upper)``: how many e-folds too heavy particles arrive. Up to
+          about ``ln(max_split)`` is what a window falling with the flux gives;
+          much more means the window falls faster than particles can follow,
+          or a streaming path carries them across voxels without a check;
+        - ``mean_log_below``: over the checks at or below the window, the mean
+          ``ln(lower / w)``: how many e-folds too light particles arrive, as
+          when they scatter back from deeper, lighter voxels. Large values
+          mean many particles are made only to be rouletted.
+        
+        ``windows.to_vtkhdf(path, results=results)`` writes them beside the
+        windows for ParaView.
+        """
+    @property
     def runs(self) -> list:
         r"""
         Provenance of the run(s) behind these results: a list of dicts
@@ -8556,6 +8598,44 @@ class TransportResults:
     def __getitem__(self, key: typing.Any) -> TallyResult:
         r"""
         `results[tally]` / `results["name"]` / `results[id]`.
+        """
+    def time_to_error(self, tally: typing.Any, relative_error: builtins.float, bins: typing.Optional[typing.Sequence[builtins.int]] = None) -> dict:
+        r"""
+        Projected transport time for bins of a tally to reach a relative
+        error: the single figure to compare runs, windows and settings by.
+        
+        The relative error falls as 1/sqrt(N), so a bin at error ``r`` after
+        ``N`` histories needs ``N (r / relative_error)^2``. The time is that
+        many histories at this run's transport seconds per history, which
+        leaves out loading data and setting up, so a short trial run and a long
+        run of the same model project the same time (a figure of merit with
+        the setup in it rises with run length). It is a projection: it trusts
+        the error estimate, so check ``variance_of_variance`` and the
+        statistical checks of the bins it rests on.
+        
+        Args:
+            tally: The tally, as for ``results[tally]``: a ``Tally``, its name
+                or its id.
+            relative_error: The target relative error, e.g. ``0.05``.
+            bins: Flat indices into the tally's ``mean`` (e.g. the voxels of a
+                region of a mesh tally) to judge; every bin when ``None``.
+        
+        Returns:
+            A dict: ``seconds``, the projected total transport seconds for
+            every selected bin to reach ``relative_error`` (``inf`` when one
+            has not scored, since nothing projects its error);
+            ``remaining_seconds``, how much more than this run spent;
+            ``histories``, the projected total histories (``None`` when one
+            has not scored); ``bin``, the selected bin needing the most, and
+            its ``relative_error``; ``unscored``, the selected bins that have
+            not scored; ``seconds_per_history``; and ``time_basis``,
+            ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
+            results that did not record their transport time.
+        
+        Raises:
+            KeyError: No such tally.
+            ValueError: ``relative_error`` not positive, a bin out of range, or
+                results with no recorded time.
         """
     def __contains__(self, key: typing.Any) -> builtins.bool:
         r"""
@@ -8888,8 +8968,8 @@ class WeightWindowBounds:
                 ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. Requires h5py (pip install yamc[viz])."""
+    def to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel. Requires h5py (pip install yamc[viz])."""
 
 @typing.final
 class WeightWindowGeneratorDeGVR:

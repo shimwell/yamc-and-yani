@@ -359,6 +359,10 @@ pub struct TransportSettings {
     /// convergence targets) ends. Ignored when any of those is set.
     /// Default: [`yamc_tallies::ConvergenceLevel::Standard`].
     pub convergence: yamc_tallies::ConvergenceLevel,
+    /// Keep per-voxel maps of what the weight windows did (see
+    /// [`crate::ww_maps`]), read back from [`Model::last_weight_window_maps`].
+    /// Ignored without weight windows. Default: false.
+    pub weight_window_maps: bool,
 }
 
 /// Nuclear-data uncertainty for one transport run.
@@ -384,6 +388,7 @@ impl Default for TransportSettings {
             max_runtime: None,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         }
     }
 }
@@ -489,6 +494,11 @@ pub struct Model {
     /// How much of the geometry each weight window of the last run covered.
     #[serde(skip)]
     pub last_weight_window_coverage: Vec<crate::variance_reduction::WindowCoverage>,
+    /// Per-voxel maps of what each weight window did in the last run, in the
+    /// order of [`Model::weight_windows`]; empty unless the run asked for them
+    /// with [`TransportSettings::weight_window_maps`].
+    #[serde(skip)]
+    pub last_weight_window_maps: Vec<crate::ww_maps::WeightWindowMap>,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -745,6 +755,7 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -779,6 +790,7 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -2394,6 +2406,7 @@ impl Model {
         // A run that fails must not leave the previous run's counts behind.
         self.last_weight_window_counts = None;
         self.last_weight_window_coverage.clear();
+        self.last_weight_window_maps.clear();
         self.last_stop_reason = None;
         let (mut capture_out, replay, mut replay_out, cell_source) = match staged {
             None => (None, None, None, None),
@@ -2905,6 +2918,17 @@ impl Model {
         // How much of the geometry each weight window covers, kept for the
         // results once the run's borrow of the windows ends.
         let window_coverage;
+        // Per-voxel counters of what each window does, when the run asked for
+        // them; read back into `last_weight_window_maps` after transport.
+        let ww_map_accumulators: Vec<crate::ww_maps::WeightWindowMapAccumulator> =
+            if settings.weight_window_maps {
+                self.weight_windows()
+                    .iter()
+                    .map(|w| crate::ww_maps::WeightWindowMapAccumulator::new(w))
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         {
             // Progress reporting is in terms of total particles (not
@@ -3089,6 +3113,7 @@ impl Model {
                 score_urr_xs: tallies.iter().any(|t| t.reads_urr_xs()),
                 woodcock_tl_mesh_eligible: &woodcock_tl_mesh_eligible,
                 weight_windows: &weight_window_refs,
+                ww_maps: (!ww_map_accumulators.is_empty()).then_some(&ww_map_accumulators[..]),
                 transmutation_tallies: transmutation_tallies.as_deref(),
                 decay_photon_nuclide_data: &decay_photon_nuclide_data,
                 lost_particle_count: &lost_particle_count,
@@ -4197,6 +4222,15 @@ impl Model {
         let windowed = !self.weight_windows().is_empty();
         self.last_weight_window_counts = windowed.then_some(ww_counts);
         self.last_weight_window_coverage = window_coverage;
+        let window_maps = sum_weight_window_maps(
+            &mpi_ctx,
+            ww_map_accumulators
+                .iter()
+                .zip(self.weight_windows())
+                .map(|(acc, w)| acc.snapshot(w))
+                .collect(),
+        );
+        self.last_weight_window_maps = window_maps;
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
@@ -4616,6 +4650,38 @@ pub(crate) fn derive_chunk_size(total_particles: usize, n_chunks: usize, batch: 
 /// share there is nothing to change. A large share usually means windows that
 /// split far more than the flux falls.
 const SPLIT_BUDGET_WARN_SHARE: f64 = 0.05;
+
+/// Sum each weight-window map over MPI ranks, so every rank holds the run's
+/// totals. Without MPI, or on one rank, unchanged.
+fn sum_weight_window_maps(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    mut maps: Vec<crate::ww_maps::WeightWindowMap>,
+) -> Vec<crate::ww_maps::WeightWindowMap> {
+    if mpi_ctx.size() <= 1 {
+        return maps;
+    }
+    for map in &mut maps {
+        let n = map.counts.len();
+        let bins = map.n_bins();
+        let mut local: Vec<u64> = map.counts.clone();
+        local.extend(&map.log_above_sum);
+        local.extend(&map.log_below_sum);
+        let k = local.len();
+        let mut total = vec![0u64; k];
+        if let Some(all) = mpi_ctx.gather_u64(&local, 0) {
+            for rank in all.chunks_exact(k) {
+                for (t, &v) in total.iter_mut().zip(rank) {
+                    *t = t.wrapping_add(v);
+                }
+            }
+        }
+        mpi_ctx.broadcast_u64(&mut total, 0);
+        map.counts.copy_from_slice(&total[..n]);
+        map.log_above_sum.copy_from_slice(&total[n..n + bins]);
+        map.log_below_sum.copy_from_slice(&total[n + bins..]);
+    }
+    maps
+}
 
 /// Sum `counts` over MPI ranks (the per-history maxima take the largest), so
 /// every rank holds the run's totals. Without MPI, or on one rank, a copy.

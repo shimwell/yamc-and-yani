@@ -118,6 +118,7 @@ fn run_to_results(built: (Model, TransportSettings)) -> TransportResults {
             .map(|t| t.get_n_histories())
             .unwrap_or(0),
         elapsed_secs: 1.0, // fixed so FOM comparisons are deterministic
+        transport_secs: None,
         fingerprint: model.fingerprint().unwrap(),
         data_libraries: model.data_libraries(),
         data_releases: model.data_releases(),

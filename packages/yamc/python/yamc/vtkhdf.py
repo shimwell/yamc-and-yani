@@ -494,6 +494,7 @@ def weight_windows_to_vtkhdf(
     filename: str,
     windows: yamc.WeightWindowBounds,
     *,
+    results: yamc.TransportResults | None = None,
     length_units: str = "cm",
 ) -> None:
     """Write weight windows to a VTK-HDF ImageData file for ParaView.
@@ -503,11 +504,24 @@ def weight_windows_to_vtkhdf(
     ``energy_low_eV`` and ``energy_high_eV`` attributes) when the windows have
     energy bins. A voxel without a window is NaN.
 
+    With ``results`` from a run with ``weight_window_maps=True``, also writes
+    that run's map for these windows' particle, one array per counter and
+    group (``checks``, ``split_copies``, ``roulette_kills``,
+    ``mean_log_distance``, ... with the same ``_E0`` suffixes), so ParaView
+    shows where the windows split, rouletted or did nothing beside the
+    windows themselves.
+
     Args:
         filename: Output file path (recommended extension: ``.vtkhdf``).
         windows: A :class:`yamc.WeightWindowBounds`.
+        results: A :class:`yamc.TransportResults` whose
+            ``weight_window_maps`` to write beside the bounds, or ``None``.
         length_units: Unit of the written coordinates, ``"cm"`` (default),
             ``"m"``, ``"mm"`` or ``"km"``. The bounds are written unchanged.
+
+    Raises:
+        ValueError: ``results`` has no map for these windows, or one of a
+            different shape.
     """
     _h5py = _require_h5py()
     scale = _length_scale(length_units)
@@ -520,17 +534,40 @@ def weight_windows_to_vtkhdf(
     no_window = lower < 0.0
     lower[no_window] = np.nan
     upper[no_window] = np.nan
+    arrays = [("lower_bound", lower), ("upper_bound", upper)]
+    if results is not None:
+        arrays += _weight_window_map_arrays(results, windows, (n_groups, nz, ny, nx))
     with _h5py.File(filename, "w") as f:
         root = _root(f, length_units)
         _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, _h5py, scale)
         cd = root.create_group("CellData")
         for g in range(n_groups):
             suffix = "" if edges is None else f"_E{g}"
-            for name, data in (("lower_bound", lower[g]), ("upper_bound", upper[g])):
-                ds = cd.create_dataset(name + suffix, data=data)
+            for name, data in arrays:
+                ds = cd.create_dataset(name + suffix, data=data[g])
                 if edges is not None:
                     ds.attrs["energy_low_eV"] = edges[g]
                     ds.attrs["energy_high_eV"] = edges[g + 1]
+
+
+def _weight_window_map_arrays(results, windows, shape):
+    """The (name, array) pairs of ``results``' map for ``windows``' particle,
+    each array of ``shape`` (groups, nz, ny, nx)."""
+    maps = results.weight_window_maps
+    particle = windows.particle
+    if maps is None or particle not in maps:
+        raise ValueError(
+            f"these results carry no weight-window map for {particle}s: run with "
+            "simulate_transport(..., weight_window_maps=True) using these windows"
+        )
+    entry = maps[particle]
+    if tuple(entry["shape"]) != tuple(shape):
+        raise ValueError(
+            f"the {particle} map has shape {tuple(entry['shape'])} but the windows have "
+            f"{tuple(shape)}: write the windows the run used"
+        )
+    names = [k for k in entry if k not in ("shape", "energy_bins")]
+    return [(name, np.asarray(entry[name], dtype="float64").reshape(shape)) for name in names]
 
 
 # ---------------------------------------------------------------------------

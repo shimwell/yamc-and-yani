@@ -391,6 +391,7 @@ impl PyModel {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -989,6 +990,7 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
         let result = py.detach(|| {
             self.inner
@@ -1238,6 +1240,11 @@ impl PyModel {
     ///         refused with the reason:
     ///         ``compute='gpu'``, overlay tallies,
     ///         mesh tallies and per-nuclide tally bins.
+    ///     weight_window_maps: Keep per-voxel maps of what the weight windows
+    ///         did, read back from ``results.weight_window_maps`` and written
+    ///         beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+    ///         Ten counters per window bin (energy group times voxel), so off
+    ///         by default. Ignored without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
     ///         cover. Default ``None``.
     ///
@@ -1266,7 +1273,7 @@ impl PyModel {
     ///     >>> results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0])
     ///     >>> # no particle cap: run for about 5 minutes, take whatever converged:
     ///     >>> results = model.simulate_transport(max_runtime=(5, "min"))
-    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None))]
+    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
@@ -1278,6 +1285,7 @@ impl PyModel {
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         convergence: Option<&str>,
+        weight_window_maps: bool,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         // `total_particles=0` is an error (0 is not "unlimited"; use `None`).
@@ -1335,7 +1343,13 @@ impl PyModel {
                 .map(|d| transport_data_uncertainty(&d.inner, d.sources_given, d.convergence_given))
                 .transpose()?,
             convergence,
+            weight_window_maps,
         };
+        if weight_window_maps && compute != "cpu" {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "weight_window_maps is CPU only: the GPU applies no weight windows.",
+            ));
+        }
         self.check_mesh_boundary(py)?;
         if compute == "cpu" {
             self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
@@ -2043,6 +2057,7 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
         // Unpack the PulseSchedule into the (timesteps, source_rates) the core
         // transmutation driver expects. Done while the GIL is held, before
