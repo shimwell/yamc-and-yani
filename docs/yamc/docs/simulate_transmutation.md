@@ -266,7 +266,7 @@ for step, t in enumerate(results.timesteps):
     if step_results is not None:
         print(t, step_results[tbr].mean, step_results[tbr].standard_deviation)
 
-means, std_devs = results.tally_evolution(tbr)   # one list of bins per transport step
+tbrs, std_devs = results.tally_evolution(tbr)   # per source particle, one list per transport step
 ```
 
 ``tally_results(step)`` returns the whole ``TransportResults`` of that step's
@@ -277,8 +277,13 @@ that drove the materials from composition ``i`` to composition ``i + 1``. Each
 step's tallies are reset before its transport, so they reflect that step's
 compositions only.
 
-- Values are per source particle, as ``simulate_transport`` returns them;
-  multiply by ``get_source_rates(material_id)[step]`` for absolute rates.
+- ``tally_results(step)`` has the step's source rate applied, per second, so
+  its units say so (``particles/s`` for tritium production) and heating
+  converts straight to W with ``.to("W")``; ``.with_source_strength(None)``
+  gives it per source particle.
+- ``tally_evolution`` is per source particle, as ``simulate_transport``
+  returns results, so a tritium production tally gives the TBR at each step.
+  Multiply by ``get_source_rates(material_id)[step]`` for a rate per second.
 - A decay-only step (a ``Cooldown``, or a ``Pulse`` with rate 0) runs no
   transport and returns ``None``; ``tally_evolution`` skips it.
 - Only the model's own tallies come back. The transmutation's internal reaction
