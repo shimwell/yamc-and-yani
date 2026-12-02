@@ -352,12 +352,32 @@ impl TallyResult {
         }
     }
 
-    /// Mass in g of each bin, flat in the same order as `mean`: the cell's
-    /// volume times its material's mass density, for a cell-filtered tally.
-    /// A mesh element can straddle materials, so its mass is not known.
+    /// Mass in g of each bin, flat in the same order as `mean`.
+    ///
+    /// A tally with `response=` a material scores that material wherever the
+    /// bin is, so a bin's mass is its volume (cell or mesh element) times the
+    /// response material's density: a small detector of silicon in an air
+    /// cell reads in Gy of silicon. Otherwise, for a cell-filtered tally, it
+    /// is the cell's volume times its own material's density. A mesh element
+    /// can straddle materials, so without a response material its mass is not
+    /// known.
     pub fn bin_masses(&self) -> Result<Vec<f64>, String> {
         let t = &self.tally;
         let name = t.display_name();
+        if let Some(density) = self.response_mass_density() {
+            let density = density.map_err(|e| format!("tally {name}: {e}"))?;
+            return Ok(self
+                .bin_volumes()?
+                .into_iter()
+                .map(|v| v * density)
+                .collect());
+        }
+        if !t.multiply_density {
+            return Err(format!(
+                "tally {name} scores the microscopic cross sections of response= nuclides, \
+                 which have no mass; give response= a Material to convert to a per-mass unit"
+            ));
+        }
         let Some(cf) = t.get_cell_filter() else {
             return Err(format!(
                 "tally {name} has no bin masses: a per-mass unit needs a cell filter on cells \
@@ -390,6 +410,21 @@ impl TallyResult {
         Ok((0..n)
             .map(|b| volumes[b] * densities[(b / stride.max(1)) % densities.len()])
             .collect())
+    }
+
+    /// Mass density in g/cm3 of the material a `response=` tally scores, from
+    /// its atom densities, or `None` for a tally without one.
+    fn response_mass_density(&self) -> Option<Result<f64, String>> {
+        const AVOGADRO: f64 = 6.02214076e23;
+        let overlay = self.tally.overlay_material.as_ref()?;
+        Some(
+            overlay
+                .iter()
+                .try_fold(0.0, |density, (nuclide, &atoms_per_barn_cm)| {
+                    yamc_nuclide::composition::atomic_mass(nuclide)
+                        .map(|mass| density + atoms_per_barn_cm * 1.0e24 * mass / AVOGADRO)
+                }),
+        )
     }
 
     /// Per-bin nuclear-data standard deviation of the score, when the run
@@ -1668,6 +1703,56 @@ mod tests {
         let got = gy.scaled(&gy.mean);
         assert!((got[0] - 1.602_176_634e-16 / 16.0).abs() < 1e-28, "{got:?}");
         assert_eq!(gy.units(), vec!["Gy/s"]);
+    }
+
+    /// With `response=` a material, a per-mass unit divides by the bin volume
+    /// times the response material's density, not the cell's own material:
+    /// a silicon detector in an air cell reads in Gy of silicon. It works on a
+    /// mesh too, where a cell's material would not be known.
+    #[test]
+    fn per_mass_units_of_a_response_tally_use_the_response_material() {
+        use crate::filter::Filter;
+        // Silicon at 2.33 g/cm3, as atom densities.
+        let si28 = yamc_nuclide::composition::atomic_mass("Si28").unwrap();
+        let atoms = 2.33 * 6.02214076e23 / si28 * 1.0e-24;
+        let response_tally = |filter: Filter, silicon: bool| {
+            let mut t = scored(Score::Heating(crate::score::HeatingScore));
+            t.filters = vec![filter];
+            t.multiply_density = false;
+            t.overlay_material =
+                silicon.then(|| std::collections::BTreeMap::from([("Si28".to_string(), atoms)]));
+            t
+        };
+        let cell = || Filter::Cell(crate::CellFilter::from_ids(vec![4]));
+        let mut r = with_mean(response_tally(cell(), true), vec![1.0]);
+        r.normalisation.cell_volumes = vec![Some(10.0)];
+        // The cell itself is air.
+        r.normalisation.cell_densities = vec![Some(0.0012)];
+        let per_g = r.to_units(&["eV/g".to_string()]).unwrap();
+        let got = per_g.scaled(&per_g.mean)[0];
+        assert!((got - 1.0 / (10.0 * 2.33)).abs() < 1e-12, "{got}");
+        // A void cell is no obstacle: the mass is the response material's.
+        r.normalisation.cell_densities = vec![None];
+        assert!(r.to_units(&["eV/g".to_string()]).is_ok());
+
+        // On a mesh, each element's volume times the response density.
+        let mesh = crate::RegularRectangularMesh::new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]);
+        let r = with_mean(
+            response_tally(Filter::Mesh(crate::MeshFilter::new(mesh)), true),
+            vec![1.0, 2.0],
+        );
+        let per_g = r.to_units(&["eV/g".to_string()]).unwrap();
+        let got = per_g.scaled(&per_g.mean);
+        assert!(
+            (got[0] - 1.0 / 2.33).abs() < 1e-12 && (got[1] - 2.0 / 2.33).abs() < 1e-12,
+            "{got:?}"
+        );
+
+        // Nuclides scored at unit density have no mass.
+        let err = with_mean(response_tally(cell(), false), vec![1.0])
+            .to_units(&["eV/g".to_string()])
+            .unwrap_err();
+        assert!(err.contains("no mass") && err.contains("Material"), "{err}");
     }
 
     /// One unit per score, each converted on its own; a total over scores of

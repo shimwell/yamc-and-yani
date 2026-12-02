@@ -105,7 +105,10 @@ impl PyTallyResult {
     /// its volume: the mesh element, or the cell when the cell has a
     /// ``volume``. A per-mass unit (``"W/g"``, ``"Gy/s"``: a gray is a J/kg)
     /// divides each bin by its mass, which a cell with a ``volume`` and a
-    /// material has; a mesh element can straddle materials, so has none. A
+    /// material has; a mesh element can straddle materials, so has none.
+    /// With ``response=`` a ``Material``, the mass is the bin's volume (cell
+    /// or mesh element) times the response material's density, so a small
+    /// detector of silicon in an air cell reads in Gy of silicon. A
     /// unit that needs a source strength the result does not have raises
     /// ``ValueError`` saying so.
     ///
