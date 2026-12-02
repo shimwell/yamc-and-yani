@@ -511,7 +511,7 @@ pub fn improve_mesh(
     for pass in 0..max_passes {
         let splits = split_long_edges(&mut mesh, split_threshold);
         let swaps = swap_edges(&mut mesh, target_edge_length);
-        eprintln!(
+        crate::progress!(
             "    [improve] pass {}/{}: {} splits, {} swaps, {} tets",
             pass + 1,
             max_passes,
@@ -526,7 +526,7 @@ pub fn improve_mesh(
         // Early exit when work is negligible relative to mesh size (<0.01% of tets modified).
         // Late passes on large meshes do tiny work but still rebuild adjacency.
         if (splits + swaps) * 10_000 < mesh.tets.len() {
-            eprintln!("    [improve] converged (< 0.01% tets modified)");
+            crate::progress!("    [improve] converged (< 0.01% tets modified)");
             break;
         }
     }

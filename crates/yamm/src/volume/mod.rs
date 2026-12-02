@@ -380,7 +380,7 @@ fn drop_degenerate_tets(pts: &[[f64; 3]], tets: &mut Vec<[usize; 4]>, label: &st
     });
     let dropped = before - tets.len();
     if dropped > 0 {
-        eprintln!("    [vol] {label}: dropped {dropped} degenerate tets (of {before})");
+        crate::progress!("    [vol] {label}: dropped {dropped} degenerate tets (of {before})");
     }
     dropped
 }
@@ -718,7 +718,7 @@ fn mesh_volume_conforming(
     }
     let recovered = cur_faces.len();
     if !facet_ok {
-        eprintln!(
+        crate::progress!(
             "    [vol] conforming: facets partial; carve+gate will arbitrate in {:.1}s",
             t0.elapsed().as_secs_f64()
         );
@@ -777,7 +777,7 @@ fn mesh_volume_conforming(
         );
         return None;
     }
-    eprintln!(
+    crate::progress!(
         "    [vol] conforming: {} faces recovered, carved {} tets, vol {:.4} (exact) in {:.1}s",
         recovered,
         tets.len(),
@@ -1090,7 +1090,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
 
     let all_extracted = dt.extract_tets();
     drop(dt);
-    eprintln!(
+    crate::progress!(
         "    [vol] extracted {} raw tets, building BVH over {} boundary tris",
         all_extracted.len(),
         input.boundary_triangles.len()
@@ -1124,7 +1124,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
         all_extracted.iter().filter(inside_test).copied().collect()
     };
     let t_filter_centroid = t_filter_start.elapsed();
-    eprintln!(
+    crate::progress!(
         "    [vol] centroid filter: {} -> {} tets in {:.1}s",
         all_extracted.len(),
         tets.len(),
@@ -1649,13 +1649,13 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
             let n_recovered = recovered_tets.len();
             tets.extend_from_slice(&recovered_tets);
             zv_count(&all_points, &tets, "post-hollow-recovery");
-            eprintln!(
+            crate::progress!(
                 "    [vol] boundary recovery: +{} tets in {:.1}s (parallel)",
                 n_recovered,
                 t_recovery_start.elapsed().as_secs_f64()
             );
         } else {
-            eprintln!(
+            crate::progress!(
                 "    [vol] boundary recovery: skipped (non-hollow geometry) in {:.1}s",
                 t_recovery_start.elapsed().as_secs_f64()
             );
@@ -1902,7 +1902,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
                 }
             }
         }
-        eprintln!(
+        crate::progress!(
             "    [vol] clip filter: {} raw = {kept} kept + {dropped} dropped + {clipped} clipped -> {} tets ({} verts added) in {:.1}s",
             all_extracted.len(),
             new_tets.len(),
@@ -1924,7 +1924,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
             })
             .sum();
         let bv_now = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-        eprintln!(
+        crate::progress!(
             "    [vol] clip filter: post-clip tet-sum {v_now:.6} vs boundary {bv_now:.6} (err {:+.3e})",
             if bv_now > 0.0 {
                 v_now / bv_now - 1.0
@@ -1966,7 +1966,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
     drop_degenerate_tets(&all_points, &mut tets, "delaunay");
 
     let t6 = t_step.elapsed();
-    eprintln!(
+    crate::progress!(
         "  [vol] Timing: BCC={:.1}s Delaunay={:.1}s Recovery={:.1}s Filter={:.1}s Overlap={:.1}s Improve={:.1}s Total={:.1}s ({} tets)",
         t1.as_secs_f64(),
         t2.as_secs_f64(),
@@ -1986,7 +1986,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // fires on healthy meshes.
     let t_cut = Instant::now();
     recovery_stats.tets_cut_by_boundary = count_tets_cut_by_boundary(&all_points, &tets, &tri_data);
-    eprintln!(
+    crate::progress!(
         "    [vol] exactness: {} tet(s) cut by the boundary in {:.1}s",
         recovery_stats.tets_cut_by_boundary,
         t_cut.elapsed().as_secs_f64()
