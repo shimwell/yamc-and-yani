@@ -287,7 +287,9 @@ voxel of each window's mesh:
 import numpy as np
 
 results = model.simulate_transport(total_particles=100_000, weight_window_maps=True)
-m = results.weight_window_maps["neutron"]
+maps = results.weight_window_maps  # None for a run without weight_window_maps=True
+assert maps is not None
+m = maps["neutron"]
 shape = m["shape"]  # (n_groups, nz, ny, nx), the order of lower_bounds
 splits = np.reshape(m["split_copies"], shape)
 too_heavy = np.reshape(m["mean_log_above"], shape)
