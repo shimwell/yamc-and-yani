@@ -1147,6 +1147,36 @@ class Element:
         Returns:
             List[str]: Isotope names sorted by mass number (e.g. ["Fe54", "Fe56"]).
         """
+    def microscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Microscopic cross section of the element at its natural isotopic
+        abundance, in barns.
+        
+        The isotopes' cross sections weighted by their natural atom fractions,
+        on the union of their energy grids. The data loads on first use from
+        ``yamc.neutron_cross_section_data``, as for
+        :meth:`Nuclide.microscopic_cross_section`.
+        
+        Args:
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,2n)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
+            temperature (Optional[str]): Temperature key (e.g. ``"294"``). If
+                not given, the only available temperature if there is just one,
+                else 294 K.
+        
+        Returns:
+            Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
+            the cross section in barns, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the element has no natural isotopes, the reaction name
+                is unknown, or no isotope has data for the reaction.
+        
+        Examples:
+            >>> li = yamc.Element("Li")
+            >>> xs, energy = li.microscopic_cross_section("H3-production")
+        """
 
 @typing.final
 class Enriched:
@@ -2461,7 +2491,9 @@ class Material:
         for that reaction.
         
         Args:
-            reaction (Union[int, str]): Either an MT number or reaction name.
+            reaction (Union[int, str]): An MT number, an ENDF reaction name such
+                as ``"(n,gamma)"``, or a tally score name such as
+                ``"H3-production"`` (MT 205, which ENDF calls ``"(n,Xt)"``).
             temperature (Optional[str]): Temperature key (e.g., "294"). If not provided,
                 uses material.temperature, else the only available temperature if
                 there is just one, else 294 K.
@@ -2469,6 +2501,10 @@ class Material:
         Returns:
             Tuple[List[float], List[float]]: (cross_section_values, energy_grid):
             the macroscopic cross section in 1/cm, on the energy grid in eV.
+        
+        Raises:
+            ValueError: If the reaction name is unknown, or no nuclide of the
+                material has data for the reaction.
         """
     def transmute(self, schedule: typing.Any, data_uncertainty: typing.Optional[DataUncertainty] = None, self_shielding_chord: typing.Optional[builtins.float] = None, self_shielding_shape: typing.Optional[typing.Any] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, product_threshold: builtins.float = 1e-12) -> TransmutationResults:
         r"""
@@ -4357,12 +4393,20 @@ class Nuclide:
                 - energy (Optional[List[float]]): Present when reaction has its own grid
         """
     @property
-    def reaction_mts(self) -> typing.Optional[builtins.list[builtins.int]]:
+    def reaction_mts(self) -> builtins.list[builtins.int]:
         r"""
-        List of MT numbers available for the (first) loaded temperature.
+        The MT numbers the nuclide has reaction data for, sorted.
+        
+        When no data has been loaded yet it loads from
+        ``yamc.neutron_cross_section_data``, as
+        :meth:`microscopic_cross_section` does.
         
         Returns:
-            Optional[List[int]]: List of MT identifiers or None if no data.
+            List[int]: The MT numbers.
+        
+        Raises:
+            ValueError: If no data is loaded and none can be: the nuclide has no
+                name, or no cross-section library is configured for it.
         """
     @property
     def energy(self) -> typing.Optional[typing.Any]:
@@ -4466,8 +4510,9 @@ class Nuclide:
         Get microscopic cross section data for a specific reaction and temperature.
         
         Args:
-            reaction (Union[int, str]): Either an ENDF/MT number (int) or reaction name (str)
-                like "(n,gamma)", "(n,elastic)", "fission", etc.
+            reaction (Union[int, str]): An ENDF/MT number (int), an ENDF reaction
+                name such as "(n,gamma)" or "fission", or a tally score name such
+                as "H3-production" (MT 205, which ENDF calls "(n,Xt)").
             temperature (Optional[str]): Temperature to use. If None, uses the single
                 loaded temperature if only one is available.
         
