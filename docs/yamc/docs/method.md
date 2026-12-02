@@ -203,7 +203,10 @@ white or periodic boundaries.
 A particle whose cell cannot be found is recorded as lost (position,
 direction, energy, last cell and surface) and killed. The run stops once more
 than `max_lost_particles` (default 10) are lost, because a lost particle
-almost always means a geometry error rather than a rare event.
+almost always means a geometry error rather than a rare event. Before
+transport, 1,000 source particles are sampled on a stream of their own, and a
+source that puts more than `max_lost_particles` of them outside the geometry
+is refused there, since every one of those particles would be lost at birth.
 
 ## Tracking
 

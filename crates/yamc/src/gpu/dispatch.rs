@@ -760,6 +760,9 @@ fn run_on_gpu_dispatch(
     model
         .validate_source_domains()
         .map_err(GpuDispatchError::InvalidSource)?;
+    model
+        .check_source_in_geometry()
+        .map_err(GpuDispatchError::InvalidSource)?;
     // The neutron kernel supports survival biasing (implicit capture); any
     // other variance-reduction technique is rejected rather than silently
     // ignored. Iterate so an added variant (e.g. weight windows) fails fast
