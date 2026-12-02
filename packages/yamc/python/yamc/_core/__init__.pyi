@@ -3096,7 +3096,8 @@ class MeshGeometry:
 @typing.final
 class MeshSliceData:
     r"""
-    Rich return type for ``Tally.extract_mesh_slice()``.
+    Rich return type for ``Tally.extract_mesh_slice()`` and
+    ``TallyResult.extract_mesh_slice()``.
     
     Behaves like a 2D list of floats for backward compatibility
     (``np.array(tally.extract_mesh_slice(...))`` still works), while also
@@ -5292,6 +5293,19 @@ class RegularCylindricalMesh:
         r"""
         Total number of cells (``nr * nphi * nz``).
         """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell boundaries along each axis, ``(r_edges, phi_edges, z_edges)``:
+        radii in cm, angles in radians and heights in cm relative to
+        ``origin``, with ``nr + 1``, ``nphi + 1`` and ``nz + 1`` values.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Cell centres along each axis, ``(r_centers, phi_centers, z_centers)``,
+        midway between the :attr:`edges`.
+        """
     def __new__(cls, r_bounds: tuple[builtins.float, builtins.float], z_bounds: tuple[builtins.float, builtins.float], shape: typing.Sequence[builtins.int], phi_bounds: tuple[builtins.float, builtins.float] = (0.0, 6.283185307179586), origin: typing.Sequence[builtins.float] = [0.0, 0.0, 0.0]) -> RegularCylindricalMesh: ...
     def element_volume(self, bin: builtins.int) -> builtins.float:
         r"""
@@ -5359,6 +5373,20 @@ class RegularRectangularMesh:
         
         This is also the length of a mesh tally's flat result array, and the
         number of weight-window bounds expected per energy group.
+        """
+    @property
+    def edges(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel boundaries along each axis, ``(x_edges, y_edges, z_edges)`` in
+        cm: ``nx + 1``, ``ny + 1`` and ``nz + 1`` values from ``lower_left`` to
+        ``upper_right``, as ``matplotlib``'s ``pcolormesh`` takes them.
+        """
+    @property
+    def centers(self) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]:
+        r"""
+        Voxel centres along each axis, ``(x_centers, y_centers, z_centers)``
+        in cm: ``nx``, ``ny`` and ``nz`` values, midway between the
+        :attr:`edges`.
         """
     def __new__(cls, lower_left: typing.Sequence[builtins.float], upper_right: typing.Sequence[builtins.float], shape: typing.Any) -> RegularRectangularMesh: ...
     @classmethod
@@ -6426,6 +6454,37 @@ class TallyResult:
         r"""
         A human-readable multi-line summary: mean +/- std, figure of merit,
         the higher-moment reliability metrics, and the pass/fail checks.
+        """
+    def extract_mesh_slice(self, basis: builtins.str = 'xy', slice_coord: typing.Optional[builtins.float] = None, score_index: builtins.int = 0, energy_index: typing.Optional[builtins.int] = None, value: builtins.str = 'mean') -> MeshSliceData:
+        r"""
+        Extract a 2D slice of a mesh tally result for plotting, as
+        :meth:`Tally.extract_mesh_slice` does for a tally's last run.
+        
+        The values are this result's, so two runs of one tally can be sliced
+        side by side, and a result scaled with :meth:`with_source_strength` or
+        converted with :meth:`to` slices in its own units.
+        
+        Args:
+            basis: Slice plane, ``"xy"``, ``"xz"`` or ``"yz"``.
+            slice_coord: Position along the fixed axis (default: the mesh
+                centre). The slice is the layer of voxels holding it.
+            score_index: Which score to extract, 0-indexed (default: 0).
+            energy_index: Which energy bin (default: the sum over all).
+            value: ``"mean"``, ``"standard_deviation"`` or
+                ``"relative_error"`` (default: ``"mean"``).
+        
+        Returns:
+            A :class:`MeshSliceData` with ``values`` (rows along the vertical
+            axis), ``h_edges``, ``v_edges``, ``extent``, ``h_label`` and
+            ``v_label``.
+        
+        Raises:
+            ValueError: If the tally has no rectangular mesh or an argument is
+                out of range.
+        
+        Examples:
+            >>> s = results[flux].extract_mesh_slice(basis="xz")
+            >>> plt.imshow(s.values, extent=s.extent, origin="lower")
         """
     def to_numpy(self, field: builtins.str = 'mean') -> typing.Any:
         r"""

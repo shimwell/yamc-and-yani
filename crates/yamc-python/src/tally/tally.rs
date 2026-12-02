@@ -1326,52 +1326,11 @@ impl PyTally {
         energy_index: Option<usize>,
         value: &str,
     ) -> PyResult<PyMeshSliceData> {
-        use crate::id_map_helper::basis_axes;
-
         let values = self
             .inner
             .extract_mesh_slice(basis, slice_coord, score_index, energy_index, value)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-        let mesh_filter = self.inner.get_mesh_filter().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "tally has no mesh (pass mesh= to the Tally constructor)",
-            )
-        })?;
-        let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "mesh slice plotting requires a rectangular mesh",
-            )
-        })?;
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-
-        let (h_idx, v_idx, _, h_label, v_label, _) =
-            basis_axes(basis).map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-        let h_edges: Vec<f64> = (0..=dim[h_idx])
-            .map(|i| ll[h_idx] + (ur[h_idx] - ll[h_idx]) * (i as f64) / (dim[h_idx] as f64))
-            .collect();
-        let v_edges: Vec<f64> = (0..=dim[v_idx])
-            .map(|i| ll[v_idx] + (ur[v_idx] - ll[v_idx]) * (i as f64) / (dim[v_idx] as f64))
-            .collect();
-
-        let extent = (
-            h_edges[0],
-            *h_edges.last().unwrap(),
-            v_edges[0],
-            *v_edges.last().unwrap(),
-        );
-
-        Ok(PyMeshSliceData {
-            values,
-            h_edges,
-            v_edges,
-            extent,
-            h_label: h_label.to_string(),
-            v_label: v_label.to_string(),
-        })
+        super::mesh_slice::mesh_slice_data(&self.inner, values, basis)
     }
 
     /// Create an interactive WASM-based mesh tally viewer.
