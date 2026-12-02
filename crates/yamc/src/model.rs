@@ -1289,8 +1289,12 @@ impl Model {
     /// deep-penetration shape (all DeGVR extrapolates) matches. Isolating the
     /// decay field with a `parent_nuclide` filter would only reshape the tally
     /// (one bin block per parent) without improving the window.
+    ///
+    /// `fields[i]` is the generator whose mesh and energy groups particle `i`'s
+    /// tally uses: with an automatic grouping each particle has its own.
     fn degvr_flux_tallies(
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
     ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
@@ -1298,7 +1302,8 @@ impl Model {
         generator
             .particles
             .iter()
-            .map(|&particle| {
+            .zip(fields)
+            .map(|(&particle, generator)| {
                 let mut tally = Tally::new();
                 tally.name = Some(match particle {
                     ParticleType::Neutron => "degvr_flux_neutron".to_string(),
@@ -1620,12 +1625,28 @@ impl Model {
                 (n, Some(tau))
             }
         };
-        let expected = generator.n_groups() * generator.mesh.num_voxels();
+        let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
+        // The groups each particle's fiducial flux is scored in: the given
+        // ones, or with an automatic grouping that particle's fine groups.
+        let fine: Vec<_> = particles
+            .iter()
+            .map(|&particle| {
+                if generator.auto_energy_groups {
+                    generator.with_energy_bins(Some(
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                            particle,
+                        ),
+                    ))
+                } else {
+                    generator.clone()
+                }
+            })
+            .collect();
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
-        fiducial.tallies = Self::degvr_flux_tallies(generator)?;
+        fiducial.tallies = Self::degvr_flux_tallies(generator, &fine)?;
         fiducial.convergence_targets.clone_from(&targets);
         fiducial.variance_reduction = Vec::new();
         fiducial.simulate_transport(settings)?;
@@ -1634,19 +1655,20 @@ impl Model {
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let f = fiducial.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if f.len() != expected {
                 return Err(format!(
                     "DeGVR fiducial {particle:?} flux tally returned {} bins, expected {expected}",
                     f.len()
                 ));
             }
-            fiducial_windows.push(generator.build_bounds(&f, particle));
+            fiducial_windows.push(fine[i].build_bounds(&f, particle));
             fiducial_fields.push(f);
         }
 
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
-        asymptotic.tallies = Self::degvr_flux_tallies(generator)?;
+        asymptotic.tallies = Self::degvr_flux_tallies(generator, &fine)?;
         asymptotic.convergence_targets = targets;
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
@@ -1656,23 +1678,49 @@ impl Model {
         let asymptotic_pass = DeGVRPass::of(&asymptotic)?;
 
         // Extrapolate each field to the original density and build each window.
+        // With an automatic grouping the groups are chosen here, on the
+        // extrapolated field: it is the one the windows are built from, at the
+        // full density, where flux shapes differ most between energies (at the
+        // fiducial density they are flatter, and would merge groups that
+        // differ in the real problem). A bin takes part only where both passes
+        // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
+            let expected = fine[i].n_groups() * nv;
             if h.len() != expected {
                 return Err(format!(
                     "DeGVR asymptotic {particle:?} flux tally returned {} bins, expected {expected}",
                     h.len()
                 ));
             }
-            let g = generator.extrapolate(&fiducial_fields[i], &h, n);
-            windows.push(generator.build_bounds(&g, particle));
+            let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
+            let field = if generator.auto_energy_groups {
+                let bins = fine[i].energy_bins.clone().unwrap_or_default();
+                let relative_error: Vec<f64> = fiducial.tallies[i]
+                    .get_rel_error()
+                    .iter()
+                    .zip(asymptotic.tallies[i].get_rel_error())
+                    .map(|(&a, b)| a.max(b))
+                    .collect();
+                let merged = fine[i].merge_energy_groups(&bins, &g, &relative_error);
+                g = fine[i].collapse_groups(&bins, &g, &merged);
+                fine[i].with_energy_bins(Some(merged))
+            } else {
+                fine[i].clone()
+            };
+            windows.push(field.build_bounds(&g, particle));
         }
         let report = DeGVRReport {
             density_reduction: n,
             optical_depth,
             fiducial: fiducial_pass,
             asymptotic: asymptotic_pass,
+            fine_energy_bins: if generator.auto_energy_groups {
+                fine.into_iter().map(|f| f.energy_bins).collect()
+            } else {
+                Vec::new()
+            },
         };
         Ok((windows, report))
     }
@@ -4674,6 +4722,12 @@ pub struct DeGVRReport {
     pub fiducial: DeGVRPass,
     /// The pass at density / (N/2) under the fiducial windows.
     pub asymptotic: DeGVRPass,
+    /// With an automatic grouping, the fine group edges each particle's flux
+    /// was scored in by both passes, in `particles` order; the windows carry
+    /// the merged groups as their `energy_bins`. Empty when the groups were
+    /// given (and when reading a report written before this was recorded).
+    #[serde(default)]
+    pub fine_energy_bins: Vec<Option<Vec<f64>>>,
 }
 
 impl DeGVRPass {

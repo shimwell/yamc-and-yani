@@ -8741,6 +8741,9 @@ class WeightWindowBounds:
           ``None`` for the fiducial pass, which runs without windows).
           ``bin_relative_error`` is the relative error 95% of this particle's
           scored window-mesh bins reached, which ``relative_error`` watches.
+        - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
+          edges both passes scored this particle in, which these windows'
+          ``energy_bins`` were merged from; ``None`` otherwise.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -8838,6 +8841,12 @@ class WeightWindowGeneratorDeGVR:
     Args:
         mesh: RegularRectangularMesh the windows are generated on.
         energy_bins: Energy group edges in eV, ascending. None = single group.
+            ``"auto"`` chooses the groups during generation: both passes score
+            each particle's flux in fine groups (two per decade), and after the
+            extrapolation adjacent groups whose windows agree within ``ratio``
+            in every voxel are merged. The windows returned carry the chosen groups as their
+            ``energy_bins`` (each particle its own), and ``generation`` lists
+            the fine groups they were chosen from.
         particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
             ``["neutron", "photon"]`` to generate a window per particle from a
             single coupled generation. A single string returns one
@@ -8875,7 +8884,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
