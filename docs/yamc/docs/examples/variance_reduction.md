@@ -179,29 +179,26 @@ import numpy as np
 from matplotlib.colors import LogNorm
 
 
-def plot_slice(runs, geometry, mesh, label, filename):
+def plot_slice(runs, geometry, label, filename):
     """Each run's mean and relative error on the xz slice through the mesh's middle."""
-    (x0, _, z0), (x1, _, z1) = mesh.lower_left, mesh.upper_right
-    nx, ny, nz = mesh.shape
-    x, z = np.linspace(x0, x1, nx + 1), np.linspace(z0, z1, nz + 1)
     outline = geometry.sample_slice(basis="xz")
     edges = np.where(np.array(outline.edges("material")), 1.0, np.nan)
     fig, axes = plt.subplots(2, len(runs), figsize=(10, 8), sharex=True, sharey=True, layout="constrained")
     for column, (title, result) in enumerate(runs.items()):
-        mean = result.to_numpy("mean")[0, :, ny // 2, :]
-        rel_err = result.to_numpy("rel_err")[0, :, ny // 2, :]
-        unscored = mean == 0
-        top = mean.max()
-        mean_map = axes[0, column].pcolormesh(
-            x, z, np.ma.masked_where(unscored, mean), norm=LogNorm(top * 1e-10, top)
+        mean = result.extract_mesh_slice(basis="xz")
+        rel_err = np.array(result.extract_mesh_slice(basis="xz", value="relative_error"))
+        unscored = np.array(mean) == 0
+        top = np.max(mean)
+        mean_map = axes[0, column].imshow(
+            np.ma.masked_where(unscored, mean), extent=mean.extent, origin="lower", norm=LogNorm(top * 1e-10, top)
         )
-        error_map = axes[1, column].pcolormesh(
-            x, z, np.ma.masked_where(unscored, rel_err), vmin=0, vmax=1, cmap="magma_r"
+        error_map = axes[1, column].imshow(
+            np.ma.masked_where(unscored, rel_err), extent=mean.extent, origin="lower", vmin=0, vmax=1, cmap="magma_r"
         )
         axes[0, column].set_title(title)
         axes[1, column].set_xlabel("x [cm]")
     for ax in axes.flat:
-        ax.imshow(edges, extent=outline.extent, origin="lower", cmap="gray", interpolation="nearest", zorder=2)
+        ax.imshow(edges, extent=outline.extent, origin="lower", cmap="gray", interpolation="nearest")
     for ax in axes[:, 0]:
         ax.set_ylabel("z [cm]")
     fig.colorbar(mean_map, ax=axes[0], label=label)
@@ -210,7 +207,7 @@ def plot_slice(runs, geometry, mesh, label, filename):
 
 
 runs = {"Analog": analog[flux], "Weight windows": ww[flux]}
-plot_slice(runs, geometry, mesh, "neutron flux [cm per source neutron]", "bioshield_flux_maps.png")
+plot_slice(runs, geometry, "neutron flux [cm per source neutron]", "bioshield_flux_maps.png")
 ```
 
 ![Neutron flux and its relative error, analog and with weight windows](variance_reduction/bioshield_flux_maps.png)
@@ -220,19 +217,18 @@ reached only a few times, with errors near 100%, and almost nothing gets out. Wi
 outside it. The same along a line through the wall, just above the midplane:
 
 ```python
-nx, ny, nz = mesh.shape
-x = np.linspace(mesh.lower_left[0], mesh.upper_right[0], nx + 1)  # the voxel edges
-z = np.linspace(mesh.lower_left[2], mesh.upper_right[2], nz + 1)
-centres = (x[1:] + x[:-1]) / 2
+x_centers, y_centers, z_centers = (np.array(c) for c in mesh.centers)
 # An open circle and a cross stay visible where the two runs lie on top of each other.
 markers = {"Analog": "o", "Weight windows": "x"}
 fig, ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
 for title, result in runs.items():
-    mean = result.to_numpy("mean")[0, nz // 2, ny // 2, :]
-    error = mean * result.to_numpy("rel_err")[0, nz // 2, ny // 2, :]
+    # The middle row of the middle xz slice: a line along x.
+    middle_row = len(z_centers) // 2
+    mean = np.array(result.extract_mesh_slice(basis="xz"))[middle_row]
+    error = mean * np.array(result.extract_mesh_slice(basis="xz", value="relative_error"))[middle_row]
     scored = mean > 0
     ax.errorbar(
-        centres[scored], mean[scored], yerr=error[scored], fmt=markers[title], mfc="none", ms=8, capsize=2, label=title
+        x_centers[scored], mean[scored], yerr=error[scored], fmt=markers[title], mfc="none", ms=8, capsize=2, label=title
     )
 for wall in (-600, -400, 400, 600):
     ax.axvline(wall, color="grey", lw=0.8)
@@ -250,7 +246,7 @@ air outside it the windows put about 20% error on each voxel. To count it over
 every voxel beyond the shield:
 
 ```python
-zc, yc, xc = np.meshgrid((z[1:] + z[:-1]) / 2, centres, centres, indexing="ij")
+zc, yc, xc = np.meshgrid(z_centers, y_centers, x_centers, indexing="ij")
 radius = np.hypot(xc, yc)
 beyond_shield = ((radius > 600) | (abs(zc) > 500)) & (radius < 700)
 for title, result in runs.items():
@@ -365,7 +361,7 @@ analog = flask.simulate_transport(max_runtime=generation_time + ww.elapsed)
 
 plot_slice(
     {"Analog": analog[photon_flux], "Weight windows": ww[photon_flux]},
-    flask_geometry, flask_mesh, "photon flux [cm per source photon]", "flask_flux_maps.png",
+    flask_geometry, "photon flux [cm per source photon]", "flask_flux_maps.png",
 )
 ```
 
