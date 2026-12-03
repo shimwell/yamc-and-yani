@@ -8942,7 +8942,8 @@ class VoxelData:
 @typing.final
 class WeightWindowBounds:
     r"""
-    A mesh-based weight-window map applied at collisions: a particle whose
+    A mesh-based weight-window map, applied at collisions and as particles
+    enter window voxels (see ``checks``): a particle whose
     weight exceeds the local upper bound is split into equal-weight copies
     (capped by ``max_split``), one at or below the lower bound plays Russian
     roulette (survivor weight ``survival_factor * lower``), and one below
@@ -8975,14 +8976,17 @@ class WeightWindowBounds:
         checks: Where the windows are checked, any of ``"collision"``,
             ``"entry"`` (as a particle enters a window voxel, against that
             voxel's window) and ``"exit"`` (as it leaves one, against the
-            window it leaves). Default ``["collision"]``. At collisions only,
-            a particle crossing several voxels in one flight (a duct, a void,
-            thin material) keeps the weight of its last collision however far
-            the windows fall on the way; checks at crossings correct that, at
-            the cost of stopping the flight at the face. Unbiased either way.
-            Crossing checks need ``tracking_mode="surface"``.
+            window it leaves). At collisions only, a particle crossing several
+            voxels in one flight (a duct, a void, thin material) keeps the
+            weight of its last collision however far the windows fall on the
+            way; checks at crossings correct that, at the cost of stopping the
+            flight at the face. Unbiased either way. ``None`` (default):
+            ``["collision", "entry"]`` under ``tracking_mode="surface"``, and
+            ``["collision"]`` under delta tracking, which has no flight from
+            face to face to stop at. Checks set to include ``"entry"`` or
+            ``"exit"`` need surface tracking.
         crossing_factor: At a crossing, act only when the weight is more than
-            this factor outside the window (default 1: whenever it is
+            this factor outside the window (default 3; 1 acts whenever it is
             outside). A larger factor leaves small corrections to the next
             collision and stops flights only where the windows have moved
             far.
@@ -9059,19 +9063,22 @@ class WeightWindowBounds:
         its survivor weight.
         """
     @property
-    def checks(self) -> builtins.list[builtins.str]:
+    def checks(self) -> typing.Optional[builtins.list[builtins.str]]:
         r"""
         Where the windows are checked: any of ``"collision"``, ``"entry"`` and
-        ``"exit"`` (see the class docstring). Settable, for example on
-        generated windows: ``windows.checks = ["collision", "entry"]``.
+        ``"exit"``, or ``None`` for the default (``["collision", "entry"]``
+        under surface tracking, ``["collision"]`` under delta tracking; see
+        the class docstring). Settable, for example on generated windows:
+        ``windows.checks = ["collision", "exit"]``.
         """
     @checks.setter
-    def checks(self, value: typing.Sequence[builtins.str]) -> None: ...
+    def checks(self, value: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None) -> None: ...
     @property
     def crossing_factor(self) -> builtins.float:
         r"""
         At a voxel crossing, the factor the weight must be outside the window
-        by before the check acts (1: whenever it is outside). Settable.
+        by before the check acts (1: whenever it is outside; default 3).
+        Settable.
         """
     @crossing_factor.setter
     def crossing_factor(self, value: builtins.float) -> None: ...
@@ -9086,7 +9093,7 @@ class WeightWindowBounds:
         Energy group edges in eV, or ``None`` for one group spanning all
         energies.
         """
-    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 1.0) -> WeightWindowBounds: ...
+    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0) -> WeightWindowBounds: ...
     def diagnose(self) -> builtins.list[dict]:
         r"""
         Check these windows on their own, before any run: the checks of

@@ -328,25 +328,30 @@ and checks set to include ``"entry"`` or ``"exit"`` are refused.
 The default comes from the benchmark suite in ``tools/vr_suite``: concrete
 shields, solid and with straight, offset and dogleg ducts, for 14.1 MeV
 neutrons, 1.25 MeV photons and a coupled run, with DeGVR windows on 10 to 40
-cm voxels. Figures of merit per CPU second, over 8 seeds, against collision
-checks only:
+cm voxels. Figures of merit per CPU second, over 4 to 12 seeds, against
+collision checks only:
 
 | Checks | Geometric mean over the cases | Worst case | Best case |
 |---|---|---|---|
-| collision, entry at factor 3 (default) | 1.9x | 0.7x (neutron dogleg) | 15x (photon shield) |
-| collision, entry at factor 1 | 1.6x | 0.3x (neutron dogleg) | 19x (photon shield) |
-| collision, entry at factor 10 | 1.6x | 1.0x (straight duct) | 6x (photon shield) |
-| collision, exit at factor 1 | 1.7x | 0.7x (neutron dogleg) | 10x (photon shield) |
-| collision, exit at factor 10 | 1.3x | 0.7x (coupled, offset duct) | 3x (photon dogleg) |
+| collision, entry at factor 3 (default) | 1.9x | 0.85x (neutron dogleg) | 19x (photon shield) |
+| entry at factor 3 | 1.9x | 0.63x (coupled, offset duct) | 23x (photon shield) |
+| collision, entry and exit at factor 3 | 1.8x | 0.78x (coupled, offset duct) | 19x (photon shield) |
+| collision, exit at factor 1 | 1.7x | 0.72x (neutron dogleg) | 13x (photon shield) |
+| collision, exit at factor 3 | 1.7x | 0.88x (neutron shield) | 9x (photon shield) |
+| collision, entry at factor 1 | 1.6x | 0.32x (neutron dogleg) | 23x (photon shield) |
+| collision, entry at factor 10 | 1.6x | 0.94x (straight duct) | 8x (photon shield) |
+| collision, exit at factor 10 | 1.3x | 0.67x (coupled, offset duct) | 4x (photon dogleg) |
 
 Photons gain most: they fly furthest between collisions, so collision checks
-lag the windows furthest, and in the solid photon shield collision checks
-alone under-sampled the detector (its runs read low, with errors that did not
-cover the difference). Neutrons in a solid shield gain 1.2x to 1.6x. Where a
-duct carries neutrons around a bend, entry checks split the particles
-streaming down the first leg, most of which never turn the corner, and cost
-more than they save: compare ``results.time_to_error`` with
-``checks=["collision"]`` or a larger ``crossing_factor`` on a short run there.
+lag the windows furthest, and in the photon shield collision checks alone
+under-sampled the detector (every run flagged ``tally_undersampled``, and the
+best-case figures above are uncertain for it). Neutrons in a solid shield gain
+1.4x to 1.7x. Where a duct carries neutrons around a bend, checks at a factor
+of 1 split the particles streaming down the first leg, most of which never
+turn the corner, and cost more than they save (0.32x); a factor of 3 nearly
+breaks even and 10 gains 1.2x there. Compare ``results.time_to_error`` with
+``checks=["collision"]`` or a larger ``crossing_factor`` on a short run where
+that matters.
 
 A run with ``weight_window_maps=True`` counts, per voxel,
 ``unchecked_heavy_crossings``: faces a particle crossed more than
@@ -493,7 +498,7 @@ run, come first, then those from what the windows did:
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
 | ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
-| ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, windows checked between collisions |
+| ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, a lower ``crossing_factor`` or exit checks too |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
 | ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
 | ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |

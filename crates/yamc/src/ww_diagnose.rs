@@ -614,8 +614,10 @@ pub fn check_tallies(results: &yamc_tallies::transport_results::TransportResults
             ))
             .suggest(
                 "See where particles arrive heavy (unchecked_heavy_crossings, arrive_too_heavy, \
-                 from a run with weight_window_maps=True); check the windows at voxel \
-                 crossings; and do not trust these bins until the checks pass.",
+                 from a run with weight_window_maps=True) and check the windows at voxel \
+                 crossings there (entry checks are the default under surface tracking; a lower \
+                 crossing_factor, or exit checks too, act sooner); run longer; and do not trust \
+                 these bins until the checks pass.",
             )
             .value("bins", bad.len() as f64)
             .value("worst_variance_of_variance", worst)
@@ -885,7 +887,8 @@ fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
                 ))
                 .suggest(
                     "A finer window mesh there, smoother windows, or (for streaming paths) \
-                     windows checked as particles cross voxels.",
+                     checks as particles cross voxels: entry checks (the default under surface \
+                     tracking) with a lower crossing_factor, or exit checks too.",
                 )
                 .value("bins", heavy.len() as f64)
                 .value("check_share", share)
