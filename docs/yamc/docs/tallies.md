@@ -1,5 +1,8 @@
 # Tallies
 
+!!! example "See it in use"
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+
 ### Scores
 
 Tallies accumulate results during particle transport. Scores can be specified by name or ENDF MT number.
@@ -32,7 +35,7 @@ By default a tally is macroscopic: cross sections are multiplied by the cell's a
 The type of ``response`` selects the regime:
 
 - ``response="Si28"`` or ``response=["Li6", "Li7"]``: microscopic cross sections (barns) at unit density, with one result bin per nuclide. Weighting by atom density is left to post-processing.
-- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map). No post-processing is needed.
+- ``response=<Material>``: the material's macroscopic response, weighting each nuclide's microscopic XS by its real atom density and collapsing to a single combined bin (e.g. a SiO2 dose map). No post-processing is needed: per-mass units such as ``"Gy/s"`` divide by the response material's mass in each cell or mesh element (see [unit conversion](results.md)).
 
 <!-- doctest: skip -->
 ```python

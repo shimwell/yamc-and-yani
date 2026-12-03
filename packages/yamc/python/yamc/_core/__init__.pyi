@@ -4168,15 +4168,20 @@ class ModelTransmutationResults(TransmutationResults):
         r"""
         ``tally``'s per-bin means and standard deviations over the steps that
         ran transport, in step order: ``(means, standard_deviations)``, each a
-        list with one flat list of bins per transport step, each with its
-        step's source rate applied. TBR against irradiation time is one call.
-        See ``tally_results`` for what each step holds.
+        list with one flat list of bins per transport step.
+        
+        Per source particle, as ``simulate_transport`` returns results until
+        they are scaled, so a tritium production tally gives the TBR and TBR
+        against irradiation time is one call. Multiply step ``i`` by its source
+        rate (``get_source_rates(material_id)``) for a rate per second;
+        ``tally_results(step)`` returns each step with its rate applied and its
+        units, and is what to use for heating in W or a dose rate.
         
         Args:
             tally: One of the model's tallies.
         
         Examples:
-            >>> means, std_devs = results.tally_evolution(tbr)
+            >>> tbr_per_step, std_devs = results.tally_evolution(tbr)
         """
 
 @typing.final
@@ -6503,7 +6508,10 @@ class TallyResult:
         its volume: the mesh element, or the cell when the cell has a
         ``volume``. A per-mass unit (``"W/g"``, ``"Gy/s"``: a gray is a J/kg)
         divides each bin by its mass, which a cell with a ``volume`` and a
-        material has; a mesh element can straddle materials, so has none. A
+        material has; a mesh element can straddle materials, so has none.
+        With ``response=`` a ``Material``, the mass is the bin's volume (cell
+        or mesh element) times the response material's density, so a small
+        detector of silicon in an air cell reads in Gy of silicon. A
         unit that needs a source strength the result does not have raises
         ``ValueError`` saying so.
         

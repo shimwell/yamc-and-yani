@@ -1,4 +1,4 @@
-# Variance reduction
+# How much faster does variance reduction get a deep-shielding answer?
 
 Most fusion shielding questions ask for a result behind metres of concrete or
 steel, where an analog simulation sends almost no particles. Variance reduction
@@ -11,6 +11,11 @@ Every section below is a complete problem, run once without variance reduction
 and once with it, for the same wall-clock time. The timings are from 2 CPU
 cores. A machine with more cores finishes each run sooner, but the comparison
 between the two runs comes out the same.
+
+**Uses:** [weight windows](../weight_windows.md) and survival biasing
+([Models](../models.md)), mesh [tallies](../tallies.md), stop conditions
+([Simulate transport](../simulate_transport.md)) and mesh slices of the
+[results](../results.md).
 
 ## Survival biasing for the tritium breeding ratio
 

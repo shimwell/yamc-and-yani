@@ -1,4 +1,6 @@
-# Particle tracks
+# Particle tracks gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Simulate transport](../simulate_transport.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 Following single particles through a model shows what the averages hide:
 where neutrons scatter, what they lose at each collision, and where the

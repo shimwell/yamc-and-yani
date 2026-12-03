@@ -1,5 +1,8 @@
 # Models and simulating
 
+!!! example "See it in use"
+    Used in: [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
 ## Model
 
 ### Creating a Model

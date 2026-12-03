@@ -1,5 +1,10 @@
 # Sources
 
+!!! example "See it in use"
+    Pictures: [Sources gallery](gallery/sources.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+
 ### Source
 
 A source defines where, in what direction, and at what energy particles are born. All parameters are keyword-only.

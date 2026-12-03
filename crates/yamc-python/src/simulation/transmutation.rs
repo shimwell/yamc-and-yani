@@ -82,15 +82,20 @@ impl PyModelTransmutationResults {
 
     /// ``tally``'s per-bin means and standard deviations over the steps that
     /// ran transport, in step order: ``(means, standard_deviations)``, each a
-    /// list with one flat list of bins per transport step, each with its
-    /// step's source rate applied. TBR against irradiation time is one call.
-    /// See ``tally_results`` for what each step holds.
+    /// list with one flat list of bins per transport step.
+    ///
+    /// Per source particle, as ``simulate_transport`` returns results until
+    /// they are scaled, so a tritium production tally gives the TBR and TBR
+    /// against irradiation time is one call. Multiply step ``i`` by its source
+    /// rate (``get_source_rates(material_id)``) for a rate per second;
+    /// ``tally_results(step)`` returns each step with its rate applied and its
+    /// units, and is what to use for heating in W or a dose rate.
     ///
     /// Args:
     ///     tally: One of the model's tallies.
     ///
     /// Examples:
-    ///     >>> means, std_devs = results.tally_evolution(tbr)
+    ///     >>> tbr_per_step, std_devs = results.tally_evolution(tbr)
     fn tally_evolution(&self, tally: PyTally) -> PyResult<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
         self.tallies
             .evolution(&tally.inner)

@@ -1,5 +1,8 @@
 # Nuclear data libraries
 
+!!! example "See it in use"
+    Used in: [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+
 Six libraries are available by keyword. Point a setting at one and the sections it
 needs are downloaded on first use from the library's current published release,
 verified against that release's manifest, and cached on disk under
