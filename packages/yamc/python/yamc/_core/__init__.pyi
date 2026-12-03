@@ -9463,7 +9463,7 @@ def combine_results(*results: typing.Any) -> TransportResults:
         >>> combined = yamc.combine_results(r1, r2)
     """
 
-def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]]) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool]]:
+def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
     r"""
     Make per-solid tet meshes conformal with each other and with their surface.
     
@@ -9473,7 +9473,10 @@ def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]
     surface triangles, the index in ``surface`` each came from, the solids with
     their refined surface lists and repaired tets, and
     ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-    reverted)``.
+    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
+    face), lets a flat patch of one face that a solid's tets triangulate their
+    own way take that triangulation whole; a ``surface`` index can then be
+    missing from the returned origins, its triangle gone into the patch.
     """
 
 def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001) -> dict:
