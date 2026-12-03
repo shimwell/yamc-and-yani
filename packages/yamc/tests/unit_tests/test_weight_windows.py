@@ -1199,6 +1199,61 @@ def test_coupled_local_windows_serve_the_photons_at_the_target():
     assert abs(a - b) < 4.0 * math.hypot(ae, be), (a, ae, b, be)
 
 
+@requires_data
+def test_importance_windows_report_their_pass_and_keep_the_flux():
+    """importance=True builds the windows from forward importances: one more
+    pass at full density, reported under generation["importance"]. The flux
+    deep in the rod agrees with an analog run."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True)
+    assert gen.importance is True
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    g = windows.generation
+    assert g["importance"]["n_histories"] > 0
+    assert windows.energy_bins is None
+    rod_mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 50], shape=[1, 1, 10])
+    flux_windows = model.generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(mesh=rod_mesh, particle="neutron", density_reduction=4.0),
+        total_particles=4000,
+        seed=1,
+    )
+    assert flux_windows.generation["importance"] is None
+    assert windows.lower_bounds != flux_windows.lower_bounds
+    # The windows fall with depth, as the flux does.
+    assert windows.lower_bounds[0] > windows.lower_bounds[-1] > 0
+
+    analog = model.simulate_transport(total_particles=40_000, seed=2)["flux"]
+    model.variance_reduction = [windows]
+    windowed = model.simulate_transport(total_particles=4000, seed=3)["flux"]
+    for voxel in (5, 9):
+        a, ae = analog.mean[voxel], analog.standard_deviation[voxel]
+        b, be = windowed.mean[voxel], windowed.standard_deviation[voxel]
+        assert abs(a - b) < 4.0 * math.hypot(ae, be), (voxel, a, ae, b, be)
+
+
+@requires_data
+def test_importance_windows_choose_their_groups():
+    """With energy_bins="auto" the groups are merged from the fine ones by
+    the importance windows; given groups are kept."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True, energy_bins="auto")
+    auto = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    fine = auto.generation["fine_energy_bins"]
+    if auto.energy_bins is not None:
+        assert all(any(abs(c - f) <= 1e-9 * f for f in fine) for c in auto.energy_bins)
+        assert len(auto.lower_bounds) == (len(auto.energy_bins) - 1) * 10
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True, energy_bins=[1e-5, 1e5, 2e7])
+    given = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert given.energy_bins == [1e-5, 1e5, 2e7]
+    assert len(given.lower_bounds) == 20
+
+
+@requires_data
+def test_importance_windows_are_global():
+    model, gen = _degvr_rod_model()
+    rod = model.geometry.cells[0]
+    with pytest.raises(ValueError, match="global"):
+        yamc.WeightWindowGeneratorDeGVR(mesh=_mesh(), targets=[rod], importance=True)
+
+
 def _rod_with_a_void_gap(far_tally=False, **ww):
     """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
     per 5 cm voxel along it: a neutron crossing the gap has no collision there

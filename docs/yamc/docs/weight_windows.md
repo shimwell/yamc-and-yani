@@ -221,6 +221,45 @@ to the peak instead, its particles born away from the peak would start above
 their windows and be split at once. ``source_scale`` is ``None`` for the photons of a coupled
 run, which no source emits; their windows stay scaled to the photon flux peak.
 
+### Windows from forward importance
+
+DeGVR's windows follow the flux: each voxel's window is its extrapolated flux,
+so every voxel gets about the same number of particles. ``importance=True``
+builds them from forward importances instead:
+
+<!-- doctest: skip -->
+```python
+generator = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="auto", importance=True)
+windows = model.generate_weight_windows(generator, relative_error=0.1)
+print(windows.generation["importance"])  # the importance pass
+```
+
+After the two passes, one more runs at full density under the flux-based
+windows of one group. Every track keeps a ledger of the window bins it
+entered and the weight it entered them with; a split copy, and a photon a
+neutron made, start with their parent's. Every score of a particle's flux in
+the window mesh, weighted by the inverse of that voxel's flux as the windows
+estimate it (the objective of global FW-CADIS: every voxel to the same
+relative error), is credited to every bin on the scoring track's ledger. A
+bin's importance is the score credited to it over the weight that entered it,
+the score a particle there goes on to make, and its window is the inverse.
+Bins entered fewer than 20 times keep the flux-based window. With
+``energy_bins="auto"`` the importance is estimated in the fine groups and
+adjacent groups are merged while their windows agree within ``ratio``; with
+given ``energy_bins``, in those. A coupled generation credits both particles'
+flux, so a neutron's importance counts the photons it will make, and both
+particles' windows share one scale. The extra pass runs at most as long as the
+two before it.
+
+Energy is where flux-based windows go wrong and importance does not: the flux
+of slowed-down neutrons grows with density in the passes, and a flux-shaped
+window says nothing about whether a neutron at that energy will reach anything
+that matters. Over the benchmark suite in ``tools/vr_suite`` (four seeds,
+figures of merit per CPU second, against flux-based windows of one group, all
+with the default checks):
+
+IMPORTANCE_RESULTS
+
 ### Windows for one target
 
 DeGVR windows are global: they spread the effort so every voxel of the mesh
