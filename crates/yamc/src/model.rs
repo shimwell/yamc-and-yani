@@ -1858,10 +1858,9 @@ impl Model {
             let rh = asymptotic.tallies[i].get_rel_error();
             let ng = fine[i].n_groups();
             let (built, g_error) = if ng == 1 {
-                let g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
-                let e = crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
-                    &g, &rf, &rh, n,
-                );
+                // Each voxel's ratio smoothed with its neighbours' before the
+                // extrapolation raises it N - 1-fold.
+                let (g, e) = fine[i].extrapolate_smoothed(&fiducial_fields[i], &h, &rf, &rh, n);
                 (fine[i].build_bounds(&g, particle), e)
             } else {
                 // Energy-dependent windows, aligned to the single-group ones
@@ -1873,11 +1872,9 @@ impl Model {
                 let rf_sum =
                     fine[i].collapse_relative_errors(&bins, &fiducial_fields[i], &rf, &whole);
                 let rh_sum = fine[i].collapse_relative_errors(&bins, &h, &rh, &whole);
-                let single = fine[i].extrapolate(&f_sum, &h_sum, n);
-                let single_error =
-                    crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
-                        &single, &rf_sum, &rh_sum, n,
-                    );
+                // The single-group field, smoothed as one group's is.
+                let (single, single_error) =
+                    fine[i].extrapolate_smoothed(&f_sum, &h_sum, &rf_sum, &rh_sum, n);
                 let peak = single
                     .iter()
                     .copied()

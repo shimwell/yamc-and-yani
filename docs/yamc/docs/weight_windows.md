@@ -249,6 +249,23 @@ to the peak instead, its particles born away from the peak would start above
 their windows and be split at once. ``source_scale`` is ``None`` for the photons of a coupled
 run, which no source emits; their windows stay scaled to the photon flux peak.
 
+Before raising it to the power ``N - 1``, generation smooths each voxel's
+ratio ``H / F``: its logarithm becomes the average of its own and its 26
+neighbours', each weighted by the inverse of its variance (from the passes'
+relative errors), the voxel's own counting 26 times, as much as all its
+neighbours together. A voxel few histories reached then takes its neighbours'
+ratio rather than its own noise raised fourfold or more, and a resolved voxel
+keeps its own, as it must at a shield's face, where the ratio steps.
+``window_relative_error`` is the smoothed one. Over the benchmark suite in
+``tools/vr_suite`` (four seeds, figures of merit per CPU second against the
+unsmoothed windows, default checks), smoothing gained 1.10x on a geometric
+average and cost nothing anywhere: 1.48x for a photon offset duct, 1.33x for a
+neutron dogleg, 1.0x to 1.1x on solid shields. Counting the voxel's own ratio
+once gained more on average (1.18x) but cost 21% on 40 cm voxels, where the
+average reached across a shield's face. Clamping the ratio at 1, so the flux
+never grows with density, lost on solid shields and with energy groups, and
+is not done.
+
 ### Windows for one target
 
 DeGVR windows are global: they spread the effort so every voxel of the mesh
