@@ -214,7 +214,7 @@ pub fn check_windows(windows: &[&WeightWindowBounds], births: &[Particle]) -> Ve
             .iter()
             .filter_map(|b| {
                 let bin = ww.locate(b.position, b.energy)?;
-                let (lower, upper) = ww.bounds_at(bin)?;
+                let (lower, upper) = ww.bounds_near(bin, b.position)?;
                 Some((bin, b.weight / upper, lower / b.weight))
             })
             .collect();
@@ -952,6 +952,7 @@ mod tests {
             weight_floor: 1e-38,
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
         }
     }
 

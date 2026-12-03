@@ -276,6 +276,7 @@ mod tests {
             weight_floor: 1e-38,
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
         }
     }
 

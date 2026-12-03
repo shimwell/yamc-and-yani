@@ -2052,9 +2052,11 @@ pub(crate) fn count_unchecked_crossings(
         particle.energy,
         distance,
         |face| {
+            let at =
+                [0, 1, 2].map(|i| particle.position[i] + particle.direction[i] * face.distance);
             if let Some(bin) = face.entered
                 && ww
-                    .bounds_at(bin)
+                    .bounds_near(bin, at)
                     .is_some_and(|(_, upper)| w > upper * limit)
             {
                 map.add(crate::ww_maps::MapField::UncheckedHeavyCrossings, bin, 1);
@@ -2085,7 +2087,7 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
         let Some(bin) = bin.filter(|_| enabled) else {
             continue;
         };
-        if !particle.alive || !ww.crossing_acts(bin, particle.weight) {
+        if !particle.alive || !ww.crossing_acts(bin, particle.position, particle.weight) {
             continue;
         }
         particle_bank.record_ww_crossing();
@@ -2120,7 +2122,7 @@ pub(crate) fn apply_window_at<T: Tracker>(
     tracker: &mut T,
 ) {
     use crate::ww_maps::{log_distance_outside, MapField, Side};
-    let Some((lower, upper)) = bin.and_then(|b| ww.bounds_at(b)) else {
+    let Some((lower, upper)) = bin.and_then(|b| ww.bounds_near(b, particle.position)) else {
         particle_bank.record_ww_no_window();
         if let (Some(map), Some(bin)) = (map, bin) {
             map.add(MapField::NoWindow, bin, 1);
@@ -3628,6 +3630,7 @@ mod tests {
             weight_floor: 0.01,
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
         };
         let windows = [&ww];
         let cell = make_cell(1);

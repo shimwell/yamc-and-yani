@@ -7,7 +7,8 @@
 An arm is ``analog``, or ``ww`` with the case's saved windows and their
 default checks, optionally followed by ``:option=value`` settings passed to
 the windows (for example ``ww:checks=collision`` for collision checks only, or
-``ww:checks=collision+exit,crossing_factor=10``). Each run appends one
+``ww:checks=collision+exit,crossing_factor=10``, or ``ww:interpolated=1`` for
+windows blended between voxel centres). Each run appends one
 JSON line to ``OUT/results.jsonl`` with the detector's mean, relative error,
 transport time and figure of merit per transport second, so arms compare at
 equal seeds and windows.
@@ -116,6 +117,8 @@ def run(
             w.checks = settings["checks"].split("+")
         if "crossing_factor" in settings:
             w.crossing_factor = float(settings["crossing_factor"])
+        if "interpolated" in settings:
+            w.interpolated = settings["interpolated"] in ("1", "true", "yes")
     model = case.make_model(windows)
     OUT.mkdir(parents=True, exist_ok=True)
     for seed in seeds:
