@@ -929,10 +929,13 @@ impl WeightWindowGeneratorDeGVR {
             );
         }
         if !self.targets.is_empty() {
-            if self.particles.len() != 1 {
+            if self.particles.len() > 1
+                && self.particles[..] != [ParticleType::Neutron, ParticleType::Photon]
+            {
                 return Err(
-                    "targets= makes windows for one particle at a time: give particle= one of \
-                     \"neutron\" and \"photon\""
+                    "targets= makes windows for one particle, or for a coupled run's neutrons \
+                     and photons: give particle= \"neutron\", \"photon\" or \
+                     [\"neutron\", \"photon\"]"
                         .to_string(),
                 );
             }

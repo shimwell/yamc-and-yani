@@ -1860,10 +1860,19 @@ impl Model {
         String,
     > {
         use crate::variance_reduction::{VarianceReduction, WeightWindowGeneratorDeGVR};
-        // `validate` has refused more than one particle with targets.
-        let [particle] = generator.particles[..] else {
-            return Err("targets= makes windows for one particle at a time".to_string());
+        // `validate` has refused more than one particle with targets but a
+        // coupled run's neutrons and photons. The corridor and the ramp are
+        // the source particle's; a coupled run's windows then come from the
+        // particles' forward importances for the targets.
+        let Some(&particle) = generator.particles.first() else {
+            return Err("targets= needs a particle".to_string());
         };
+        let coupled = generator.particles.len() > 1;
+        let source_field = WeightWindowGeneratorDeGVR {
+            particles: vec![particle],
+            ..generator.clone()
+        };
+        let generator = &source_field;
         if self.sources.is_empty() || self.sources.iter().any(|s| s.particle_type() != particle) {
             return Err(format!(
                 "targets= makes windows for the particle the sources emit, and these sources \
@@ -1968,9 +1977,37 @@ impl Model {
 
         // 3. The full-density flux, masked.
         let full = fields.last().cloned().unwrap_or_default();
+        let mut windows = masked(&full);
+        if coupled {
+            let final_pass = ramp
+                .last()
+                .map(|(_, p)| p.clone())
+                .ok_or("the local ramp ran no pass")?;
+            return self.coupled_importance_windows(
+                generator,
+                settings,
+                targets,
+                windows,
+                &births,
+                CoupledReport {
+                    density_reduction: n,
+                    optical_depth,
+                    forward: forward_pass,
+                    final_pass,
+                    local: LocalGeneration {
+                        targets: generator.targets.clone(),
+                        reverse: reverse_pass,
+                        ramp,
+                        corridor_voxels,
+                        scored_voxels,
+                        importance: None,
+                    },
+                    last_error,
+                },
+            );
+        }
         // Scaled to the source only now: the passes ran under the windows
         // they always have, so their histories do not change.
-        let mut windows = masked(&full);
         let scale = windows.normalise_at_births(&births);
         let window_relative_error: Vec<f64> = last_error
             .iter()
@@ -1995,9 +2032,181 @@ impl Model {
                 ramp,
                 corridor_voxels,
                 scored_voxels,
+                importance: None,
             }),
         };
         Ok((vec![windows], report))
+    }
+
+    /// A coupled run's local windows from forward importances: one
+    /// full-density pass under the corridor's neutron windows `neutron`,
+    /// crediting every score of the neutrons' and the photons' flux in the
+    /// target cells to the window bins the scoring track and its ancestors
+    /// entered (a photon's ancestors are the neutrons that made it). Each
+    /// target is weighted by the inverse of the flux the pass measured for
+    /// it, so both get about the same relative error. A bin's window is then
+    /// the inverse of its importance, the score expected per unit weight
+    /// there: a particle anywhere then carries about the same expected
+    /// contribution, neutron or photon. Bins entered too seldom keep the
+    /// corridor's window (neutrons, matched to the importance windows where
+    /// both are known) or take the highest photon window. The windows of both
+    /// particles are scaled together to the source.
+    fn coupled_importance_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        mut neutron: crate::variance_reduction::WeightWindowBounds,
+        births: &[yamc_particle::particle::Particle],
+        carried: CoupledReport,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        use crate::forward_importance::{ImportanceBins, ImportanceRequest};
+        use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
+        use yamc_particle::ParticleType;
+        use yamc_tallies::filter::Filter;
+        use yamc_tallies::{CellFilter, FluxScore, ParticleTypeFilter, Score, Tally};
+        let mut photon = WeightWindowBounds {
+            particle: ParticleType::Photon,
+            ..neutron.clone()
+        };
+        let mut pass = self.scaled_density_copy(1.0)?;
+        pass.tallies = [ParticleType::Neutron, ParticleType::Photon]
+            .into_iter()
+            .map(|p| {
+                let mut t = Tally::new();
+                t.name = Some(format!("importance_target_{p:?}").to_lowercase());
+                t.scores = vec![Score::Flux(FluxScore)];
+                t.filters = vec![
+                    Filter::Cell(CellFilter::from_ids(generator.targets.clone())),
+                    Filter::ParticleType(ParticleTypeFilter::new(p)),
+                ];
+                t.validate()?;
+                Ok(Arc::new(t))
+            })
+            .collect::<Result<_, String>>()?;
+        pass.convergence_targets = targets.to_vec();
+        pass.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(
+            neutron.clone(),
+        ))];
+        let n_cells = generator.targets.len();
+        pass.importance_estimation = Some(ImportanceRequest {
+            bins: ImportanceBins::new(vec![neutron.clone(), photon.clone()])?,
+            credit: vec![Some((0, vec![1.0; n_cells])), Some((1, vec![1.0; n_cells]))],
+        });
+        pass.simulate_transport(settings)?;
+        let report = DeGVRPass::of(&pass)?;
+        let tally = pass
+            .last_importance
+            .take()
+            .ok_or("the importance pass kept no importances")?;
+        let flux: Vec<f64> = pass
+            .tallies
+            .iter()
+            .map(|t| t.get_mean().iter().sum())
+            .collect();
+        let inverse = |f: f64| {
+            if f > 0.0 && f.is_finite() {
+                1.0 / f
+            } else {
+                0.0
+            }
+        };
+        let slot_weights = [inverse(flux[0]), inverse(flux[1])];
+        if slot_weights == [0.0, 0.0] {
+            return Err(
+                "the importance pass scored nothing in the targets: generate longer, or with \
+                 a smaller relative_error"
+                    .to_string(),
+            );
+        }
+        let importance = tally.importance(slot_weights);
+        let n_bins = neutron.lower_bounds.len();
+        let (imp_n, imp_p) = importance.split_at(n_bins);
+        let (entries_n, entries_p) = tally.entries.split_at(n_bins);
+        // Neutrons: the inverse importance where it is known, matched on a log
+        // average to the corridor's windows where both are, which keep the
+        // rest.
+        let known = |imp: f64, entries: u64| imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES;
+        let (mut sum, mut count) = (0.0, 0usize);
+        for b in 0..n_bins {
+            if known(imp_n[b], entries_n[b]) && neutron.lower_bounds[b] > 0.0 {
+                sum += (neutron.lower_bounds[b] * imp_n[b]).ln();
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err(
+                "the importance pass resolved no neutron window bin: generate longer".to_string(),
+            );
+        }
+        let k = (sum / count as f64).exp();
+        let ratio = generator.ratio;
+        for b in 0..n_bins {
+            if known(imp_n[b], entries_n[b]) {
+                neutron.lower_bounds[b] = k / imp_n[b];
+                neutron.upper_bounds[b] = ratio * k / imp_n[b];
+            }
+        }
+        // Photons: the same constant, so a photon carries the contribution a
+        // neutron at its birth did; the highest photon window where too few
+        // photons went, and none where none did.
+        let highest = (0..n_bins)
+            .filter(|&b| known(imp_p[b], entries_p[b]))
+            .map(|b| k / imp_p[b])
+            .fold(0.0_f64, f64::max);
+        for b in 0..n_bins {
+            let lower = if known(imp_p[b], entries_p[b]) {
+                k / imp_p[b]
+            } else if entries_p[b] > 0 && highest > 0.0 {
+                highest
+            } else {
+                -1.0
+            };
+            photon.lower_bounds[b] = lower;
+            photon.upper_bounds[b] = if lower >= 0.0 { ratio * lower } else { -1.0 };
+        }
+        // Both scaled to the neutron source.
+        let scale = neutron.normalise_at_births(births);
+        if let Some(f) = scale {
+            for (lower, upper) in photon
+                .lower_bounds
+                .iter_mut()
+                .zip(photon.upper_bounds.iter_mut())
+            {
+                if *lower >= 0.0 {
+                    *lower *= f;
+                    *upper *= f;
+                }
+            }
+        }
+        let neutron_error: Vec<f64> = carried
+            .last_error
+            .iter()
+            .zip(&neutron.lower_bounds)
+            .map(|(&e, &l)| if l < 0.0 { f64::NAN } else { e })
+            .collect();
+        let photon_error = vec![f64::NAN; n_bins];
+        let mut local = carried.local;
+        local.importance = Some(report);
+        let report = DeGVRReport {
+            density_reduction: carried.density_reduction,
+            optical_depth: carried.optical_depth,
+            fiducial: carried.forward,
+            asymptotic: carried.final_pass,
+            fine_energy_bins: Vec::new(),
+            window_relative_error: vec![neutron_error, photon_error],
+            source_scale: vec![scale, scale],
+            local: Some(local),
+        };
+        neutron.validate()?;
+        photon.validate()?;
+        Ok((vec![neutron, photon], report))
     }
 
     /// One source per target cell of `generator`: particles of its particle
@@ -5266,11 +5475,31 @@ pub struct LocalGeneration {
     /// Voxels in the corridor, and voxels both analog passes scored.
     pub corridor_voxels: usize,
     pub scored_voxels: usize,
+    /// For a coupled run's windows, the full-density pass that estimated the
+    /// neutrons' and photons' forward importances for the targets.
+    #[serde(default)]
+    pub importance: Option<DeGVRPass>,
 }
 
 /// How far from 1 a source scale must be before generation scales the
 /// windows its passes run under (see `Model::scaled_for_a_pass`).
 const PASS_SCALE_TOLERANCE: f64 = 1.0e-6;
+
+/// What a coupled local generation carries from its ramp to its importance
+/// pass, for the report.
+struct CoupledReport {
+    density_reduction: f64,
+    optical_depth: Option<f64>,
+    forward: DeGVRPass,
+    final_pass: DeGVRPass,
+    local: LocalGeneration,
+    last_error: Vec<f64>,
+}
+
+/// Window bins entered fewer times than this in the importance pass keep the
+/// corridor's flux-based window (neutrons) or the deepest window (photons):
+/// a ratio of few entries says little.
+const IMPORTANCE_MIN_ENTRIES: u64 = 20;
 
 /// Source particles sampled to scale generated windows to the source: enough
 /// that the geometric mean of their windows is good to about 1% however
