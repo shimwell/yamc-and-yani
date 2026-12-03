@@ -1868,6 +1868,7 @@ pub fn get_or_load_nuclide(
     nuclide.data_source = Some(path_or_keyword.to_string());
     if load_at.wants_transport_sections() {
         report_fission_photon_gap(nuclide_name, &nuclide);
+        report_capture_photon_gap(nuclide_name, &nuclide);
     }
 
     // Build any temperature the CALLER asked for that the file only brackets.
@@ -1949,6 +1950,50 @@ fn report_fission_photon_gap(name: &str, nuclide: &Nuclide) {
                 crate::heating_local::fission_photon_warning(name, nuclide.library.as_deref(), &gap)
             },
         )
+    {
+        eprintln!("{message}");
+    }
+}
+
+/// The nuclides, by name and library, whose capture photons have been set
+/// against the energy a capture releases in this process: each is checked,
+/// and warned about, once.
+static CAPTURE_PHOTONS_CHECKED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Warn, once per nuclide and library, when a nuclide's radiative capture
+/// photon products carry less than the energy a capture releases by more
+/// than [`crate::heating_local::CAPTURE_PHOTON_GAP_TOLERANCE`] (see
+/// [`crate::heating_local::capture_photon_gap`]). Nothing for a nuclide with
+/// no capture or no positive capture Q value.
+fn report_capture_photon_gap(name: &str, nuclide: &Nuclide) {
+    let (Some(reactions), Some(temperature), Some(awr)) = (
+        nuclide.reactions.first(),
+        nuclide.loaded_temperatures.first(),
+        nuclide.atomic_weight_ratio,
+    ) else {
+        return;
+    };
+    if !reactions.contains_key(&102) {
+        return;
+    }
+    let Some(grid) = nuclide.energy.as_ref().and_then(|e| e.get(temperature)) else {
+        return;
+    };
+    let key = format!("{name}@{}", nuclide.library.as_deref().unwrap_or(""));
+    {
+        let mut checked = match CAPTURE_PHOTONS_CHECKED.lock() {
+            Ok(checked) => checked,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !checked.insert(key) {
+            return;
+        }
+    }
+    if let Some(message) = crate::heating_local::capture_photon_gap(reactions, grid.as_slice(), awr)
+        .and_then(|gap| {
+            crate::heating_local::capture_photon_warning(name, nuclide.library.as_deref(), &gap)
+        })
     {
         eprintln!("{message}");
     }

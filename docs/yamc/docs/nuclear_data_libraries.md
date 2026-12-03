@@ -399,9 +399,60 @@ capturing material, and neutron-only heating. The same nuclides in
 [`jendl-5.0`][cite-jendl-5.0], [`fendl-3.2d`][cite-fendl-3.2d] and
 [`tendl-2017`][cite-tendl-2017] carry their capture photons once.
 
-The data is published as evaluated and not patched, and yamc does not warn.
-For a photon or heating result in hafnium, ytterbium, or a material rich in
+The data is published as evaluated and not patched, and yamc does not warn:
+the check in the next section looks for capture photons that fall short, not
+for an excess. For a photon or heating result in hafnium, ytterbium, or a material rich in
 In113, Se78 or Kr84, take those nuclides from another library.
+
+### Capture photons short of the capture energy release
+
+A radiative capture (MT 102) releases its Q value plus the neutron's
+centre-of-mass energy, ``E A / (A + 1)``, and all of it leaves as photons,
+less a recoil of a few keV. A coupled run emits the photons that capture's
+photon products carry, and the ``heating-local`` score deposits them (see
+[Heating](method.md#heating)). Where the products carry less than the capture
+releases, both are short by the difference.
+
+`yamc-nuclide`'s `capture_photon_scan` example sets the two side by side,
+nuclide by nuclide, at 294 K:
+
+```bash
+cargo run -p yamc-nuclide --features download-tls --release \
+    --example capture_photon_scan -- endf-b8.1 Kr86 Ca42 Fe56
+```
+
+The comparison runs from the lowest energy up to the first inelastic
+threshold (MT 4, or the first of MT 51 to 91), since above it photons lumped
+on nonelastic could be inelastic scattering's. Below it, photon production
+lumped on total, nonelastic or disappearance (MT 1, 3 or 101) is counted as
+capture's where the products alone fall short, which bounds the shortfall from
+below.
+
+Over every nuclide with capture and a positive capture Q value, these fall more
+than 10% short somewhere below inelastic (the size at thermal for those short
+there, else the largest):
+
+__CAPTURE_TABLE__
+
+These are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
+of photons per capture at thermal, where a capture releases 5.52 MeV, and the
+calcium isotopes, Pb204 and the rhenium isotopes are short at every energy below
+inelastic. Its Al27 carries the full 7.7 MeV up to 10 keV and then almost
+none, climbing back by 100 keV, across the capture resonance at 35 keV; its
+Ta180 and Xe123 are short below thermal only.
+
+Some products carry more than the capture releases: the 17 nuclides of the
+previous section, which carry it twice, and ENDF/B-VIII.1's U241, 8% over. Only
+a shortfall is warned about.
+
+The data is used as published. When a run loads a nuclide for transport whose
+products fall more than 10% short below inelastic, it warns once, naming the
+nuclide, library, energy and both energies per capture. Smaller gaps are not
+warned about: ENDF/B-VIII.1's Fe56, Fe57, Fe58, Mn55 and Cr53 fall 4% to 7%
+short somewhere below inelastic, so a steel's capture photons in a coupled run
+are a few percent low. Where capture photons matter (prompt-gamma dose,
+photon heating, or ``heating-local``) in one of the nuclides above, take it from
+a library that carries them.
 
 ### Fission photons short of the fission energy release
 
