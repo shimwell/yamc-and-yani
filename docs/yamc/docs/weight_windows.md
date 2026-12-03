@@ -258,7 +258,30 @@ that matters. Over the benchmark suite in ``tools/vr_suite`` (four seeds,
 figures of merit per CPU second, against flux-based windows of one group, all
 with the default checks):
 
-IMPORTANCE_RESULTS
+| Case | one group, from importance | groups chosen from importance (`energy_bins="auto"`) |
+|---|---|---|
+| neutron shield, 10 cm voxels | 3.1x | 3.1x |
+| neutron shield, 20 cm voxels | 2.9x | 2.9x * |
+| neutron shield, 40 cm voxels | 2.2x | 2.5x * |
+| neutron straight duct | 8.9x | 9.1x |
+| neutron offset duct | 2.0x | 2.3x |
+| neutron dogleg | 3.5x | 4.7x |
+| photon shield | 2.1x | 6.9x |
+| photon offset duct | 4.6x | 9.2x |
+| photon dogleg | 2.8x | 5.1x |
+| coupled offset duct (photons) | 1.8x | 2.7x |
+| **geometric mean** | **3.0x** | **4.2x** |
+| worst | 1.8x | 2.3x |
+
+\* from a run with a smaller budget for the importance pass (one group's time rather than one per group), which gave 3.2x overall.
+
+Every case gains, and choosing the groups from the importances gains more than
+one group. Groups shaped by the flux instead average 0.7x to 1.1x of one
+group: they gain on solid shields and lose in ducts. The means agree with the
+analog references within the statistics. Generation takes about twice as long
+with one group and up to six times as long with groups (2 s to 40 s on these
+cases), most of it in the extra pass. ``energy_bins="auto"`` uses importances
+unless ``importance=False``.
 
 ### Windows for one target
 
