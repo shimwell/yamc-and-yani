@@ -1510,7 +1510,13 @@ mod tests {
         );
         // Collisions only: no crossing checks.
         assert_eq!(
-            at(0.5, 1.0, 1.0, 10.0, &falling_row(WindowChecks::COLLISIONS, 1.0)),
+            at(
+                0.5,
+                1.0,
+                1.0,
+                10.0,
+                &falling_row(WindowChecks::COLLISIONS, 1.0)
+            ),
             None
         );
         // A crossing factor of 10 lets a weight up to ten times above a window

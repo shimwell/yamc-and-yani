@@ -1916,7 +1916,10 @@ pub(crate) fn next_crossing_check(
         .iter()
         .position(|w| w.particle == particle.particle_type)?;
     let ww = ctx.weight_windows[index];
-    if !ww.checks_for(crate::options::TrackingMode::Surface).at_crossings() {
+    if !ww
+        .checks_for(crate::options::TrackingMode::Surface)
+        .at_crossings()
+    {
         return None;
     }
     ww.next_crossing_check(
