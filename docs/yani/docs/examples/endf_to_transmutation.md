@@ -1,4 +1,7 @@
-# From an ENDF file to a transmutation
+# Does my own ENDF evaluation activate iron the way the library does?
+
+**Examples: complete calculations, start to finish.** Each step links to the
+[Usage](../usage.md) page that lists every option it uses.
 
 Nuclear data evaluations are published as ENDF files, and yani reads Arrow.
 This example takes the TENDL-2025 evaluations of iron's four stable isotopes,

@@ -1,5 +1,8 @@
 # Tallies
 
+!!! example "See it in use"
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md).
+
 ### Scores
 
 Tallies accumulate results during particle transport. Scores can be specified by name or ENDF MT number.

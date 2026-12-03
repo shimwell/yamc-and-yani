@@ -1,5 +1,8 @@
 # Results and post-processing
 
+!!! example "See it in use"
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
 ### Tally results
 
 ``model.simulate_transport()`` returns a ``TransportResults`` indexed by tally:

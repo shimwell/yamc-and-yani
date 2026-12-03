@@ -1,4 +1,6 @@
-# Visualise
+# Visualisation gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Geometry](../geometry.md#plotting) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 Looking at a model before running it catches most mistakes: a cell in the
 wrong place, a material on the wrong cell, a source outside the plasma. This

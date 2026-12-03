@@ -1,5 +1,10 @@
 # Geometry
 
+!!! example "See it in use"
+    Pictures: [Geometry gallery](gallery/geometry.md), [Visualisation gallery](gallery/visualise.md).
+
+    Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
+
 ## CSG Geometry
 
 YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfaces partition space into half-spaces, which are combined with boolean operations to form regions, cells, and ultimately a geometry.

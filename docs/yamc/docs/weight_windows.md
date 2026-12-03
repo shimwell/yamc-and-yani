@@ -1,5 +1,8 @@
 # Weight windows
 
+!!! example "See it in use"
+    Used in: [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+
 Weight windows are a variance-reduction technique for deep-penetration and
 streaming problems: places where an analog simulation almost never sends a
 particle, so the tally there is dominated by a handful of lucky histories (or
