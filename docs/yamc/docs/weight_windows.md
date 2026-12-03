@@ -247,15 +247,69 @@ than followed. The windows themselves come from passes at densities rising
 one before, so none rests on a long extrapolation. ``generation["local"]``
 gives the ``reverse`` pass, the ``ramp`` and the corridor's size.
 
-Local windows are for the particle the sources emit, one at a time, with
-given ``energy_bins``. They gain most with checks at voxel crossings, which
+Local windows are for the particle the sources emit, with given
+``energy_bins``, or for a coupled run's neutrons and photons at once (below).
+They gain most with checks at voxel crossings, which
 the default makes under surface tracking: over the benchmark suite (see
 [Where windows are checked](#where-windows-are-checked)), local windows with
 the default checks gained 4.1x over global windows checked at collisions
 only (geometric mean over the cases; 5x to 9x on the neutron shields, 11x on the
 photon dogleg), against 1.3x for local windows checked at collisions only.
-In a coupled run they serve the source's particle, not the secondary photons
-at the target, so there they did not help.
+Made for the neutrons alone, in a coupled run they serve the neutrons, not
+the secondary photons at the target, and there they did not help.
+
+For the photons at a coupled run's target, generate both particles' windows
+together:
+
+<!-- doctest: skip -->
+```python
+generator = yamc.WeightWindowGeneratorDeGVR(
+    mesh=mesh, particle=["neutron", "photon"], targets=[detector]
+)
+neutron_windows, photon_windows = model.generate_weight_windows(generator, relative_error=0.1)
+print(neutron_windows.generation["local"]["importance"])  # the importance pass
+```
+
+After the corridor and the ramp, one more pass at full density estimates each
+particle's forward importance for the targets, the weight-window generator
+idea of MCNP: every track keeps a ledger of the window bins it entered and the
+weight it entered them with, a photon starts with the ledger of the neutron
+that made it, and every score of the neutron or photon flux in the target
+cells is credited to every bin on the scoring track's ledger. A bin's
+importance is the score credited to it over the weight that entered it, the
+score a particle there goes on to make, so a neutron's includes the photons it
+will make. Each particle's flux at the targets is weighted by the inverse of
+what the pass measured for it, so both reach about the same relative error.
+The windows are the inverse of the importance, on one scale for both
+particles (matched to the corridor's neutron windows, then to the source): a
+particle anywhere, neutron or photon, then carries about the same expected
+contribution to the target. Importance refines rather than replaces: a
+neutron window moves at most 100-fold from the corridor's, and a photon
+window at most 100-fold from the neutron window in the same bin (a photon
+starts with the weight of the neutron that made it). A bin entered fewer than
+20 times, or whose entries went on to score fewer than 10 times, keeps that
+reference window: an importance credited by a few scores is mostly noise.
+
+Over a coupled case of the benchmark suite in ``tools/vr_suite`` (14.1 MeV
+neutrons, 150 cm of concrete with an offset duct, the photon flux at a
+detector behind it; four seeds, figures of merit per CPU second) and the
+tokamak model of issue #26 at a quarter of its density (``t_tokamak_d25``,
+photon dose outside a 3 m bioshield):
+
+| Case | Windows | Photon result | Figure of merit |
+|---|---|---|---|
+| coupled offset duct | global | 1.0e-4 to 2.6e-4 (+/- 12% to 52%) | 0.20 |
+| | local, for the neutrons | mostly 0.7e-4 to 1.1e-4, once 6.0e-4 (+/- 72%) | 0.32, from runs that under-sample |
+| | coupled, from importances | 1.6e-4 to 2.0e-4 (+/- 8% to 12%) | 0.70 |
+| | analog reference | 1.69e-4 +/- 1% | |
+| tokamak, 25% density | global | no score | 0 |
+| | local, for the neutrons | 1.5e-3 to 4.5e-3 (+/- 20% to 44%) | 0.028 |
+| | coupled, from importances | 2.5e-3 to 3.7e-3 (+/- 12% to 20%) | 0.095 |
+
+At the tokamak's full density neither local method converged in two minutes,
+and the coupled windows scored no neutron dose at all: their importance pass
+saw no neutron reach the detector, so the neutron windows served the photons
+alone. Full depth needs more than one pass's importances.
 
 ## Saving windows
 

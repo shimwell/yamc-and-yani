@@ -971,6 +971,10 @@ pub struct WelfordWorkerState {
     /// once per `finish_history`. After combine, this is the sum
     /// across all workers folded in.
     pub n_histories: u64,
+    /// Forward importance estimation, on the passes that ask for it: the
+    /// scores of some tallies are credited to the window bins the scoring
+    /// track and its ancestors entered (see [`crate::importance`]).
+    pub importance: Option<Box<crate::importance::ImportanceState>>,
 }
 
 impl WelfordWorkerState {
@@ -983,7 +987,14 @@ impl WelfordWorkerState {
                 .map(WelfordTallyWorker::new)
                 .collect(),
             n_histories: 0,
+            importance: None,
         }
+    }
+
+    /// Estimate forward importances (see [`crate::importance`]).
+    pub fn with_importance(mut self, state: crate::importance::ImportanceState) -> Self {
+        self.importance = Some(Box::new(state));
+        self
     }
 
     /// Accumulate per-history products for the tallies flagged in `flags`,
@@ -1107,6 +1118,9 @@ impl WelfordWorkerState {
     pub fn add_contribution(&mut self, tally_idx: usize, bin_idx: usize, value: f64) {
         let t = &mut self.tallies[tally_idx];
         *t.scratch_map.entry(bin_idx as u32).or_insert(0.0) += value;
+        if let Some(importance) = self.importance.as_deref_mut() {
+            importance.score(tally_idx, bin_idx, value);
+        }
     }
 
     /// Called when a source history finishes (after all secondaries
@@ -1118,6 +1132,9 @@ impl WelfordWorkerState {
     /// the result.
     pub fn finish_history(&mut self) {
         self.n_histories += 1;
+        if let Some(importance) = self.importance.as_deref_mut() {
+            importance.finish_history();
+        }
         for t in self.tallies.iter_mut() {
             // Map the history's raw scores onto the folded bins, keeping their
             // raw sums, and walk the folded ones below instead.
@@ -1235,6 +1252,9 @@ impl WelfordWorkerState {
             }
         }
         self.n_histories += other.n_histories;
+        if let (Some(a), Some(b)) = (self.importance.as_deref_mut(), other.importance.as_deref()) {
+            a.tally.merge(&b.tally);
+        }
         self
     }
 

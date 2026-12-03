@@ -9009,8 +9009,10 @@ class WeightWindowBounds:
           scored window-mesh bins reached, which ``relative_error`` watches.
         - ``local``: for windows generated with ``targets``, a dict with the
           ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
-          of passes (each with its ``density_factor``), and ``corridor_voxels``
-          of the ``scored_voxels``. ``fiducial`` is then the analog pass from the
+          of passes (each with its ``density_factor``), ``corridor_voxels``
+          of the ``scored_voxels``, and for a coupled run's windows the
+          full-density ``importance`` pass that estimated both particles'
+          forward importances (``None`` otherwise). ``fiducial`` is then the analog pass from the
           sources and ``asymptotic`` the full-density pass. ``None`` for global
           windows.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
@@ -9194,7 +9196,13 @@ class WeightWindowGeneratorDeGVR:
             particles take to the targets, and raises the windows outside it, so
             the effort goes along it; then it builds the windows through passes
             at densities rising to the full one. For the particle the sources
-            emit, one particle at a time, with given ``energy_bins``.
+            emit, with given ``energy_bins``; or, with
+            ``particle=["neutron", "photon"]`` in a coupled run, for both: a
+            last full-density pass estimates each particle's forward importance
+            for the targets (the score a particle in each window bin goes on to
+            make, its photons' included), and both windows are the inverse of
+            it, on one scale, within 100-fold of the corridor's neutron
+            windows.
     """
     @property
     def density_reduction(self) -> typing.Optional[builtins.float]:
