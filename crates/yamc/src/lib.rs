@@ -2,6 +2,7 @@
 //! kernel, materials/source wiring, and the `Model` simulation driver.
 pub mod coupled_xs;
 pub mod data_uncertainty;
+pub mod forward_importance;
 pub mod geo;
 pub mod geometry;
 pub mod model;

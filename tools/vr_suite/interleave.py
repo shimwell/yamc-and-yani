@@ -25,7 +25,7 @@ import run as suite
 
 def _arm_model(case, arm):
     kind, _, options = arm.partition(":")
-    tag = {"ww": "", "wwe": "_auto", "wwl": "_local"}.get(kind)
+    tag = {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc"}.get(kind)
     windows = [] if kind == "analog" else suite._load_windows(case, tag)
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:
@@ -80,6 +80,12 @@ def main() -> None:
                     "fom": 1.0 / (rel**2 * cpu) if rel > 0 else 0.0,
                     "fom_wall": 1.0 / (rel**2 * transport) if rel > 0 else 0.0,
                     "vov": (r.variance_of_variance or [None])[0],
+                    # Every tally's first bin, for cases scoring more than
+                    # one (the tokamak's neutron and photon dose).
+                    "tallies": {
+                        t.name: [results[t.name].mean[0], results[t.name].relative_error[0]]
+                        for t in model.tallies
+                    },
                     "ww": results.weight_window_stats if windowed else None,
                     "findings": [f["code"] for f in results.diagnose()],
                     "method": "interleaved-cpu",

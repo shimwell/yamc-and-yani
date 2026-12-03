@@ -1,0 +1,319 @@
+//! Forward importance estimation: how much a target's tally a particle in each
+//! weight-window bin goes on to score, per unit of its weight.
+//!
+//! The weight-window generator idea of MCNP. During a pass, each particle
+//! track carries a ledger of the window bins it entered, with its weight on
+//! entry. A score the target's tally gets from a track is credited to every
+//! bin on that track's ledger and on its ancestors' (a split copy, and a
+//! photon a neutron made, inherit their parent's ledger). At the end of the
+//! pass, a bin's importance is the score credited to it over the weight that
+//! entered it: the expected future score per unit weight there.
+//!
+//! The ledger of one history is a tree: each entry a node pointing at the
+//! entry before it on the same track, or at the parent's entry it inherited.
+//! A score is added to the scoring track's latest node only, and at the end
+//! of the history each node, visited latest first, passes its total up to the
+//! node before it. Every node then holds the score of everything that
+//! followed it, at a cost of one add per score and one per node, however
+//! long the chains.
+//!
+//! The importances serve where no adjoint is available: the neutron windows
+//! of a coupled problem whose target is a photon dose (the neutrons' worth is
+//! the photons they make), and energy-dependent windows, whose shape across
+//! energies forward fluxes alone do not give.
+
+/// No ledger entry: a particle that entered no bin yet, or a run without
+/// forward importance estimation.
+pub const NO_ENTRY: u32 = u32::MAX;
+
+/// Targets whose scores are kept apart, so a pass can weigh them against
+/// each other once it has measured them (the neutron and the photon flux in
+/// a coupled problem's target cells).
+pub const SLOTS: usize = 2;
+
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    /// The flat bin over all the run's windows (see [`ImportanceTally`]).
+    bin: u32,
+    /// The entry before this one on the track, or the parent's it inherited.
+    previous: u32,
+    /// The weight that entered.
+    weight: f64,
+    /// Score credited to this entry and, after [`HistoryLedger::finish`],
+    /// to everything that followed it, per slot.
+    score: [f64; SLOTS],
+}
+
+/// One history's ledger, kept by a transport thread and reused from history
+/// to history.
+#[derive(Debug, Default, Clone)]
+pub struct HistoryLedger {
+    entries: Vec<Entry>,
+}
+
+impl HistoryLedger {
+    /// Record that a track whose latest entry is `previous` (or
+    /// [`NO_ENTRY`]) entered `bin` with `weight`; returns the new entry,
+    /// which the track carries from here on.
+    #[inline]
+    pub fn enter(&mut self, previous: u32, bin: u32, weight: f64) -> u32 {
+        let id = self.entries.len() as u32;
+        self.entries.push(Entry {
+            bin,
+            previous,
+            weight,
+            score: [0.0; SLOTS],
+        });
+        id
+    }
+
+    /// The bin of entry `entry`, `None` for [`NO_ENTRY`].
+    #[inline]
+    pub fn bin_of(&self, entry: u32) -> Option<u32> {
+        self.entries.get(entry as usize).map(|e| e.bin)
+    }
+
+    /// Credit `score` to slot `slot` of the track whose latest entry is
+    /// `entry`.
+    #[inline]
+    pub fn credit(&mut self, entry: u32, slot: usize, score: f64) {
+        if let Some(e) = self.entries.get_mut(entry as usize) {
+            e.score[slot.min(SLOTS - 1)] += score;
+        }
+    }
+
+    /// End the history: pass each entry's score up to the entry before it,
+    /// latest first, and add every entry's weight and accumulated score to
+    /// `tally`. Leaves the ledger empty for the next history.
+    pub fn finish(&mut self, tally: &mut ImportanceTally) {
+        for i in (0..self.entries.len()).rev() {
+            let Entry {
+                bin,
+                previous,
+                weight,
+                score,
+            } = self.entries[i];
+            tally.add(bin as usize, weight, score);
+            if let Some(p) = self.entries.get_mut(previous as usize) {
+                for (a, b) in p.score.iter_mut().zip(score) {
+                    *a += b;
+                }
+            }
+        }
+        self.entries.clear();
+    }
+}
+
+/// Weight entering, and score credited, per bin: one per transport thread,
+/// summed over threads at the end of a pass.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImportanceTally {
+    /// Weight that entered each bin.
+    pub weight: Vec<f64>,
+    /// Score credited to each bin, per slot.
+    pub score: [Vec<f64>; SLOTS],
+    /// Entries of each bin, to tell an estimate from few entries.
+    pub entries: Vec<u64>,
+    /// Entries of each bin that went on to score: an importance credited by
+    /// a few scores is mostly noise however many entries it had.
+    pub scored: Vec<u64>,
+}
+
+impl ImportanceTally {
+    /// An empty tally over `n_bins` bins.
+    pub fn new(n_bins: usize) -> Self {
+        Self {
+            weight: vec![0.0; n_bins],
+            score: std::array::from_fn(|_| vec![0.0; n_bins]),
+            entries: vec![0; n_bins],
+            scored: vec![0; n_bins],
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, bin: usize, weight: f64, score: [f64; SLOTS]) {
+        if bin < self.weight.len() {
+            self.weight[bin] += weight;
+            for (s, v) in self.score.iter_mut().zip(score) {
+                s[bin] += v;
+            }
+            self.entries[bin] += 1;
+            if score.iter().any(|&v| v != 0.0) {
+                self.scored[bin] += 1;
+            }
+        }
+    }
+
+    /// Add another thread's tally.
+    pub fn merge(&mut self, other: &ImportanceTally) {
+        for (a, b) in self.weight.iter_mut().zip(&other.weight) {
+            *a += b;
+        }
+        for (sa, sb) in self.score.iter_mut().zip(&other.score) {
+            for (a, b) in sa.iter_mut().zip(sb) {
+                *a += b;
+            }
+        }
+        for (a, b) in self.entries.iter_mut().zip(&other.entries) {
+            *a += b;
+        }
+        for (a, b) in self.scored.iter_mut().zip(&other.scored) {
+            *a += b;
+        }
+    }
+
+    /// Each bin's importance: the slots' scores, each times its entry of
+    /// `slot_weights`, per unit weight entering; 0 where nothing entered or
+    /// nothing scored.
+    pub fn importance(&self, slot_weights: [f64; SLOTS]) -> Vec<f64> {
+        (0..self.weight.len())
+            .map(|b| {
+                let s: f64 = (0..SLOTS).map(|k| self.score[k][b] * slot_weights[k]).sum();
+                let w = self.weight[b];
+                if w > 0.0 && s > 0.0 {
+                    s / w
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+}
+
+/// What a transport thread keeps for forward importance estimation, beside
+/// its tally scores: the history's ledger, the thread's importance tally, the
+/// latest ledger entry of the track being transported, and which tallies'
+/// scores are credited, with what weight per bin.
+#[derive(Debug, Clone, Default)]
+pub struct ImportanceState {
+    ledger: HistoryLedger,
+    /// The thread's sums over its histories.
+    pub tally: ImportanceTally,
+    /// The latest entry of the track being transported, which its scores go
+    /// to.
+    pub current: u32,
+    /// Per tally (by its index in the run's tallies), `None` when its scores
+    /// are not credited, else the slot they go to and one weight per tally
+    /// bin a score is multiplied by before it is credited.
+    credit: Vec<Option<(usize, Vec<f64>)>>,
+}
+
+impl ImportanceState {
+    /// Estimate importances over `n_bins` bins for the scores of the
+    /// tallies `credit` weights (see [`Self::credit`]).
+    pub fn new(n_bins: usize, credit: Vec<Option<(usize, Vec<f64>)>>) -> Self {
+        Self {
+            ledger: HistoryLedger::default(),
+            tally: ImportanceTally::new(n_bins),
+            current: NO_ENTRY,
+            credit,
+        }
+    }
+
+    /// Credit a score `value` to tally `tally_idx`'s bin `bin_idx` to the
+    /// current track, weighted, when that tally is credited.
+    #[inline]
+    pub fn score(&mut self, tally_idx: usize, bin_idx: usize, value: f64) {
+        if self.current == NO_ENTRY {
+            return;
+        }
+        if let Some(Some((slot, weights))) = self.credit.get(tally_idx) {
+            let w = weights.get(bin_idx).copied().unwrap_or(0.0);
+            if w != 0.0 {
+                self.ledger.credit(self.current, *slot, value * w);
+            }
+        }
+    }
+
+    /// The current track entered `bin` with `weight`, unless its latest
+    /// entry is in `bin` already; returns its latest entry either way,
+    /// which becomes the current one.
+    #[inline]
+    pub fn enter(&mut self, latest: u32, bin: u32, weight: f64) -> u32 {
+        let entry = if self.ledger.bin_of(latest) == Some(bin) {
+            latest
+        } else {
+            self.ledger.enter(latest, bin, weight)
+        };
+        self.current = entry;
+        entry
+    }
+
+    /// End the history (see [`HistoryLedger::finish`]).
+    pub fn finish_history(&mut self) {
+        self.ledger.finish(&mut self.tally);
+        self.current = NO_ENTRY;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HistoryLedger, ImportanceState, ImportanceTally, NO_ENTRY};
+
+    #[test]
+    fn a_state_credits_only_its_tallies_and_enters_each_bin_once() {
+        // Tally 0 is not credited; tally 1's bin 1 counts double.
+        let mut s = ImportanceState::new(3, vec![None, Some((0, vec![1.0, 2.0]))]);
+        let a = s.enter(NO_ENTRY, 0, 1.0);
+        // A collision in the same bin is not a new entry.
+        assert_eq!(s.enter(a, 0, 0.5), a);
+        let b = s.enter(a, 2, 0.5);
+        s.score(0, 0, 10.0);
+        s.score(1, 1, 3.0);
+        s.finish_history();
+        assert_eq!(s.tally.score[0], vec![6.0, 0.0, 6.0]);
+        assert_eq!(s.tally.weight, vec![1.0, 0.0, 0.5]);
+        assert_ne!(a, b);
+        assert_eq!(s.current, NO_ENTRY);
+    }
+
+    #[test]
+    fn scores_reach_every_entry_before_them_and_no_other() {
+        let mut ledger = HistoryLedger::default();
+        let mut tally = ImportanceTally::new(4);
+        // A neutron enters bins 0 then 1, makes a photon there, enters 2.
+        let n0 = ledger.enter(NO_ENTRY, 0, 1.0);
+        let n1 = ledger.enter(n0, 1, 1.0);
+        let photon = n1;
+        let n2 = ledger.enter(n1, 2, 1.0);
+        // The neutron scores 1 in bin 2; the photon, split into two halves
+        // in bin 3, scores 4 from one half.
+        ledger.credit(n2, 0, 1.0);
+        let p3a = ledger.enter(photon, 3, 0.5);
+        let _p3b = ledger.enter(photon, 3, 0.5);
+        ledger.credit(p3a, 1, 4.0);
+        ledger.finish(&mut tally);
+        // Bin 0 and 1 precede both scores; bin 2 only the neutron's; bin 3
+        // the photon's, over the weight of both halves. Each slot apart.
+        assert_eq!(tally.score[0], vec![1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(tally.score[1], vec![4.0, 4.0, 0.0, 4.0]);
+        assert_eq!(tally.weight, vec![1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(tally.entries, vec![1, 1, 1, 2]);
+        // Of bin 3's two entries, only one half went on to score.
+        assert_eq!(tally.scored, vec![1, 1, 1, 1]);
+        assert_eq!(tally.importance([1.0, 1.0]), vec![5.0, 5.0, 1.0, 4.0]);
+        assert_eq!(tally.importance([1.0, 0.5]), vec![3.0, 3.0, 1.0, 2.0]);
+        // The ledger starts the next history empty.
+        let m = ledger.enter(NO_ENTRY, 0, 2.0);
+        assert_eq!(m, 0);
+        ledger.finish(&mut tally);
+        assert_eq!(tally.weight[0], 3.0);
+        assert_eq!(tally.importance([1.0, 1.0])[0], 5.0 / 3.0);
+    }
+
+    #[test]
+    fn threads_add_up() {
+        let mut a = ImportanceTally::new(2);
+        let mut b = ImportanceTally::new(2);
+        let mut ledger = HistoryLedger::default();
+        let e = ledger.enter(NO_ENTRY, 1, 2.0);
+        ledger.credit(e, 0, 3.0);
+        ledger.finish(&mut a);
+        let e = ledger.enter(NO_ENTRY, 1, 1.0);
+        ledger.credit(e, 0, 0.0);
+        ledger.finish(&mut b);
+        a.merge(&b);
+        assert_eq!(a.weight, vec![0.0, 3.0]);
+        assert_eq!(a.importance([1.0, 1.0]), vec![0.0, 1.0]);
+    }
+}

@@ -33,17 +33,35 @@ def _windows_path(case: str, particle: str, tag: str = "") -> Path:
 
 
 def generate(
-    case_name: str, histories: int, threads: int | None, energy_bins, local: bool = False
+    case_name: str,
+    histories: int,
+    threads: int | None,
+    energy_bins,
+    local: bool = False,
+    coupled: bool = False,
 ) -> None:
     """Generate DeGVR windows for every particle of the case, once, and save
     them, so every arm and seed uses the same windows. Windows with
     ``energy_bins="auto"`` (arm ``wwe``) and local windows for the detector
     cell (``local``, arm ``wwl``) are saved under their own names."""
-    tag = "_local" if local else "_auto" if energy_bins == "auto" else ""
+    tag = "_localc" if local and coupled else "_local" if local else "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
     model = case.make_model([])
     detector = [c for c in model.geometry.cells if c.name == "detector"]
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
+    if local and coupled:
+        # Both particles' windows at once, from their forward importances.
+        t0 = time.perf_counter()
+        generator = yamc.WeightWindowGeneratorDeGVR(
+            mesh=case.window_mesh, particle=list(case.particles), targets=detector
+        )
+        both = model.generate_weight_windows(
+            generator, total_particles=histories, seed=12345, threads=threads
+        )
+        for windows in both:
+            windows.to_arrow(str(_windows_path(case_name, windows.particle, tag)))
+        print(f"{case_name}: coupled local windows in {time.perf_counter() - t0:.1f} s")
+        return
     for particle in case.particles:
         t0 = time.perf_counter()
         if local and particle != case.particles[0]:
@@ -88,9 +106,11 @@ def run(
     ``seconds`` of wall time."""
     case = cases.build(case_name)
     kind, _, options = arm.partition(":")
-    windows = {"analog": [], "ww": None, "wwe": None, "wwl": None}[kind]
+    windows = {"analog": [], "ww": None, "wwe": None, "wwl": None, "wwlc": None}[kind]
     if windows is None:
-        windows = _load_windows(case, {"ww": "", "wwe": "_auto", "wwl": "_local"}[kind])
+        windows = _load_windows(
+            case, {"ww": "", "wwe": "_auto", "wwl": "_local", "wwlc": "_localc"}[kind]
+        )
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:
         if "checks" in settings:
@@ -129,6 +149,10 @@ def run(
             "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
             "ww": results.weight_window_stats,
             "findings": [f["code"] for f in results.diagnose()],
+            "tallies": {
+                tt.name: [results[tt.name].mean[0], results[tt.name].relative_error[0]]
+                for tt in model.tallies
+            },
             "when": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
         with open(OUT / "results.jsonl", "a") as f:
@@ -163,6 +187,11 @@ def main() -> None:
     g.add_argument("--threads", type=int)
     g.add_argument("--energy-bins", default=None, help='"auto" for automatic groups')
     g.add_argument("--local", action="store_true", help="local windows for the detector cell")
+    g.add_argument(
+        "--coupled",
+        action="store_true",
+        help="with --local on a coupled case, both particles' windows from forward importances",
+    )
     r = sub.add_parser("run")
     r.add_argument("case")
     r.add_argument("arm")
@@ -177,7 +206,7 @@ def main() -> None:
     elif a.cmd == "generate":
         names = cases.CASES if a.cases == ["all"] else a.cases
         for name in names:
-            generate(name, a.histories, a.threads, a.energy_bins, a.local)
+            generate(name, a.histories, a.threads, a.energy_bins, a.local, a.coupled)
     else:
         if (a.histories is None) == (a.seconds is None):
             ap.error("give one of --histories and --seconds")

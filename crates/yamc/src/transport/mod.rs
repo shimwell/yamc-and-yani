@@ -168,6 +168,9 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) replica: Option<&'a replica::ReplicaContext>,
     /// The surfaces surface-current tallies score on, when any tally does.
     pub(crate) surface_scoring: Option<&'a SurfaceScoring>,
+    /// The bins forward importances are estimated over, on a pass that
+    /// estimates them (see [`yamc_tallies::importance`]).
+    pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -554,6 +557,7 @@ pub(crate) fn transport_particle<T: Tracker>(
             None => continue,
         };
         let cell = &geometry.cells()[cell_index];
+        importance_here(ctx, particle, welford_worker);
 
         // Extract material_id for flux tallying
         let material_id = geometry
@@ -731,6 +735,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 if let Some(segment) = &segment {
                     segment.apply(particle);
                 }
+                importance_flight(ctx, particle, welford_worker, dist_surface);
                 if let Some(surface_scoring) = ctx.surface_scoring {
                     surface_scoring.score_crossing(
                         particle,
@@ -789,6 +794,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 if let Some(segment) = &segment {
                     segment.apply(particle);
                 }
+                importance_flight(ctx, particle, welford_worker, dist_crossing);
                 particle.move_by(dist_crossing);
                 apply_crossing_check(
                     ctx,
@@ -820,6 +826,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 if let Some(segment) = &segment {
                     segment.apply(particle);
                 }
+                importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
                 let material = cell_material.unwrap().as_ref();
 
@@ -862,6 +869,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                             rng,
                         );
                         replica::inherit_replicas(particle, particle_bank, banked);
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
 
                         // Score photon heating using the analog collision
                         // estimator. heat = (E_in - E_out - banked photon
@@ -954,6 +962,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         }
                         None => collision_data,
                     };
+                    let banked = particle_bank.len();
                     handle_neutron_collision(
                         ctx,
                         particle,
@@ -966,6 +975,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         particle_bank,
                         particle_idx,
                     );
+                    importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                 }
             }
         } else {
@@ -1225,6 +1235,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         }
 
         let cell = &geometry.cells()[cell_index];
+        importance_here(ctx, particle, welford_worker);
         let cell_material = geometry.material_for(cell);
         let material_id = cell_material.and_then(|m| m.get_material_id());
 
@@ -1362,6 +1373,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if let Some(segment) = &segment {
                         segment.apply(particle);
                     }
+                    importance_flight(ctx, particle, welford_worker, boundary_hit.distance);
                     handle_surface_crossing(
                         particle,
                         cell_index,
@@ -1393,6 +1405,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if let Some(segment) = &segment {
                         segment.apply(particle);
                     }
+                    importance_flight(ctx, particle, welford_worker, dist_collision);
                     particle.move_by(dist_collision);
                     let material = cell_material
                         .expect("a finite collision distance implies a material cell")
@@ -1400,6 +1413,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                     if is_photon {
                         let macro_xs =
                             photon_macro_xs.expect("photon collision distance implies photon XS");
+                        let banked = particle_bank.len();
                         do_photon_collision(
                             particle,
                             cell,
@@ -1417,6 +1431,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             ctx.replica,
                             1.0,
                         );
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                     } else {
                         score_collision_event(
                             particle,
@@ -1430,6 +1445,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             ctx.replica,
                             1.0,
                         );
+                        let banked = particle_bank.len();
                         handle_neutron_collision(
                             ctx,
                             particle,
@@ -1442,6 +1458,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             particle_bank,
                             particle_idx,
                         );
+                        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
                     }
                 }
                 None => {
@@ -1662,6 +1679,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             }
 
             // Real photon collision (shared with the surface-step path).
+            let banked = particle_bank.len();
             do_photon_collision(
                 particle,
                 new_cell,
@@ -1679,6 +1697,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 ctx.replica,
                 density_factor,
             );
+            importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
             continue;
         }
 
@@ -1800,6 +1819,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         // Pass the real photon flags so secondary (coupled) and D1S
         // decay photons are banked; they transport through this same
         // Woodcock loop when popped from the particle bank.
+        let banked = particle_bank.len();
         handle_neutron_collision(
             ctx,
             particle,
@@ -1812,6 +1832,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle_bank,
             particle_idx,
         );
+        importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
     }
 }
 
@@ -1864,6 +1885,69 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
 /// DeGVR flux low), the budget never discards a particle -- the bank always
 /// drains -- it only limits how many extra copies deep penetration spawns.
 pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
+
+/// Forward importance: enter `particle` into the importance bin it is in
+/// now, at the start of each step (its birth, after a collision changed its
+/// energy, after a window check stopped its flight at a face), and make its
+/// latest entry the one its scores are credited to. No-op on a pass that
+/// does not estimate importances.
+#[inline]
+pub(crate) fn importance_here(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+) {
+    let (Some(bins), Some(state)) = (ctx.importance, welford_worker.importance.as_deref_mut())
+    else {
+        return;
+    };
+    state.current = particle.importance_entry;
+    if let Some(bin) = bins.locate(particle.particle_type, particle.position, particle.energy) {
+        particle.importance_entry = state.enter(particle.importance_entry, bin, particle.weight);
+    }
+}
+
+/// Forward importance: enter `particle` into each importance bin its flight
+/// of `distance` from where it is crosses into. Called after the flight's
+/// track-length scores, which go to the bin the flight started in.
+#[inline]
+pub(crate) fn importance_flight(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    distance: f64,
+) {
+    let (Some(bins), Some(state)) = (ctx.importance, welford_worker.importance.as_deref_mut())
+    else {
+        return;
+    };
+    let mut entry = particle.importance_entry;
+    let weight = particle.weight;
+    bins.walk(particle, distance, |bin| {
+        entry = state.enter(entry, bin, weight);
+    });
+    particle.importance_entry = entry;
+}
+
+/// Forward importance: the secondaries banked since `start` that a
+/// reaction built afresh (photons) take the ledger entry `parent` had, as
+/// split copies and cloned secondaries do by cloning.
+#[inline]
+pub(crate) fn importance_inherit(
+    ctx: &TransportCtx,
+    parent: u32,
+    bank: &mut yamc_physics::util::bank::ParticleBank,
+    start: usize,
+) {
+    if ctx.importance.is_none() {
+        return;
+    }
+    for secondary in bank.banked_since_mut(start) {
+        if secondary.importance_entry == yamc_particle::NO_IMPORTANCE_ENTRY {
+            secondary.importance_entry = parent;
+        }
+    }
+}
 
 /// Apply a mesh weight window to a post-collision particle: split it when
 /// its weight exceeds the local `upper` bound, roulette it when at or below
