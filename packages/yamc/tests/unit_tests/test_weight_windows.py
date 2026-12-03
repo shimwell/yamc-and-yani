@@ -628,6 +628,31 @@ def test_generation_report_shows_a_pass_cut_short():
 
 
 @requires_data
+def test_generated_windows_start_the_source_at_its_survival_weight():
+    # Generation scales the windows to the flux peak and then to the source,
+    # so source particles start, on a geometric average, at their window's
+    # survival weight (survival_factor * lower) rather than above the windows
+    # wherever the flux is below the peak.
+    rod, gen = _degvr_rod_model(density_reduction=4.0)
+    spread = yamc.NeutronSource(
+        position=yamc.sources.CylindricalRing(radius=1.0, z=yamc.sources.Uniform(0.0, 50.0)),
+        energy=yamc.sources.Discrete([1.0e6], [1.0]),
+    )
+    model = yamc.Model(geometry=rod.geometry, source=spread, tallies=rod.tallies)
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    scale = windows.generation["source_scale"]
+    assert scale > 1.0
+    # The births fill the ten equal voxels about equally.
+    survival = [windows.survival_factor * lower for lower in windows.lower_bounds]
+    mean_log = sum(math.log(s) for s in survival) / len(survival)
+    assert math.exp(mean_log) == pytest.approx(1.0, rel=0.05)
+    # A point source at the rod's end is born at the flux peak already.
+    at_end = rod.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert at_end.generation["source_scale"] == pytest.approx(1.0)
+    assert at_end.survival_factor * max(at_end.lower_bounds) == pytest.approx(1.0)
+
+
+@requires_data
 @pytest.mark.parametrize("histories", [200, 1])
 def test_saved_windows_load_with_their_generation(tmp_path, histories):
     # Generation is the expensive part: windows saved with to_arrow load in a
@@ -832,6 +857,10 @@ def test_coupled_neutron_photon_weight_windows_one_call():
     assert isinstance(windows, list) and len(windows) == 2
     assert windows[0].particle == "neutron"
     assert windows[1].particle == "photon"
+    # The neutron windows are scaled to the neutron source; no source emits
+    # the photons, whose windows stay scaled to their flux peak.
+    assert windows[0].generation["source_scale"] == pytest.approx(1.0, rel=0.5)
+    assert windows[1].generation["source_scale"] is None
 
     # A single-string particle still returns ONE bounds (no regression); a
     # single-element LIST returns a one-element list and round-trips as a list.
@@ -1115,6 +1144,61 @@ def test_given_energy_bins_report_no_fine_groups():
     assert windows.energy_bins == [1e-5, 1e5, 2e7]
 
 
+@requires_data
+def test_coupled_local_windows_serve_the_photons_at_the_target():
+    """A coupled run's local windows, for its neutrons and photons at once:
+    both come from the particles' forward importances for the target (the
+    neutrons' include the photons they go on to make), on one scale. The
+    photon flux at the target agrees with an analog run."""
+    length = 40.0
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=[1, 1, 8]
+    )
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z_far = yamc.Plane(axis="z", offset=35.0)
+    z1 = yamc.Plane(axis="z", offset=length, boundary="vacuum")
+    near = yamc.Cell(name="near", region=cyl.below & z0.above & z_far.below, material=mat)
+    far = yamc.Cell(name="far", region=cyl.below & z_far.above & z1.below, material=mat)
+    geom = yamc.Geometry([near, far])
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([14.1e6], [1.0]))
+    tallies = [
+        yamc.Tally(scores=["flux"], cells=far, particle=p, name=f"far_{p}")
+        for p in ("neutron", "photon")
+    ]
+
+    def model(windows=()):
+        return yamc.Model(
+            geometry=geom,
+            source=src,
+            tallies=tallies,
+            transport_secondary_photons=True,
+            variance_reduction=list(windows),
+        )
+
+    gen = yamc.WeightWindowGeneratorDeGVR(
+        mesh=mesh, particle=["neutron", "photon"], targets=[far], density_reduction=4.0
+    )
+    windows = model().generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert [w.particle for w in windows] == ["neutron", "photon"]
+    for w in windows:
+        g = w.generation
+        assert g["local"]["importance"]["n_histories"] == 4000
+        assert sum(1 for x in w.lower_bounds if x > 0) > 0
+    # One scale for both: the neutron source's.
+    assert windows[0].generation["source_scale"] == windows[1].generation["source_scale"]
+
+    analog = model().simulate_transport(total_particles=40_000, seed=2)["far_photon"]
+    windowed = model(windows).simulate_transport(total_particles=4000, seed=3)
+    assert windowed.weight_window_stats["split_events"] > 0
+    w = windowed["far_photon"]
+    a, ae = analog.mean[0], analog.standard_deviation[0]
+    b, be = w.mean[0], w.standard_deviation[0]
+    assert abs(a - b) < 4.0 * math.hypot(ae, be), (a, ae, b, be)
+
+
 def _rod_with_a_void_gap(far_tally=False, **ww):
     """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
     per 5 cm voxel along it: a neutron crossing the gap has no collision there
@@ -1255,7 +1339,7 @@ def test_local_windows_serve_their_target():
     assert len(g["window_relative_error"]) == len(local.lower_bounds)
     with pytest.raises(ValueError, match="one particle"):
         model.generate_weight_windows(
-            yamc.WeightWindowGeneratorDeGVR(targets=[far], mesh=mesh, particle=["neutron", "photon"]),
+            yamc.WeightWindowGeneratorDeGVR(targets=[far], mesh=mesh, particle=["photon", "neutron"]),
             total_particles=10,
         )
 

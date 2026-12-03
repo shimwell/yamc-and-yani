@@ -549,6 +549,57 @@ impl WeightWindowBounds {
         Some((lower, self.upper_bounds[bin]))
     }
 
+    /// Scale every window by one factor so the source particles among
+    /// `births` (those of this window's particle that fall in a window) start
+    /// at their window's survival weight on average: the geometric mean over
+    /// them of `survival_factor * lower / weight` becomes 1, so a source
+    /// particle is neither split nor rouletted at its first collision.
+    /// Returns the factor, or `None` when no birth falls in a window, which
+    /// leaves the windows as they were.
+    ///
+    /// Generated windows are scaled to the flux peak first, which puts a
+    /// point source in a void at its survival weight already (a factor of
+    /// 1). A source spread over voxels of different flux (a plasma, a source
+    /// inside a shield) is born above the windows everywhere but at the
+    /// peak, and split at once; this centres it.
+    pub fn normalise_at_births(&mut self, births: &[yamc_particle::Particle]) -> Option<f64> {
+        let mut sum_ln = 0.0;
+        let mut n = 0usize;
+        for b in births
+            .iter()
+            .filter(|b| b.particle_type == self.particle && b.weight > 0.0)
+        {
+            let Some((lower, _)) = self
+                .locate(b.position, b.energy)
+                .and_then(|i| self.bounds_at(i))
+            else {
+                continue;
+            };
+            if lower > 0.0 {
+                sum_ln += (self.survival_factor * lower / b.weight).ln();
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let factor = (-sum_ln / n as f64).exp();
+        if !(factor.is_finite() && factor > 0.0) {
+            return None;
+        }
+        for (lower, upper) in self
+            .lower_bounds
+            .iter_mut()
+            .zip(self.upper_bounds.iter_mut())
+        {
+            if *lower >= 0.0 {
+                *lower *= factor;
+                *upper *= factor;
+            }
+        }
+        Some(factor)
+    }
+
     /// How much of `geometry` this mesh covers: the fraction, and the axes it
     /// falls short on (none when it covers the whole thing).
     ///
@@ -893,10 +944,13 @@ impl WeightWindowGeneratorDeGVR {
             );
         }
         if !self.targets.is_empty() {
-            if self.particles.len() != 1 {
+            if self.particles.len() > 1
+                && self.particles[..] != [ParticleType::Neutron, ParticleType::Photon]
+            {
                 return Err(
-                    "targets= makes windows for one particle at a time: give particle= one of \
-                     \"neutron\" and \"photon\""
+                    "targets= makes windows for one particle, or for a coupled run's neutrons \
+                     and photons: give particle= \"neutron\", \"photon\" or \
+                     [\"neutron\", \"photon\"]"
                         .to_string(),
                 );
             }
@@ -972,7 +1026,9 @@ impl WeightWindowGeneratorDeGVR {
     /// = flux / (survival_factor * group_max)`, `upper = ratio * lower`. A
     /// voxel with non-positive/non-finite flux, or in an all-zero group, gets
     /// the negative "no window" sentinel. `particle` is the particle type the
-    /// returned window applies to (one of `self.particles`).
+    /// returned window applies to (one of `self.particles`). Generation then
+    /// scales the windows to the source with
+    /// [`WeightWindowBounds::normalise_at_births`].
     pub fn build_bounds(&self, flux: &[f64], particle: ParticleType) -> WeightWindowBounds {
         let nv = self.mesh.num_voxels();
         let ng = self.n_groups();
@@ -1856,6 +1912,47 @@ mod tests {
         // A voxel without both fluxes stays without a window.
         assert_eq!(g[3], 0.0);
         assert!(e[3].is_nan());
+    }
+
+    #[test]
+    fn windows_scale_to_the_source_births() {
+        // Four voxels in a row along x, one centimetre each.
+        let generator = WeightWindowGeneratorDeGVR {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [4.0, 1.0, 1.0], [4, 1, 1]).unwrap(),
+            ..degvr(3.0, 5.0, 32.0)
+        };
+        // Voxel 1 is the peak; a source spread evenly over voxels 0 and 2
+        // (a quarter and half the peak flux) is born below its windows.
+        let mut ww = generator.build_bounds(&[2.0, 8.0, 4.0, 0.0], ParticleType::Neutron);
+        let born = |x: f64, particle_type| {
+            let mut p = yamc_particle::Particle::new([x, 0.5, 0.5], [1.0, 0.0, 0.0], 1e6);
+            p.particle_type = particle_type;
+            p
+        };
+        let births = vec![
+            born(0.5, ParticleType::Neutron),
+            born(2.5, ParticleType::Neutron),
+            // Not this window's particle, and outside the mesh: ignored.
+            born(1.5, ParticleType::Photon),
+            born(9.5, ParticleType::Neutron),
+        ];
+        let factor = ww.normalise_at_births(&births).unwrap();
+        // Survival weights 1/4 and 1/2 before: geometric mean 1/sqrt(8).
+        assert!((factor - 8f64.sqrt()).abs() < 1e-12);
+        let survival = |v: usize| 3.0 * ww.lower_bounds[v];
+        assert!((survival(0) * survival(2) - 1.0).abs() < 1e-12);
+        assert!((ww.upper_bounds[1] / ww.lower_bounds[1] - 5.0).abs() < 1e-12);
+        // The sentinel stays one.
+        assert!(ww.lower_bounds[3] < 0.0);
+        // A point source at the peak changes nothing.
+        let mut at_peak = generator.build_bounds(&[2.0, 8.0, 4.0, 0.0], ParticleType::Neutron);
+        let f = at_peak.normalise_at_births(&[born(1.5, ParticleType::Neutron)]);
+        assert!((f.unwrap() - 1.0).abs() < 1e-12);
+        // No birth in a window: left alone.
+        assert_eq!(
+            ww.normalise_at_births(&[born(3.5, ParticleType::Neutron)]),
+            None
+        );
     }
 
     #[test]
