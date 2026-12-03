@@ -1962,10 +1962,15 @@ impl Model {
         let births = self.normalisation_births();
         // The groups each particle's fiducial flux is scored in: the given
         // ones, or with an automatic grouping that particle's fine groups.
+        // Windows from importances choose their groups in the importance
+        // pass, so their passes need only one.
+        let flux_groups_chosen = generator.auto_energy_groups && !generator.importance;
         let fine: Vec<_> = particles
             .iter()
             .map(|&particle| {
-                if generator.auto_energy_groups {
+                if generator.importance && generator.auto_energy_groups {
+                    generator.with_energy_bins(None)
+                } else if flux_groups_chosen {
                     generator.with_energy_bins(Some(
                         crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
                             particle,
@@ -2044,7 +2049,7 @@ impl Model {
                     &asymptotic.tallies[i].get_rel_error(),
                     n,
                 );
-            let field = if generator.auto_energy_groups {
+            let field = if flux_groups_chosen {
                 let bins = fine[i].energy_bins.clone().unwrap_or_default();
                 let relative_error: Vec<f64> = fiducial.tallies[i]
                     .get_rel_error()
@@ -2099,8 +2104,19 @@ impl Model {
             fiducial: fiducial_pass,
             asymptotic: asymptotic_pass,
             importance: importance_pass,
-            fine_energy_bins: if generator.auto_energy_groups {
+            fine_energy_bins: if flux_groups_chosen {
                 fine.into_iter().map(|f| f.energy_bins).collect()
+            } else if generator.auto_energy_groups {
+                particles
+                    .iter()
+                    .map(|&p| {
+                        Some(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                                p,
+                            ),
+                        )
+                    })
+                    .collect()
             } else {
                 Vec::new()
             },
