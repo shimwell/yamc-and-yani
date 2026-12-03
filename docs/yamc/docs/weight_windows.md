@@ -104,11 +104,27 @@ Whether windows should depend on energy, and where the group edges should go,
 depends on the source, materials and geometry, so it is hard to pick before a
 run. ``energy_bins="auto"`` leaves it to the generation. Both passes score each
 particle's flux in fine groups, two per decade from 1e-5 eV (1 eV for photons)
-to 1 GeV. After the extrapolation, adjacent groups are merged, from the lowest
-energy up, while in every voxel the windows of the merged groups stay within
-``ratio`` of each other, so one window for them all is within a window width of
-each group's own. Only fluxes with a relative error below 25% take part, so a
-voxel few histories reached does not keep groups apart.
+to 1 GeV, under windows of one group, built from the groups' flux summed.
+
+The groups' windows are aligned to the windows of one group, the flux summed
+over every energy. Each group takes the shape of its own extrapolated flux
+only in the voxels where that extrapolation is in its attenuation regime, the
+asymptotic flux no higher than the fiducial one, and the windows of one group
+elsewhere. Neutrons slowed down by collisions (thermal and epithermal, and in
+concrete everything below about 1 MeV) grow with density in the passes
+instead of falling, by 4 to 20 times between the two densities, and raising
+that growth to the power ``N - 1`` turns their shape into nonsense. Where it
+is used, a group's own shape is scaled to agree with the one-group windows on
+a flux-weighted log average, so a particle changing group is neither split nor
+rouletted on average. Then adjacent groups are merged, from the lowest energy
+up, while in every voxel where each takes its own shape (with a relative
+error below 30%) the merged groups' windows stay within ``ratio`` of each
+other.
+
+The same alignment applies to groups given in ``energy_bins``. Groups each
+scaled to its own flux peak, as generation did before, sat 10 to 200 times
+apart behind a concrete shield, and every neutron slowing down there was
+rouletted.
 
 ```python
 gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="auto")
@@ -117,13 +133,7 @@ print(windows.energy_bins)                       # the groups chosen
 print(windows.generation["fine_energy_bins"])    # the fine groups they came from
 ```
 
-14 MeV neutrons in a thick polyethylene block get four or five groups (thermal,
-epithermal, slowing down, fast), while a thin aluminium rod, where every energy
-falls off alike, gets one. Each particle of a coupled generation gets its own
-groups. The choice firms up as the passes converge: with too few histories,
-noise in the fine groups splits groups that agree. The fine groups also give
-the passes many more bins to converge, so with ``relative_error`` as the stop
-condition the generation takes longer than with one group.
+AUTO_RESULTS
 
 By default ``density_reduction`` is auto: ``N`` is derived, before the two
 generation passes, from the problem's optical thickness ``tau`` (a particle-free
