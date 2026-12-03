@@ -1703,9 +1703,7 @@ impl Model {
                     f.len()
                 ));
             }
-            let mut w = fine[i].build_bounds(&f, particle);
-            w.normalise_at_births(&births);
-            fiducial_windows.push(w);
+            fiducial_windows.push(fine[i].build_bounds(&f, particle));
             fiducial_fields.push(f);
         }
 
@@ -1873,24 +1871,22 @@ impl Model {
         let (reverse, _, reverse_pass) = run_pass(d0, None, Some(&reverse_sources))?;
         let (mask, corridor_voxels, scored_voxels) =
             WeightWindowGeneratorDeGVR::corridor_mask(&forward, &reverse, ng, nv);
-        let masked =
-            |flux: &[f64]| -> (crate::variance_reduction::WeightWindowBounds, Option<f64>) {
-                let mut w = generator.build_bounds(flux, particle);
-                // Bins are group-major, so bin b is voxel b % nv.
-                for (b, (lower, upper)) in w
-                    .lower_bounds
-                    .iter_mut()
-                    .zip(w.upper_bounds.iter_mut())
-                    .enumerate()
-                {
-                    if *lower >= 0.0 {
-                        *lower *= mask[b % nv];
-                        *upper *= mask[b % nv];
-                    }
+        let masked = |flux: &[f64]| {
+            let mut w = generator.build_bounds(flux, particle);
+            // Bins are group-major, so bin b is voxel b % nv.
+            for (b, (lower, upper)) in w
+                .lower_bounds
+                .iter_mut()
+                .zip(w.upper_bounds.iter_mut())
+                .enumerate()
+            {
+                if *lower >= 0.0 {
+                    *lower *= mask[b % nv];
+                    *upper *= mask[b % nv];
                 }
-                let scale = w.normalise_at_births(&births);
-                (w, scale)
-            };
+            }
+            w
+        };
 
         // 2. The density ramp.
         let mut densities = vec![d0];
@@ -1924,7 +1920,7 @@ impl Model {
             } else {
                 fields[0].clone()
             };
-            let (flux, error, pass) = run_pass(densities[k], Some(masked(&predicted).0), None)?;
+            let (flux, error, pass) = run_pass(densities[k], Some(masked(&predicted)), None)?;
             fields.push(flux);
             last_error = error;
             ramp.push((densities[k], pass));
@@ -1932,7 +1928,10 @@ impl Model {
 
         // 3. The full-density flux, masked.
         let full = fields.last().cloned().unwrap_or_default();
-        let (windows, scale) = masked(&full);
+        // Scaled to the source only now: the passes ran under the windows
+        // they always have, so their histories do not change.
+        let mut windows = masked(&full);
+        let scale = windows.normalise_at_births(&births);
         let window_relative_error: Vec<f64> = last_error
             .iter()
             .zip(&windows.lower_bounds)
