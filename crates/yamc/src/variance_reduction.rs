@@ -238,14 +238,26 @@ impl WeightWindowBounds {
     /// `energy`, or `None` when there is no window (outside the mesh,
     /// outside the energy binning, or a sentinel voxel).
     pub fn window(&self, position: [f64; 3], energy: f64) -> Option<(f64, f64)> {
+        self.bounds_at(self.locate(position, energy)?)
+    }
+
+    /// The flat bin (`group * num_voxels + voxel`) a particle at `position`
+    /// with `energy` falls in, or `None` outside the mesh or the energy
+    /// binning. A bin can still have no window (see [`Self::bounds_at`]).
+    pub fn locate(&self, position: [f64; 3], energy: f64) -> Option<usize> {
         let voxel = self.mesh.get_bin(position)?;
         let group = self.group(energy)?;
-        let idx = group * self.num_voxels() + voxel;
-        let lower = *self.lower_bounds.get(idx)?;
+        Some(group * self.num_voxels() + voxel)
+    }
+
+    /// Lower/upper bounds of flat bin `bin`, or `None` for a sentinel voxel
+    /// (a negative lower bound) or a bin out of range.
+    pub fn bounds_at(&self, bin: usize) -> Option<(f64, f64)> {
+        let lower = *self.lower_bounds.get(bin)?;
         if lower < 0.0 {
             return None;
         }
-        Some((lower, self.upper_bounds[idx]))
+        Some((lower, self.upper_bounds[bin]))
     }
 
     /// How much of `geometry` this mesh covers: the fraction, and the axes it
@@ -657,6 +669,65 @@ impl WeightWindowGeneratorDeGVR {
         }
     }
 
+    /// Relative error of each extrapolated bin of [`Self::extrapolate`], from
+    /// the relative errors `fiducial` and `asymptotic` of the two passes'
+    /// fields: `ln G = (2 - N) ln F + (N - 1) ln H`, so to first order
+    /// `r_G = sqrt(((N - 2) r_F)^2 + ((N - 1) r_H)^2)`. The extrapolation
+    /// multiplies the passes' noise by about N, which is why a voxel the
+    /// passes resolved to 5% can carry a window uncertain by half. NaN where
+    /// the field is 0 (no window).
+    pub fn extrapolation_relative_error(
+        extrapolated: &[f64],
+        fiducial: &[f64],
+        asymptotic: &[f64],
+        n: f64,
+    ) -> Vec<f64> {
+        extrapolated
+            .iter()
+            .zip(fiducial.iter().zip(asymptotic))
+            .map(|(&g, (&rf, &rh))| {
+                if g > 0.0 {
+                    (((n - 2.0) * rf).powi(2) + ((n - 1.0) * rh).powi(2)).sqrt()
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect()
+    }
+
+    /// [`Self::collapse_groups`] for the relative errors `relative_error` of
+    /// the fine field `flux`: the relative error of each merged group's sum,
+    /// the fine groups' errors added in quadrature, weighted by their flux.
+    /// NaN where the merged flux is 0.
+    pub fn collapse_relative_errors(
+        &self,
+        bins: &[f64],
+        flux: &[f64],
+        relative_error: &[f64],
+        merged: &[f64],
+    ) -> Vec<f64> {
+        let nv = self.mesh.num_voxels();
+        let n_out = (merged.len() - 1) * nv;
+        let (mut sum, mut var) = (vec![0.0; n_out], vec![0.0; n_out]);
+        let mut m = 0;
+        for g in 0..bins.len() - 1 {
+            while m + 2 < merged.len() && bins[g] >= merged[m + 1] {
+                m += 1;
+            }
+            for v in 0..nv {
+                let (f, r) = (flux[g * nv + v], relative_error[g * nv + v]);
+                if f > 0.0 {
+                    sum[m * nv + v] += f;
+                    var[m * nv + v] += (f * r).powi(2);
+                }
+            }
+        }
+        sum.iter()
+            .zip(&var)
+            .map(|(&s, &v)| if s > 0.0 { v.sqrt() / s } else { f64::NAN })
+            .collect()
+    }
+
     /// Extrapolate the original-density flux from the DeGVR fiducial field `F`
     /// (density / N) and asymptotic field `H` (density / (N / 2)), per bin:
     /// `G = F * (H / F)^(N - 1)`, evaluated in log space. A bin with
@@ -725,6 +796,10 @@ pub type Generation = (crate::model::DeGVRReport, usize);
 #[cfg(feature = "arrow")]
 const SAVED_WINDOWS_KEY: &str = "yamc.weight_windows";
 
+/// The Arrow column holding the generation's per-bin window relative errors.
+#[cfg(feature = "arrow")]
+const WINDOW_ERROR_COLUMN: &str = "window_relative_error";
+
 /// Everything about saved windows but their bounds.
 #[cfg(feature = "arrow")]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -756,17 +831,28 @@ impl WeightWindowBounds {
             generation: generation.cloned(),
         };
         let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
-        let schema = std::sync::Arc::new(Schema::new_with_metadata(
-            vec![
-                Field::new("lower_bound", DataType::Float64, false),
-                Field::new("upper_bound", DataType::Float64, false),
-            ],
-            std::collections::HashMap::from([(SAVED_WINDOWS_KEY.to_string(), json)]),
-        ));
-        let columns: Vec<ArrayRef> = vec![
+        // The generation's per-bin window errors for these windows, as a
+        // column of their own: an array the size of the bounds has no place in
+        // the JSON metadata.
+        let window_error = generation
+            .and_then(|(report, i)| report.window_relative_error.get(*i))
+            .filter(|e| e.len() == self.lower_bounds.len());
+        let mut fields = vec![
+            Field::new("lower_bound", DataType::Float64, false),
+            Field::new("upper_bound", DataType::Float64, false),
+        ];
+        let mut columns: Vec<ArrayRef> = vec![
             std::sync::Arc::new(Float64Array::from(self.lower_bounds.clone())),
             std::sync::Arc::new(Float64Array::from(self.upper_bounds.clone())),
         ];
+        if let Some(e) = window_error {
+            fields.push(Field::new(WINDOW_ERROR_COLUMN, DataType::Float64, false));
+            columns.push(std::sync::Arc::new(Float64Array::from(e.clone())));
+        }
+        let schema = std::sync::Arc::new(Schema::new_with_metadata(
+            fields,
+            std::collections::HashMap::from([(SAVED_WINDOWS_KEY.to_string(), json)]),
+        ));
         let batch = RecordBatch::try_new(schema.clone(), columns).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         let mut writer = arrow_ipc::writer::FileWriter::try_new(&mut bytes, &schema)
@@ -791,8 +877,17 @@ impl WeightWindowBounds {
         let saved: SavedWindows =
             serde_json::from_str(&json).map_err(|e| format!("unreadable weight windows: {e}"))?;
         let (mut lower_bounds, mut upper_bounds) = (Vec::new(), Vec::new());
+        let mut window_error: Option<Vec<f64>> = None;
         for batch in reader {
             let batch = batch.map_err(|e| e.to_string())?;
+            if let Some(column) = batch
+                .column_by_name(WINDOW_ERROR_COLUMN)
+                .and_then(|c| c.as_any().downcast_ref::<Float64Array>())
+            {
+                window_error
+                    .get_or_insert_with(Vec::new)
+                    .extend(column.values().iter().take(column.len()));
+            }
             for (name, out) in [
                 ("lower_bound", &mut lower_bounds),
                 ("upper_bound", &mut upper_bounds),
@@ -815,7 +910,13 @@ impl WeightWindowBounds {
             weight_floor: saved.weight_floor,
         };
         windows.validate()?;
-        Ok((windows, saved.generation))
+        let mut generation = saved.generation;
+        if let (Some((report, i)), Some(e)) = (generation.as_mut(), window_error) {
+            // Only this particle's errors were saved; the others stay empty.
+            report.window_relative_error = vec![Vec::new(); *i + 1];
+            report.window_relative_error[*i] = e;
+        }
+        Ok((windows, generation))
     }
 }
 
@@ -1051,6 +1152,29 @@ mod tests {
             weight_floor: 1e-38,
             auto_energy_groups: false,
         }
+    }
+
+    /// The extrapolated error grows about N-fold over the passes' errors, and
+    /// merged groups add their errors in quadrature, weighted by their flux.
+    #[test]
+    fn extrapolation_error_and_its_collapse() {
+        let e = WeightWindowGeneratorDeGVR::extrapolation_relative_error(
+            &[1.0, 0.0],
+            &[0.1, 0.1],
+            &[0.1, 0.1],
+            5.0,
+        );
+        assert!((e[0] - 0.5).abs() < 1e-12); // sqrt(0.3^2 + 0.4^2)
+        assert!(e[1].is_nan());
+        // Four voxels, three fine groups merged into two.
+        let generator = degvr(3.0, 5.0, 5.0);
+        let bins = [1.0, 10.0, 100.0, 1000.0];
+        let merged = [1.0, 100.0, 1000.0];
+        let flux = [[3.0; 4], [1.0; 4], [0.0; 4]].concat();
+        let rel = [[0.1; 4], [0.3; 4], [f64::NAN; 4]].concat();
+        let c = generator.collapse_relative_errors(&bins, &flux, &rel, &merged);
+        assert!((c[0] - (0.09f64 + 0.09).sqrt() / 4.0).abs() < 1e-12);
+        assert!(c[4].is_nan());
     }
 
     #[test]

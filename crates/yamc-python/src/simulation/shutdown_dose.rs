@@ -222,6 +222,7 @@ pub fn simulate_shutdown_dose(
         max_runtime,
         data_uncertainty: None,
         convergence: Default::default(),
+        weight_window_maps: false,
     };
     let dose = py
         .detach(|| match method {

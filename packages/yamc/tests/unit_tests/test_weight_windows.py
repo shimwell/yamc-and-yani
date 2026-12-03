@@ -344,9 +344,137 @@ def test_weight_window_stats():
     assert s["coverage"]["neutron"]["short_on"] == ["z"]
 
 
+def _rod_with_falling_windows(groups=1, **ww):
+    """The aluminium rod of ``test_weight_window_stats``, with windows falling
+    tenfold per 5 cm voxel from 0.3 at the source, the same in each of
+    ``groups`` energy groups."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
+    )
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=20.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
+    cell = yamc.Cell(name="rod", region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")
+    windows = yamc.WeightWindowBounds(
+        mesh=mesh, lower_bounds=[0.3 * 0.1**i for i in range(8)] * groups, ratio=5.0, **ww
+    )
+    model = yamc.Model(
+        geometry=yamc.Geometry([cell]), source=src, tallies=[tally], variance_reduction=[windows]
+    )
+    return model, windows, tally
+
+
 @requires_data
-def test_weight_window_warnings():
-    """Windows that cannot work as set are caught before any transport."""
+def test_weight_window_maps_add_up_to_the_run_totals(tmp_path):
+    """Each voxel's counts add up to the run's totals, and the windows falling
+    faster than the flux show as particles arriving above their windows."""
+    model, windows, tally = _rod_with_falling_windows(groups=2, energy_bins=[1e-5, 1e5, 2e7])
+    plain = model.simulate_transport(total_particles=50, seed=1)
+    assert plain.weight_window_maps is None
+
+    results = model.simulate_transport(total_particles=50, seed=1, weight_window_maps=True)
+    s = results.weight_window_stats
+    m = results.weight_window_maps["neutron"]
+    assert m["shape"] == (2, 8, 1, 1)
+    assert m["energy_bins"] == [1e-5, 1e5, 2e7]
+    for key in ("checks", "split_events", "split_copies", "roulette_kills",
+                "roulette_survivals", "splits_cut_short"):
+        assert sum(m[key]) == s[key], key
+    assert sum(m["weight_floor_events"]) == s["weight_floor_roulettes"]
+    # Every check found the weight in, above or below its window, or under the floor.
+    for i in range(16):
+        sides = m["in_window"][i] + m["above_window"][i] + m["below_window"][i]
+        assert sides + m["weight_floor_events"][i] == m["checks"][i]
+        assert m["roulette_kills"][i] + m["roulette_survivals"][i] == m["below_window"][i]
+        assert m["split_events"][i] <= m["above_window"][i]
+    # The windows fall tenfold per voxel, faster than the flux in aluminium:
+    # particles reach each deeper voxel too heavy, and scatter back too light.
+    assert all(a > 1.0 for a, n in zip(m["mean_log_above"][8:], m["above_window"][8:]) if n > 100)
+    assert max(m["mean_log_below"][8:]) > 1.0
+    # A map is the same particle's every run: the counts do not depend on it.
+    same = model.simulate_transport(total_particles=50, seed=1, weight_window_maps=True)
+    assert same.weight_window_stats == s
+
+    # Written beside the windows for ParaView.
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "windows.vtkhdf"
+    windows.to_vtkhdf(str(path), results=results)
+    with h5py.File(path) as f:
+        cd = f["VTKHDF"]["CellData"]
+        assert {"lower_bound_E1", "split_copies_E1", "mean_log_above_E0"} <= set(cd)
+        assert cd["split_copies_E1"][()].sum() == sum(m["split_copies"][8:])
+    with pytest.raises(ValueError, match="no weight-window map"):
+        windows.to_vtkhdf(str(path), results=plain)
+    with pytest.raises(ValueError, match="CPU only"):
+        model.simulate_transport(total_particles=5, compute="gpu", weight_window_maps=True)
+
+
+@requires_data
+def test_diagnose_names_the_problem_and_where():
+    """Windows falling tenfold per voxel, much faster than the flux, send
+    histories to the split budget; the findings say so, and with maps say
+    where particles arrive too heavy."""
+    model, _, _ = _rod_with_falling_windows()
+    results = model.simulate_transport(total_particles=100, seed=1, weight_window_maps=True)
+    found = {f["code"]: f for f in results.diagnose()}
+    budget = found["split_budget"]
+    assert budget["severity"] == "warning"
+    assert budget["values"]["share"] > 0.05
+    assert budget["bins"] and "weight_window_maps" not in budget["suggest"]
+    heavy = found["arrive_too_heavy"]
+    assert heavy["particle"] == "neutron" and heavy["bins"]
+    assert all(0 <= b < 8 for b in heavy["bins"])
+    assert heavy["values"]["worst_efolds"] > math.log(10) + 1
+    # Without maps the same totals give the finding, pointing at the maps.
+    plain = {f["code"]: f for f in model.simulate_transport(total_particles=100, seed=1).diagnose()}
+    assert "weight_window_maps=True" in plain["split_budget"]["suggest"]
+    assert "arrive_too_heavy" not in plain
+    # The pre-run check sees the steps between voxels, tenfold, at max_split:
+    # not more than max_split, so nothing to say there.
+    assert "steep_neighbours" not in {f["code"] for f in model.check_weight_windows()}
+    # A run without windows has nothing to say.
+    bare, _, _ = _rod_with_falling_windows()
+    bare.variance_reduction = []
+    assert bare.simulate_transport(total_particles=10, seed=1).diagnose() == []
+
+
+@requires_data
+def test_time_to_error_projects_from_transport_time():
+    """The projection scales the run's transport time per history by the
+    squared ratio of the worst bin's error to the target."""
+    model, _, tally = _rod_with_falling_windows()
+    results = model.simulate_transport(total_particles=200, seed=1)
+    flux = results[tally]
+    deep = [7]
+    t = results.time_to_error(tally, 0.01, bins=deep)
+    assert t["time_basis"] == "transport"
+    assert t["bin"] == 7 and t["unscored"] == 0
+    assert t["relative_error"] == flux.relative_error[7]
+    expected = math.ceil(200 * (flux.relative_error[7] / 0.01) ** 2)
+    assert t["histories"] == expected
+    assert t["seconds"] == pytest.approx(expected * t["seconds_per_history"])
+    assert t["seconds_per_history"] * 200 <= flux.elapsed_secs
+    assert t["remaining_seconds"] == pytest.approx(t["seconds"] - 200 * t["seconds_per_history"])
+    # By name, every bin: the worst bin decides.
+    every = results.time_to_error("flux", 0.01)
+    assert every["histories"] >= t["histories"]
+    # A target already met needs no more histories.
+    met = results.time_to_error(tally, 10.0)
+    assert met["histories"] == 200 and met["remaining_seconds"] == 0.0
+    with pytest.raises(ValueError, match="out of range"):
+        results.time_to_error(tally, 0.01, bins=[8])
+    with pytest.raises(KeyError):
+        results.time_to_error("nonsense", 0.01)
+
+
+@requires_data
+def test_check_weight_windows():
+    """Windows that cannot work as set are caught before any transport, as
+    findings with a code, the numbers behind them and the bins they name."""
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
     )
@@ -361,18 +489,31 @@ def test_weight_window_warnings():
     tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")
     good = [0.3 / 1.6**i for i in range(8)]  # falling about as the flux does
 
-    def warnings(**ww):
+    def findings(**ww):
         windows = [yamc.WeightWindowBounds(mesh=mesh, **ww)] if ww else []
         model = yamc.Model(geometry=geom, source=src, tallies=[tally], variance_reduction=windows)
-        return " ".join(model.weight_window_warnings())
+        return {f["code"]: f for f in model.check_weight_windows()}
 
-    assert warnings() == ""
-    assert warnings(lower_bounds=good) == ""
-    assert "below the source weight" in warnings(lower_bounds=[x * 1e-3 for x in good])
-    assert "above the source weight" in warnings(lower_bounds=[x * 1e3 for x in good])
-    assert "energy bins end" in warnings(lower_bounds=good, energy_bins=[1e-5, 1e5])
-    assert "energy bins start" in warnings(lower_bounds=good, energy_bins=[2e6, 2e7])
-    assert "weight_floor" in warnings(lower_bounds=good, weight_floor=1e-1)
+    assert findings() == {}
+    assert findings(lower_bounds=good) == {}
+    low = findings(lower_bounds=[x * 1e-3 for x in good])["windows_below_source_weight"]
+    assert low["severity"] == "warning" and low["particle"] == "neutron"
+    assert "below the source weight" in low["message"]
+    assert low["values"]["factor"] > 10 and low["bins"] == [0]
+    assert "above the source weight" in findings(lower_bounds=[x * 1e3 for x in good])[
+        "windows_above_source_weight"
+    ]["message"]
+    assert "energy_bins_below_source" in findings(lower_bounds=good, energy_bins=[1e-5, 1e5])
+    assert "energy_bins_above_source" in findings(lower_bounds=good, energy_bins=[2e6, 2e7])
+    floor = findings(lower_bounds=good, weight_floor=1e-1)["weight_floor_above_windows"]
+    assert floor["bins"] == [7, 6, 5, 4, 3]  # lowest windows first
+    # A hundredfold step between voxels 3 and 4 names voxel 4, where particles
+    # arrive too heavy; a missing window is listed too.
+    step = good[:4] + [x * 1e-2 for x in good[4:]]
+    steep = findings(lower_bounds=step)["steep_neighbours"]
+    assert steep["bins"] == [4] and steep["values"]["worst_ratio"] == pytest.approx(160.0)
+    hole = findings(lower_bounds=good[:7] + [-1.0])["missing_windows"]
+    assert hole["bins"] == [7] and hole["severity"] == "info"
 
     # Non-finite bounds and a window with no width are refused outright.
     with pytest.raises(ValueError, match="finite"):
@@ -458,6 +599,24 @@ def test_generation_report_shows_a_pass_cut_short():
         assert g[name]["stop_reason"] == "total_particles"
         assert g[name]["n_histories"] == 200
         assert g[name]["bin_relative_error"] > 0.1
+    # Each window bin says how uncertain its extrapolated flux is: about N
+    # times the passes' errors, so the deep, barely scored voxels are noisy.
+    windows = model.generate_weight_windows(gen, total_particles=200, seed=1)
+    errors = windows.generation["window_relative_error"]
+    assert len(errors) == len(windows.lower_bounds)
+    for e, lower in zip(errors, windows.lower_bounds):
+        assert math.isnan(e) == (lower < 0)
+    scored = [e for e in errors if not math.isnan(e)]
+    assert max(scored) > 1.0 > min(scored) > 0.0
+    found = {f["code"]: f for f in windows.diagnose()}
+    assert found["generation_cut_short"]["severity"] == "warning"
+    noisy = found["noisy_windows"]
+    assert noisy["bins"] and all(errors[b] > 1.0 for b in noisy["bins"])
+    assert noisy["bins"] == sorted(noisy["bins"], key=lambda b: -errors[b])
+    # A long generation converges, and its windows are quieter.
+    quiet = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
+    quiet_errors = [e for e in quiet.generation["window_relative_error"] if not math.isnan(e)]
+    assert sorted(quiet_errors)[len(quiet_errors) // 2] < sorted(scored)[len(scored) // 2]
     # One history gives no error estimate, as the stop rule sees it.
     w = model.generate_weight_windows(gen, total_particles=1, seed=1)
     for name in ("fiducial", "asymptotic"):
@@ -487,6 +646,8 @@ def test_saved_windows_load_with_their_generation(tmp_path, histories):
         assert loaded.particle == "neutron"
         assert loaded.mesh.shape == windows.mesh.shape
         assert repr(loaded.generation) == repr(windows.generation)
+        assert loaded.generation is not None
+        assert len(loaded.generation["window_relative_error"]) == len(windows.lower_bounds)
 
 
 def test_hand_built_windows_save_without_a_generation(tmp_path):

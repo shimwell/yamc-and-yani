@@ -916,6 +916,14 @@ pub struct PyTransportResults {
     /// How much of the geometry each weight window covered in the run; empty
     /// alongside `weight_window_counts`.
     pub weight_window_coverage: Vec<yamc::variance_reduction::WindowCoverage>,
+    /// Per-voxel maps of what each weight window did, when the run asked for
+    /// them; empty otherwise, and for combined, reloaded or transmutation-step
+    /// results.
+    pub weight_window_maps: Vec<yamc::ww_maps::WeightWindowMap>,
+    /// What the weight-window checks found before and after the run; empty
+    /// without windows, and for combined, reloaded or transmutation-step
+    /// results.
+    pub weight_window_findings: Vec<yamc::ww_diagnose::Finding>,
     /// Why the run stopped, or `None` for GPU runs and for combined or
     /// reloaded results.
     pub stop_reason: Option<&'static str>,
@@ -987,6 +995,79 @@ impl PyTransportResults {
             .get(i)
             .ok_or_else(|| PyIndexError::new_err(format!("index {i} out of range")))?;
         Ok(PyTallyResult { inner: r.clone() })
+    }
+
+    /// Projected transport time for bins of a tally to reach a relative
+    /// error: the single figure to compare runs, windows and settings by.
+    ///
+    /// The relative error falls as 1/sqrt(N), so a bin at error ``r`` after
+    /// ``N`` histories needs ``N (r / relative_error)^2``. The time is that
+    /// many histories at this run's transport seconds per history, which
+    /// leaves out loading data and setting up, so a short trial run and a long
+    /// run of the same model project the same time (a figure of merit with
+    /// the setup in it rises with run length). It is a projection: it trusts
+    /// the error estimate, so check ``variance_of_variance`` and the
+    /// statistical checks of the bins it rests on.
+    ///
+    /// Args:
+    ///     tally: The tally, as for ``results[tally]``: a ``Tally``, its name
+    ///         or its id.
+    ///     relative_error: The target relative error, e.g. ``0.05``.
+    ///     bins: Flat indices into the tally's ``mean`` (e.g. the voxels of a
+    ///         region of a mesh tally) to judge; every bin when ``None``.
+    ///
+    /// Returns:
+    ///     A dict: ``seconds``, the projected total transport seconds for
+    ///     every selected bin to reach ``relative_error`` (``inf`` when one
+    ///     has not scored, since nothing projects its error);
+    ///     ``remaining_seconds``, how much more than this run spent;
+    ///     ``histories``, the projected total histories (``None`` when one
+    ///     has not scored); ``bin``, the selected bin needing the most, and
+    ///     its ``relative_error``; ``unscored``, the selected bins that have
+    ///     not scored; ``seconds_per_history``; and ``time_basis``,
+    ///     ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
+    ///     results that did not record their transport time.
+    ///
+    /// Raises:
+    ///     KeyError: No such tally.
+    ///     ValueError: ``relative_error`` not positive, a bin out of range, or
+    ///         results with no recorded time.
+    #[pyo3(signature = (tally, relative_error, bins=None))]
+    fn time_to_error<'py>(
+        &self,
+        py: Python<'py>,
+        tally: &Bound<'py, PyAny>,
+        relative_error: f64,
+        bins: Option<Vec<usize>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let result = self.__getitem__(tally)?.inner;
+        let projection = result
+            .histories_to_error(relative_error, bins.as_deref())
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let (secs, basis) = match self.inner.transport_secs() {
+            Some(s) => (s, "transport"),
+            None => (self.inner.elapsed_secs, "elapsed"),
+        };
+        let n = result.n_histories;
+        if n == 0 || secs.is_nan() || secs <= 0.0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "these results record no histories or no run time, so there is nothing to                  project from",
+            ));
+        }
+        let per_history = secs / n as f64;
+        let seconds = projection
+            .histories_needed
+            .map_or(f64::INFINITY, |h| h as f64 * per_history);
+        let d = PyDict::new(py);
+        d.set_item("seconds", seconds)?;
+        d.set_item("remaining_seconds", (seconds - secs).max(0.0))?;
+        d.set_item("histories", projection.histories_needed)?;
+        d.set_item("bin", projection.bin)?;
+        d.set_item("relative_error", projection.relative_error)?;
+        d.set_item("unscored", projection.unscored)?;
+        d.set_item("seconds_per_history", per_history)?;
+        d.set_item("time_basis", basis)?;
+        Ok(d)
     }
 
     /// `tally in results` -- true for either a `Tally` object that was passed
@@ -1108,6 +1189,8 @@ impl PyTransportResults {
             total_particles: self.total_particles,
             weight_window_counts: self.weight_window_counts,
             weight_window_coverage: self.weight_window_coverage.clone(),
+            weight_window_maps: self.weight_window_maps.clone(),
+            weight_window_findings: self.weight_window_findings.clone(),
             stop_reason: self.stop_reason,
         })
     }
@@ -1231,6 +1314,101 @@ impl PyTransportResults {
         }
         d.set_item("coverage", coverage)?;
         Ok(Some(d))
+    }
+
+    /// Per-voxel maps of what the weight windows did, from a run with
+    /// ``weight_window_maps=True``, or ``None`` otherwise (and for combined,
+    /// reloaded or transmutation-step results).
+    ///
+    /// A dict keyed by particle (``"neutron"``, ``"photon"``), one entry per
+    /// window. Each entry has ``shape``, ``(n_groups, nz, ny, nx)`` of the
+    /// window, ``energy_bins`` (``None`` for one group), and flat lists in
+    /// that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
+    ///
+    /// - ``checks``: collisions at which the window was checked;
+    /// - ``in_window``, ``above_window`` and ``below_window``: checks that
+    ///   found the weight inside, above (so it splits) and at or below (so it
+    ///   plays roulette) the window;
+    /// - ``split_events`` and ``split_copies``: splits, and the copies they
+    ///   made;
+    /// - ``roulette_kills`` and ``roulette_survivals``;
+    /// - ``weight_floor_events``: roulettes against ``weight_floor``;
+    /// - ``splits_cut_short``: copies the history's split budget refused;
+    /// - ``no_window``: collisions in a voxel with no window (collisions
+    ///   outside the mesh or the energy bins have no voxel, so only
+    ///   ``weight_window_stats["no_window"]`` counts them);
+    /// - ``mean_log_above``: over the checks above the window, the mean
+    ///   ``ln(w / upper)``: how many e-folds too heavy particles arrive. Up to
+    ///   about ``ln(max_split)`` is what a window falling with the flux gives;
+    ///   much more means the window falls faster than particles can follow,
+    ///   or a streaming path carries them across voxels without a check;
+    /// - ``mean_log_below``: over the checks at or below the window, the mean
+    ///   ``ln(lower / w)``: how many e-folds too light particles arrive, as
+    ///   when they scatter back from deeper, lighter voxels. Large values
+    ///   mean many particles are made only to be rouletted.
+    ///
+    /// ``windows.to_vtkhdf(path, results=results)`` writes them beside the
+    /// windows for ParaView.
+    #[getter]
+    fn weight_window_maps<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if self.weight_window_maps.is_empty() {
+            return Ok(None);
+        }
+        let out = PyDict::new(py);
+        for map in &self.weight_window_maps {
+            let entry = PyDict::new(py);
+            let [nx, ny, nz] = map.shape;
+            entry.set_item("shape", (map.n_groups, nz, ny, nx))?;
+            entry.set_item("energy_bins", map.energy_bins.clone())?;
+            for (_, name) in yamc::ww_maps::MAP_FIELDS {
+                entry.set_item(name, map.field(name).map(|f| f.to_vec()))?;
+            }
+            entry.set_item(
+                "mean_log_above",
+                map.mean_log_distance(yamc::ww_maps::Side::Above),
+            )?;
+            entry.set_item(
+                "mean_log_below",
+                map.mean_log_distance(yamc::ww_maps::Side::Below),
+            )?;
+            let particle = match map.particle {
+                yamc::track::ParticleType::Neutron => "neutron",
+                yamc::track::ParticleType::Photon => "photon",
+            };
+            out.set_item(particle, entry)?;
+        }
+        Ok(Some(out))
+    }
+
+    /// What is wrong, or worth knowing, about how the weight windows worked in
+    /// this run, as findings a person can read and a program can act on.
+    ///
+    /// Each finding is a dict:
+    ///
+    /// - ``code``: a stable name for the check, e.g. ``"split_budget"``;
+    /// - ``severity``: ``"warning"`` (the windows work against the run: the run
+    ///   printed it) or ``"info"`` (worth knowing; nothing need change);
+    /// - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
+    ///   the windows together;
+    /// - ``message`` and ``suggest``: what was found and what to change;
+    /// - ``values``: the numbers behind it, by name;
+    /// - ``bins``: the window bins it applies to, worst first, as flat indices
+    ///   into ``lower_bounds`` and the ``weight_window_maps`` arrays (at most
+    ///   1,000; empty when it applies to the windows as a whole).
+    ///
+    /// The findings of ``Model.check_weight_windows()``, made before the run,
+    /// come first. Then those from what the windows did: ``split_budget``,
+    /// ``weight_floor_roulettes``, ``windows_never_acted``,
+    /// ``no_window_collisions``, ``splits_capped`` and
+    /// ``mesh_short_of_geometry``, and, from a run with
+    /// ``weight_window_maps=True``, ``arrive_too_heavy`` and
+    /// ``arrive_too_light``, which say where. An empty list for a run without
+    /// windows, and for combined, reloaded or transmutation-step results.
+    fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.weight_window_findings
+            .iter()
+            .map(|f| finding_dict(py, f))
+            .collect()
     }
 
     /// Provenance of the run(s) behind these results: a list of dicts
@@ -1379,6 +1557,8 @@ impl PyTransportResults {
             total_particles: 0,
             weight_window_counts: None,
             weight_window_coverage: Vec::new(),
+            weight_window_maps: Vec::new(),
+            weight_window_findings: Vec::new(),
             stop_reason: None,
         })
     }
@@ -1585,6 +1765,32 @@ pub(crate) fn citations_list<'py>(
     Ok(list)
 }
 
+/// One weight-window finding as the dict ``diagnose()`` returns.
+pub(crate) fn finding_dict<'py>(
+    py: Python<'py>,
+    f: &yamc::ww_diagnose::Finding,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("code", &f.code)?;
+    d.set_item("severity", f.severity.name())?;
+    d.set_item(
+        "particle",
+        f.particle.map(|p| match p {
+            yamc::track::ParticleType::Neutron => "neutron",
+            yamc::track::ParticleType::Photon => "photon",
+        }),
+    )?;
+    d.set_item("message", &f.message)?;
+    d.set_item("suggest", &f.suggest)?;
+    let values = PyDict::new(py);
+    for (k, v) in &f.values {
+        values.set_item(k, v)?;
+    }
+    d.set_item("values", values)?;
+    d.set_item("bins", f.bins.clone())?;
+    Ok(d)
+}
+
 /// The dict of ``weight_window_stats``, from a run's window counts.
 pub(crate) fn weight_window_counts_dict<'py>(
     py: Python<'py>,
@@ -1630,6 +1836,8 @@ pub(crate) fn build_results(
         particles_per_second: model.last_particles_per_second,
         weight_window_counts: model.last_weight_window_counts,
         weight_window_coverage: model.last_weight_window_coverage.clone(),
+        weight_window_maps: model.last_weight_window_maps.clone(),
+        weight_window_findings: model.last_weight_window_findings.clone(),
         stop_reason: model.last_stop_reason.map(|r| r.name()),
         ..PyTransportResults::from(inner)
     })
@@ -1650,6 +1858,8 @@ impl From<TransportResults> for PyTransportResults {
             total_particles,
             weight_window_counts: None,
             weight_window_coverage: Vec::new(),
+            weight_window_maps: Vec::new(),
+            weight_window_findings: Vec::new(),
             stop_reason: None,
         }
     }
@@ -1678,6 +1888,8 @@ pub(crate) fn combine_inner(
         total_particles: 0,
         weight_window_counts: None,
         weight_window_coverage: Vec::new(),
+        weight_window_maps: Vec::new(),
+        weight_window_findings: Vec::new(),
         stop_reason: None,
     })
 }

@@ -33,6 +33,11 @@ pub struct RunProvenance {
     pub n_histories: u64,
     /// Wall-clock seconds of the run.
     pub elapsed_secs: f64,
+    /// Seconds of the run spent transporting particles, without loading data
+    /// or setting up: the cost per history that a longer run of the same model
+    /// would pay. `None` when reading results written before it was recorded.
+    #[serde(default)]
+    pub transport_secs: Option<f64>,
     /// Stable hash of the model's physics identity: geometry, materials,
     /// sources and physics settings plus the nuclear-data-library map;
     /// excludes seed, total_particles, verbose, diagnostics, the
@@ -115,6 +120,12 @@ pub struct TransportResults {
 }
 
 impl TransportResults {
+    /// Seconds spent transporting particles, summed over the runs behind
+    /// these results, or `None` when any run did not record it.
+    pub fn transport_secs(&self) -> Option<f64> {
+        self.runs.iter().map(|r| r.transport_secs).sum()
+    }
+
     /// Build a `TransportResults` by finalizing each tally in order.
     ///
     /// Returns `Err` if two tallies share the same name or the same id.

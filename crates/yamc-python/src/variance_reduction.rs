@@ -275,6 +275,13 @@ impl PyWeightWindowBounds {
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
     ///   edges both passes scored this particle in, which these windows'
     ///   ``energy_bins`` were merged from; ``None`` otherwise.
+    /// - ``window_relative_error``: for each window bin, flat in the order of
+    ///   ``lower_bounds``, the relative error of the extrapolated flux the
+    ///   window was built from, NaN where there is no window. The
+    ///   extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by
+    ///   about N, so a bin both passes resolved to 10% carries a window
+    ///   uncertain by about half at N = 5. ``None`` for windows saved before it
+    ///   was recorded.
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -299,7 +306,39 @@ impl PyWeightWindowBounds {
             "fine_energy_bins",
             g.report.fine_energy_bins.get(g.field).cloned().flatten(),
         )?;
+        d.set_item(
+            "window_relative_error",
+            g.report
+                .window_relative_error
+                .get(g.field)
+                .filter(|e| !e.is_empty())
+                .cloned(),
+        )?;
         Ok(Some(d))
+    }
+
+    /// Check these windows on their own, before any run: the checks of
+    /// ``Model.check_weight_windows()`` that need no source (a weight floor
+    /// above some windows, steps larger than ``max_split`` between neighbouring
+    /// voxels or energy groups, bins without a window) and, for windows
+    /// ``Model.generate_weight_windows`` returned, how the generation went: a
+    /// pass cut short before it converged (``generation_cut_short``) and
+    /// window bins whose extrapolated flux is uncertain by more than 100%
+    /// (``noisy_windows``). Returns findings, the dicts
+    /// ``TransportResults.diagnose()`` describes.
+    pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[]);
+        if let Some(g) = &self.generation {
+            findings.extend(yamc::ww_diagnose::check_generation(
+                &self.inner,
+                &g.report,
+                g.field,
+            ));
+        }
+        findings
+            .iter()
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect()
     }
 
     /// Lower window bounds, flat over (group, voxel): index

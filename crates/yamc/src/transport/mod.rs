@@ -152,6 +152,9 @@ pub(crate) struct TransportCtx<'a> {
     /// collisions. Empty when no weight windows are configured. CPU-only
     /// (the GPU dispatch refuses weight windows).
     pub(crate) weight_windows: &'a [&'a crate::variance_reduction::WeightWindowBounds],
+    /// Per-voxel counters of what each of `weight_windows` did, in the same
+    /// order, when the run keeps weight-window maps.
+    pub(crate) ww_maps: Option<&'a [crate::ww_maps::WeightWindowMapAccumulator]>,
     /// Whether `YAMC_DEBUG` first-particle tracing is enabled.
     pub(crate) debug: bool,
     /// Run-scoped cache of flattened per-(nuclide, MT) inelastic kinematics
@@ -850,6 +853,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         if particle.alive && !ctx.weight_windows.is_empty() {
                             apply_weight_window(
                                 ctx.weight_windows,
+                                ctx.ww_maps,
                                 particle,
                                 cell,
                                 rng,
@@ -969,6 +973,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     tallies: &[&Tally],
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
+    ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
     replica: Option<&replica::ReplicaContext>,
     density_factor: f64,
 ) {
@@ -1042,7 +1047,15 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     // surface path and the neutron site. Only surviving (scattered) photons are
     // windowed; CPU-only.
     if particle.alive && !weight_windows.is_empty() {
-        apply_weight_window(weight_windows, particle, cell, rng, particle_bank, tracker);
+        apply_weight_window(
+            weight_windows,
+            ww_maps,
+            particle,
+            cell,
+            rng,
+            particle_bank,
+            tracker,
+        );
     }
 }
 
@@ -1333,6 +1346,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             ctx.tallies,
                             welford_worker,
                             ctx.weight_windows,
+                            ctx.ww_maps,
                             ctx.replica,
                             1.0,
                         );
@@ -1594,6 +1608,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 ctx.tallies,
                 welford_worker,
                 ctx.weight_windows,
+                ctx.ww_maps,
                 ctx.replica,
                 density_factor,
             );
@@ -1792,23 +1807,51 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_weight_window<T: Tracker>(
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
+    ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
     particle: &mut yamc_particle::particle::Particle,
     cell: &crate::geometry::cell::Cell,
     rng: &mut FastRng,
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
-    let Some(&ww) = weight_windows
+    use crate::ww_maps::{log_distance_outside, MapField, Side};
+    let Some(index) = weight_windows
         .iter()
-        .find(|w| w.particle == particle.particle_type)
+        .position(|w| w.particle == particle.particle_type)
     else {
         return;
     };
-    let Some((lower, upper)) = ww.window(particle.position, particle.energy) else {
+    let ww = weight_windows[index];
+    // The window's map, when the run keeps one, and the bin this particle is
+    // in. A particle outside the mesh or the energy binning has no bin.
+    let map = ww_maps.and_then(|maps| maps.get(index));
+    let bin = ww.locate(particle.position, particle.energy);
+    let Some((lower, upper)) = bin.and_then(|b| ww.bounds_at(b)) else {
         particle_bank.record_ww_no_window();
+        if let (Some(map), Some(bin)) = (map, bin) {
+            map.add(MapField::NoWindow, bin, 1);
+        }
         return;
     };
+    // `bounds_at` returned a window, so the bin is known.
+    let bin = bin.unwrap_or_default();
     let w = particle.weight;
+    if let Some(map) = map {
+        map.add(MapField::Checks, bin, 1);
+        // The weight floor plays before the window, so only a weight above
+        // it reaches the window's split or roulette.
+        if let Some((side, efolds)) = (w >= ww.weight_floor)
+            .then(|| log_distance_outside(w, lower, upper))
+            .flatten()
+        {
+            let field = match side {
+                Side::Above => MapField::AboveWindow,
+                Side::Below => MapField::BelowWindow,
+            };
+            map.add(field, bin, 1);
+            map.add_log_distance(bin, side, efolds);
+        }
+    }
     // Absolute weight floor: a roulette with the floor as the survival weight,
     // so the weight is kept in expectation. Killing outright here used to bias
     // low every tally such particles would have reached, whenever a floor
@@ -1817,6 +1860,9 @@ pub(crate) fn apply_weight_window<T: Tracker>(
         let xi: f64 = rng.random();
         let survived = weight_cutoff_roulette(w, ww.weight_floor, xi);
         particle_bank.record_ww_floor_roulette(survived.is_some());
+        if let Some(map) = map {
+            map.add(MapField::WeightFloorEvents, bin, 1);
+        }
         match survived {
             Some(surviving_weight) => particle.weight = surviving_weight,
             None => {
@@ -1862,6 +1908,13 @@ pub(crate) fn apply_weight_window<T: Tracker>(
             (n_target - n) as usize,
             needed > ww.max_split as f64,
         );
+        if let Some(map) = map {
+            if n >= 2 {
+                map.add(MapField::SplitEvents, bin, 1);
+                map.add(MapField::SplitCopies, bin, n - 1);
+            }
+            map.add(MapField::SplitsCutShort, bin, n_target - n);
+        }
     } else if w <= lower {
         // Roulette toward survival_factor * lower, clamped so a very
         // low-weight particle is boosted by at most max_split in one event.
@@ -1871,6 +1924,9 @@ pub(crate) fn apply_weight_window<T: Tracker>(
             Some(surviving_weight) => {
                 particle.weight = surviving_weight;
                 particle_bank.record_ww_roulette(true);
+                if let Some(map) = map {
+                    map.add(MapField::RouletteSurvivals, bin, 1);
+                }
             }
             None => {
                 tracker.record_termination(
@@ -1884,11 +1940,17 @@ pub(crate) fn apply_weight_window<T: Tracker>(
                 particle.alive = false;
                 particle.weight = 0.0;
                 particle_bank.record_ww_roulette(false);
+                if let Some(map) = map {
+                    map.add(MapField::RouletteKills, bin, 1);
+                }
             }
         }
     } else {
         // lower < w <= upper: the particle is in its window.
         particle_bank.record_ww_in_window();
+        if let Some(map) = map {
+            map.add(MapField::InWindow, bin, 1);
+        }
     }
 }
 
@@ -2536,6 +2598,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             if particle.alive && !ctx.weight_windows.is_empty() {
                 apply_weight_window(
                     ctx.weight_windows,
+                    ctx.ww_maps,
                     particle,
                     cell,
                     rng,
@@ -3278,7 +3341,7 @@ mod tests {
         let mut hit = |weight: f64, position: [f64; 3], bank: &mut ParticleBank| {
             let mut p = Particle::new(position, [1.0, 0.0, 0.0], 1.0e6);
             p.weight = weight;
-            apply_weight_window(&windows, &mut p, &cell, &mut rng, bank, &mut tracker);
+            apply_weight_window(&windows, None, &mut p, &cell, &mut rng, bank, &mut tracker);
             p
         };
         let inside = [5.0, 5.0, 5.0];

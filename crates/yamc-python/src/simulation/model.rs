@@ -391,6 +391,8 @@ impl PyModel {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
+            last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -989,6 +991,7 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
         let result = py.detach(|| {
             self.inner
@@ -1020,16 +1023,35 @@ impl PyModel {
         }
     }
 
-    /// Problems with the model's weight windows that show before any transport,
-    /// as the messages a run prints as warnings: windows that sit more than ten
-    /// times below or above the source weight where most source particles are
-    /// born, energy bins that miss most source particles, and a weight floor
-    /// above some lower bounds. An empty list when there is nothing to say;
-    /// ``ValueError`` when a run would refuse the model.
-    pub fn weight_window_warnings(&self) -> PyResult<Vec<String>> {
-        self.inner
-            .weight_window_warnings()
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+    /// Check the model's weight windows without transporting anything.
+    ///
+    /// Returns findings, the same dicts as ``TransportResults.diagnose()``
+    /// (see there for the keys). Against 1,000 source particles: windows more
+    /// than ten times below or above the source weight where most source
+    /// particles are born (``windows_below_source_weight``,
+    /// ``windows_above_source_weight``) and energy bins that miss most of them
+    /// (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+    /// windows alone: a weight floor above some lower bounds
+    /// (``weight_floor_above_windows``), neighbouring voxels whose windows
+    /// differ by more than ``max_split`` (``steep_neighbours``), the same
+    /// between neighbouring energy groups (``steep_groups``), and bins without
+    /// a window (``missing_windows``). A run prints the ``"warning"`` ones.
+    /// An empty list when there is nothing to say.
+    ///
+    /// Raises:
+    ///     ValueError: A run would refuse the model.
+    pub fn check_weight_windows<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        let findings = self
+            .inner
+            .check_weight_windows()
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        findings
+            .iter()
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect()
     }
 
     /// Estimate the auto DeGVR density-reduction factor N and the optical depth
@@ -1238,6 +1260,12 @@ impl PyModel {
     ///         refused with the reason:
     ///         ``compute='gpu'``, overlay tallies,
     ///         mesh tallies and per-nuclide tally bins.
+    ///     weight_window_maps: Keep per-voxel maps of what the weight windows
+    ///         did, read back from ``results.weight_window_maps`` and written
+    ///         beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+    ///         About 100 bytes per window bin (energy group times voxel)
+    ///         and about 12% more transport time, so off by default. Ignored
+    ///         without weight windows; CPU only.
     ///         ``model.data_uncertainty_coverage()`` lists what the evaluations
     ///         cover. Default ``None``.
     ///
@@ -1266,7 +1294,7 @@ impl PyModel {
     ///     >>> results = model.simulate_transport(total_particles=1_000_000, compute=adapters[0])
     ///     >>> # no particle cap: run for about 5 minutes, take whatever converged:
     ///     >>> results = model.simulate_transport(max_runtime=(5, "min"))
-    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None))]
+    #[pyo3(signature = (total_particles=None, seed=1, threads=None, capture_tracks=None, compute="cpu", max_runtime=None, data_uncertainty=None, convergence=None, weight_window_maps=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_transport(
         &mut self,
@@ -1278,6 +1306,7 @@ impl PyModel {
         max_runtime: Option<pyo3::Py<pyo3::types::PyAny>>,
         data_uncertainty: Option<yani_python::data_uncertainty::PyDataUncertainty>,
         convergence: Option<&str>,
+        weight_window_maps: bool,
         py: Python,
     ) -> PyResult<crate::simulation::PyTransportResults> {
         // `total_particles=0` is an error (0 is not "unlimited"; use `None`).
@@ -1335,7 +1364,13 @@ impl PyModel {
                 .map(|d| transport_data_uncertainty(&d.inner, d.sources_given, d.convergence_given))
                 .transpose()?,
             convergence,
+            weight_window_maps,
         };
+        if weight_window_maps && compute != "cpu" {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "weight_window_maps is CPU only: the GPU applies no weight windows.",
+            ));
+        }
         self.check_mesh_boundary(py)?;
         if compute == "cpu" {
             self.warn_if_max_steps_ignored(py, "simulate_transport(compute='cpu')")?;
@@ -2043,6 +2078,7 @@ impl PyModel {
             max_runtime: max_runtime_secs,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         };
         // Unpack the PulseSchedule into the (timesteps, source_rates) the core
         // transmutation driver expects. Done while the GIL is held, before

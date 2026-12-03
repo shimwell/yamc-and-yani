@@ -189,6 +189,26 @@ the generation time went to. Each pass also has ``weight_window_stats``, as on
 ``TransportResults``: ``None`` for the fiducial pass, which runs without
 windows, and what the fiducial windows did for the asymptotic pass.
 
+Converged on average is not converged everywhere. ``window_relative_error``
+gives, for every window bin in the order of ``lower_bounds``, how uncertain
+the extrapolated flux behind that window is (NaN where there is no window).
+The extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by about
+N, so a voxel both passes resolved to 10% carries a window uncertain by about
+half at N = 5, and a voxel they barely reached carries one that is mostly
+noise. ``windows.to_vtkhdf(...)`` writes it beside the bounds, and
+``windows.diagnose()`` checks the windows on their own, before any run:
+
+<!-- doctest: skip -->
+```python
+for f in windows.diagnose():
+    print(f["code"], f["message"])  # e.g. noisy_windows, generation_cut_short, steep_neighbours
+```
+
+It reports a pass that stopped on its budget before converging
+(``generation_cut_short``), window bins uncertain by more than 100%
+(``noisy_windows``, worst first in ``bins``), and the checks of
+``model.check_weight_windows()`` that need no source.
+
 ## Saving windows
 
 Generation is the expensive part, so windows can be saved and loaded in
@@ -251,7 +271,11 @@ when the windows are built. A run then warns, before transporting anything,
 when the windows where most source particles are born sit more than ten times
 below or above the source weight, when the energy bins miss most source
 particles, or when ``weight_floor`` is above some lower bounds.
-``model.weight_window_warnings()`` returns the same messages without running.
+``model.check_weight_windows()`` makes the same checks without running, and
+more: neighbouring voxels, or neighbouring energy groups, whose windows differ
+by more than ``max_split``, and bins without a window. It returns findings, the
+dicts ``results.diagnose()`` returns (below); the run prints the ones whose
+``severity`` is ``"warning"``.
 
 ## What the windows did
 
@@ -304,11 +328,89 @@ Three things also print a warning, whatever the ``verbose`` setting:
 
 The split budget is not a setting: the warnings point at the windows instead.
 
+### Where the windows acted
+
+The counts above say whether the windows acted, not where. A run with
+``weight_window_maps=True`` keeps the same outcomes for every energy group and
+voxel of each window's mesh:
+
+<!-- doctest: skip -->
+```python
+import numpy as np
+
+results = model.simulate_transport(total_particles=100_000, weight_window_maps=True)
+maps = results.weight_window_maps  # None for a run without weight_window_maps=True
+assert maps is not None
+m = maps["neutron"]
+shape = m["shape"]  # (n_groups, nz, ny, nx), the order of lower_bounds
+splits = np.reshape(m["split_copies"], shape)
+too_heavy = np.reshape(m["mean_log_above"], shape)
+windows.to_vtkhdf("windows.vtkhdf", results=results)  # bounds and maps, for ParaView
+```
+
+Each entry has ``checks``, ``in_window``, ``above_window`` and
+``below_window`` (the checks that found the weight inside, above and at or
+below its window), ``split_events``, ``split_copies``, ``roulette_kills``,
+``roulette_survivals``, ``weight_floor_events``, ``splits_cut_short`` and
+``no_window``, plus two measures of how well the windows fit the particles
+that reach them:
+
+- ``mean_log_above``: how many e-folds too heavy particles arrive, over the
+  checks above the window. Up to about ``ln(max_split)`` (2.3 for the default
+  10) is what windows falling with the flux give. Much more means the windows
+  fall faster than particles can follow, or particles stream across voxels
+  without a collision to check them.
+- ``mean_log_below``: how many e-folds too light particles arrive, over the
+  checks at or below the window, typically particles scattering back from
+  deeper voxels. Large values mean particles split on the way in only to be
+  rouletted on the way back.
+
+Maps hold about 100 bytes per bin (energy group times voxel), 100 MB for a million
+bins, and on a 3,300-voxel concrete shield they slowed transport by about
+12%, so they are off by default. They cost no extra particles, and the means
+do not change.
+
+### Findings: what to change
+
+``results.diagnose()`` turns all of the above into findings, each a dict a
+person can read and a program can act on, with no English to parse:
+
+<!-- doctest: skip -->
+```python
+for f in results.diagnose():
+    print(f["severity"], f["code"], f["values"])
+    print("  ", f["message"], f["suggest"])
+    worst_bins = f["bins"]  # flat window bins, worst first: index lower_bounds or the maps
+```
+
+``code`` names the check, ``severity`` is ``"warning"`` (the windows work
+against the run, and the run printed it) or ``"info"``, ``particle`` says whose
+windows, ``values`` holds the numbers behind it and ``bins`` the window bins it
+applies to. The findings of ``model.check_weight_windows()``, made before the
+run, come first, then those from what the windows did:
+
+| ``code`` | Found | Usual change |
+|---|---|---|
+| ``windows_below_source_weight``, ``windows_above_source_weight`` | windows where the source is born sit more than tenfold from the source weight | scale the windows so the source weight falls in the window at the source |
+| ``energy_bins_above_source``, ``energy_bins_below_source`` | the energy bins miss most source particles | extend the energy bins |
+| ``weight_floor_above_windows``, ``weight_floor_roulettes`` | ``weight_floor`` above some windows | lower ``weight_floor`` |
+| ``steep_neighbours`` | neighbouring voxels whose windows differ by more than ``max_split`` | a finer window mesh there, or a longer generation if the steps are noise |
+| ``steep_groups`` | neighbouring energy groups whose windows differ by more than ``max_split`` in a voxel | expected deep in a shield; fewer groups if the maps show heavy splitting there |
+| ``missing_windows``, ``no_window_collisions``, ``windows_never_acted`` | bins, or collisions, with no window | a longer generation, or a mesh and energy bins over where particles go |
+| ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
+| ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |
+| ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
+| ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, windows checked between collisions |
+| ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
+
+The last two come only from a run with ``weight_window_maps=True``, and a
+run without maps points at them in its ``suggest``.
+
 ## Judging windows
 
 Windows change only the variance and the cost, never the mean. A run with windows that disagrees with an analog run by more than its statistics is a bug, so report it. Everything else comes down to whether the windows put particles where the tally needs them, at a cost worth paying. Read the diagnostics in this order.
 
-**Before the run.** ``model.weight_window_warnings()`` lists windows that cannot work: windows far above or below the source weight, energy bins that miss the source, and a ``weight_floor`` above some windows. ``windows.window(position, energy)`` gives the window at any point, and ``windows.to_vtkhdf(...)`` shows the whole map in ParaView next to the geometry. A voxel without a window (a negative lower bound, NaN in the file) leaves particles there analog.
+**Before the run.** ``model.check_weight_windows()`` lists windows that cannot work, or will work badly: windows far above or below the source weight, energy bins that miss the source, a ``weight_floor`` above some windows, steps between neighbouring windows larger than ``max_split``, and bins with no window. ``windows.window(position, energy)`` gives the window at any point, and ``windows.to_vtkhdf(...)`` shows the whole map in ParaView next to the geometry. A voxel without a window (a negative lower bound, NaN in the file) leaves particles there analog.
 
 **After generation.** ``windows.generation`` says whether each DeGVR pass converged. If a pass stopped on ``"total_particles"`` or ``"max_runtime"`` with ``bin_relative_error`` above the target, it built the windows from a field that had not converged, and the deep voxels it never reached have no window. Run generation longer before judging the windows.
 
@@ -323,7 +425,17 @@ Windows change only the variance and the cost, never the mean. A run with window
 | ``particles`` per history far above analog with no gain at depth | windows splitting where the tally does not need it | windows built for this tally's region |
 | ``coverage`` fraction below 1 | the window mesh stops short of the geometry, so particles outside it run analog | a window mesh over the whole geometry |
 
-**Is it worth it?** Compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
+**Is it worth it?** ``results.time_to_error(tally, 0.05, bins=...)`` projects
+the transport time for the chosen bins (for example the voxels of the region
+you care about) to reach a 5% relative error, from the 1/sqrt(N) fall of each
+bin's error and this run's transport time per history. It leaves out loading
+data and setting up, so a short trial run projects the same time as a long
+one, and it is the one number to compare windows, meshes and settings by: the
+smaller, the better. Add the generation's ``transport_time`` (above) to
+compare the whole cost. It returns ``inf`` while a chosen bin has not scored.
+It trusts the error estimates, so check the bins' ``variance_of_variance`` too.
+
+Otherwise, compare the per-bin ``relative_error`` and ``figure_of_merit`` in the region you care about, not the ``aggregate_figure_of_merit``, which the bins near the source dominate. The tally's ``worst_bin`` names the voxel projected to need the most histories, and a per-bin ``variance_of_variance`` above 0.10 marks voxels whose error is itself unreliable. The figure of merit drifts with run length, because each run has a fixed overhead: in a test model it rose about four times from 10,000 to a million histories. So compare runs of similar length, on the same machine.
 
 ## Photon sources
 

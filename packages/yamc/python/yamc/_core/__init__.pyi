@@ -3627,14 +3627,25 @@ class Model:
             ``variance_reduction=[ww]``; pass a returned list straight through as
             ``variance_reduction=windows``.
         """
-    def weight_window_warnings(self) -> builtins.list[builtins.str]:
+    def check_weight_windows(self) -> builtins.list[dict]:
         r"""
-        Problems with the model's weight windows that show before any transport,
-        as the messages a run prints as warnings: windows that sit more than ten
-        times below or above the source weight where most source particles are
-        born, energy bins that miss most source particles, and a weight floor
-        above some lower bounds. An empty list when there is nothing to say;
-        ``ValueError`` when a run would refuse the model.
+        Check the model's weight windows without transporting anything.
+        
+        Returns findings, the same dicts as ``TransportResults.diagnose()``
+        (see there for the keys). Against 1,000 source particles: windows more
+        than ten times below or above the source weight where most source
+        particles are born (``windows_below_source_weight``,
+        ``windows_above_source_weight``) and energy bins that miss most of them
+        (``energy_bins_above_source``, ``energy_bins_below_source``). From the
+        windows alone: a weight floor above some lower bounds
+        (``weight_floor_above_windows``), neighbouring voxels whose windows
+        differ by more than ``max_split`` (``steep_neighbours``), the same
+        between neighbouring energy groups (``steep_groups``), and bins without
+        a window (``missing_windows``). A run prints the ``"warning"`` ones.
+        An empty list when there is nothing to say.
+        
+        Raises:
+            ValueError: A run would refuse the model.
         """
     def estimate_density_reduction(self, generator: WeightWindowGeneratorDeGVR) -> tuple[builtins.float, builtins.float]:
         r"""
@@ -3684,7 +3695,7 @@ class Model:
         Examples:
             >>> model = yamc.Model.from_json("blanket_v3.json")
         """
-    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None) -> TransportResults:
+    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False) -> TransportResults:
         r"""
         Run the Monte Carlo simulation.
         
@@ -3797,6 +3808,12 @@ class Model:
                 refused with the reason:
                 ``compute='gpu'``, overlay tallies,
                 mesh tallies and per-nuclide tally bins.
+            weight_window_maps: Keep per-voxel maps of what the weight windows
+                did, read back from ``results.weight_window_maps`` and written
+                beside the windows by ``windows.to_vtkhdf(path, results=...)``.
+                About 100 bytes per window bin (energy group times voxel)
+                and about 12% more transport time, so off by default. Ignored
+                without weight windows; CPU only.
                 ``model.data_uncertainty_coverage()`` lists what the evaluations
                 cover. Default ``None``.
         
@@ -8568,6 +8585,43 @@ class TransportResults:
           not fill its box.
         """
     @property
+    def weight_window_maps(self) -> typing.Optional[dict]:
+        r"""
+        Per-voxel maps of what the weight windows did, from a run with
+        ``weight_window_maps=True``, or ``None`` otherwise (and for combined,
+        reloaded or transmutation-step results).
+        
+        A dict keyed by particle (``"neutron"``, ``"photon"``), one entry per
+        window. Each entry has ``shape``, ``(n_groups, nz, ny, nx)`` of the
+        window, ``energy_bins`` (``None`` for one group), and flat lists in
+        that shape's order (``numpy.reshape(entry[key], entry["shape"])``):
+        
+        - ``checks``: collisions at which the window was checked;
+        - ``in_window``, ``above_window`` and ``below_window``: checks that
+          found the weight inside, above (so it splits) and at or below (so it
+          plays roulette) the window;
+        - ``split_events`` and ``split_copies``: splits, and the copies they
+          made;
+        - ``roulette_kills`` and ``roulette_survivals``;
+        - ``weight_floor_events``: roulettes against ``weight_floor``;
+        - ``splits_cut_short``: copies the history's split budget refused;
+        - ``no_window``: collisions in a voxel with no window (collisions
+          outside the mesh or the energy bins have no voxel, so only
+          ``weight_window_stats["no_window"]`` counts them);
+        - ``mean_log_above``: over the checks above the window, the mean
+          ``ln(w / upper)``: how many e-folds too heavy particles arrive. Up to
+          about ``ln(max_split)`` is what a window falling with the flux gives;
+          much more means the window falls faster than particles can follow,
+          or a streaming path carries them across voxels without a check;
+        - ``mean_log_below``: over the checks at or below the window, the mean
+          ``ln(lower / w)``: how many e-folds too light particles arrive, as
+          when they scatter back from deeper, lighter voxels. Large values
+          mean many particles are made only to be rouletted.
+        
+        ``windows.to_vtkhdf(path, results=results)`` writes them beside the
+        windows for ParaView.
+        """
+    @property
     def runs(self) -> list:
         r"""
         Provenance of the run(s) behind these results: a list of dicts
@@ -8609,6 +8663,44 @@ class TransportResults:
     def __getitem__(self, key: typing.Any) -> TallyResult:
         r"""
         `results[tally]` / `results["name"]` / `results[id]`.
+        """
+    def time_to_error(self, tally: typing.Any, relative_error: builtins.float, bins: typing.Optional[typing.Sequence[builtins.int]] = None) -> dict:
+        r"""
+        Projected transport time for bins of a tally to reach a relative
+        error: the single figure to compare runs, windows and settings by.
+        
+        The relative error falls as 1/sqrt(N), so a bin at error ``r`` after
+        ``N`` histories needs ``N (r / relative_error)^2``. The time is that
+        many histories at this run's transport seconds per history, which
+        leaves out loading data and setting up, so a short trial run and a long
+        run of the same model project the same time (a figure of merit with
+        the setup in it rises with run length). It is a projection: it trusts
+        the error estimate, so check ``variance_of_variance`` and the
+        statistical checks of the bins it rests on.
+        
+        Args:
+            tally: The tally, as for ``results[tally]``: a ``Tally``, its name
+                or its id.
+            relative_error: The target relative error, e.g. ``0.05``.
+            bins: Flat indices into the tally's ``mean`` (e.g. the voxels of a
+                region of a mesh tally) to judge; every bin when ``None``.
+        
+        Returns:
+            A dict: ``seconds``, the projected total transport seconds for
+            every selected bin to reach ``relative_error`` (``inf`` when one
+            has not scored, since nothing projects its error);
+            ``remaining_seconds``, how much more than this run spent;
+            ``histories``, the projected total histories (``None`` when one
+            has not scored); ``bin``, the selected bin needing the most, and
+            its ``relative_error``; ``unscored``, the selected bins that have
+            not scored; ``seconds_per_history``; and ``time_basis``,
+            ``"transport"``, or ``"elapsed"`` (the whole run's wall time) for
+            results that did not record their transport time.
+        
+        Raises:
+            KeyError: No such tally.
+            ValueError: ``relative_error`` not positive, a bin out of range, or
+                results with no recorded time.
         """
     def __contains__(self, key: typing.Any) -> builtins.bool:
         r"""
@@ -8654,6 +8746,33 @@ class TransportResults:
             >>> per_second = results.with_source_strength(5e15)
             >>> per_pulse = results.with_source_strength(1e19, per="pulse")
             >>> per_second[heating].to("W/cm3").mean
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        What is wrong, or worth knowing, about how the weight windows worked in
+        this run, as findings a person can read and a program can act on.
+        
+        Each finding is a dict:
+        
+        - ``code``: a stable name for the check, e.g. ``"split_budget"``;
+        - ``severity``: ``"warning"`` (the windows work against the run: the run
+          printed it) or ``"info"`` (worth knowing; nothing need change);
+        - ``particle``: ``"neutron"``, ``"photon"`` or ``None`` when it is about
+          the windows together;
+        - ``message`` and ``suggest``: what was found and what to change;
+        - ``values``: the numbers behind it, by name;
+        - ``bins``: the window bins it applies to, worst first, as flat indices
+          into ``lower_bounds`` and the ``weight_window_maps`` arrays (at most
+          1,000; empty when it applies to the windows as a whole).
+        
+        The findings of ``Model.check_weight_windows()``, made before the run,
+        come first. Then those from what the windows did: ``split_budget``,
+        ``weight_floor_roulettes``, ``windows_never_acted``,
+        ``no_window_collisions``, ``splits_capped`` and
+        ``mesh_short_of_geometry``, and, from a run with
+        ``weight_window_maps=True``, ``arrive_too_heavy`` and
+        ``arrive_too_light``, which say where. An empty list for a run without
+        windows, and for combined, reloaded or transmutation-step results.
         """
     def combine(self, *others: typing.Any) -> TransportResults:
         r"""
@@ -8861,6 +8980,13 @@ class WeightWindowBounds:
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
           edges both passes scored this particle in, which these windows'
           ``energy_bins`` were merged from; ``None`` otherwise.
+        - ``window_relative_error``: for each window bin, flat in the order of
+          ``lower_bounds``, the relative error of the extrapolated flux the
+          window was built from, NaN where there is no window. The
+          extrapolation ``F (H / F)^(N - 1)`` multiplies the passes' errors by
+          about N, so a bin both passes resolved to 10% carries a window
+          uncertain by about half at N = 5. ``None`` for windows saved before it
+          was recorded.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -8912,6 +9038,18 @@ class WeightWindowBounds:
         energies.
         """
     def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38) -> WeightWindowBounds: ...
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check these windows on their own, before any run: the checks of
+        ``Model.check_weight_windows()`` that need no source (a weight floor
+        above some windows, steps larger than ``max_split`` between neighbouring
+        voxels or energy groups, bins without a window) and, for windows
+        ``Model.generate_weight_windows`` returned, how the generation went: a
+        pass cut short before it converged (``generation_cut_short``) and
+        window bins whose extrapolated flux is uncertain by more than 100%
+        (``noisy_windows``). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes.
+        """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
         The window a particle at ``position`` with ``energy`` gets, as
@@ -8944,8 +9082,8 @@ class WeightWindowBounds:
                 ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. Requires h5py (pip install yamc[viz])."""
+    def to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
+        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel. Requires h5py (pip install yamc[viz])."""
 
 @typing.final
 class WeightWindowGeneratorDeGVR:

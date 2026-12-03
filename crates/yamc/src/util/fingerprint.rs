@@ -151,6 +151,7 @@ impl Model {
             seed,
             n_histories: self.tallies.first().map_or(0, |t| t.get_n_histories()),
             elapsed_secs,
+            transport_secs: self.last_transport_secs,
             fingerprint: self.fingerprint()?,
             data_libraries: self.data_libraries(),
             data_releases: self.data_releases(),

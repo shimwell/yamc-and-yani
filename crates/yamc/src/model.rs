@@ -359,6 +359,10 @@ pub struct TransportSettings {
     /// convergence targets) ends. Ignored when any of those is set.
     /// Default: [`yamc_tallies::ConvergenceLevel::Standard`].
     pub convergence: yamc_tallies::ConvergenceLevel,
+    /// Keep per-voxel maps of what the weight windows did (see
+    /// [`crate::ww_maps`]), read back from [`Model::last_weight_window_maps`].
+    /// Ignored without weight windows. Default: false.
+    pub weight_window_maps: bool,
 }
 
 /// Nuclear-data uncertainty for one transport run.
@@ -384,6 +388,7 @@ impl Default for TransportSettings {
             max_runtime: None,
             data_uncertainty: None,
             convergence: Default::default(),
+            weight_window_maps: false,
         }
     }
 }
@@ -489,6 +494,16 @@ pub struct Model {
     /// How much of the geometry each weight window of the last run covered.
     #[serde(skip)]
     pub last_weight_window_coverage: Vec<crate::variance_reduction::WindowCoverage>,
+    /// Per-voxel maps of what each weight window did in the last run, in the
+    /// order of [`Model::weight_windows`]; empty unless the run asked for them
+    /// with [`TransportSettings::weight_window_maps`].
+    #[serde(skip)]
+    pub last_weight_window_maps: Vec<crate::ww_maps::WeightWindowMap>,
+    /// What the checks of the weight windows found in the last run, before
+    /// transport and after it (see [`crate::ww_diagnose`]); empty without
+    /// windows.
+    #[serde(skip)]
+    pub last_weight_window_findings: Vec<crate::ww_diagnose::Finding>,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -745,6 +760,8 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
+            last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -779,6 +796,8 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            last_weight_window_maps: Vec::new(),
+            last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -918,30 +937,27 @@ impl Model {
             .collect()
     }
 
-    /// Problems with the weight windows that show before any transport, one
-    /// message each, from 1,000 source particles sampled on a stream of their
-    /// own (the transport's streams are untouched): windows that sit far below
-    /// or above the source weight where most source particles are born, energy
-    /// bins that miss most source particles, and a weight floor above some
-    /// lower bounds. Empty when there are no windows or nothing to say; `Err`
-    /// with the message a run would refuse the model with.
-    pub fn weight_window_warnings(&self) -> Result<Vec<String>, String> {
+    /// Checks of the weight windows that need no transport, as findings (see
+    /// [`crate::ww_diagnose`]): against 1,000 source particles sampled on a
+    /// stream of their own (the transport's streams are untouched), windows far
+    /// below or above the source weight where most source particles are born and
+    /// energy bins that miss most source particles; and from the windows alone,
+    /// a weight floor above some lower bounds, neighbouring voxels or energy
+    /// groups whose windows differ by more than `max_split`, and bins without a
+    /// window. Empty when there are no windows or nothing to say; `Err` with the
+    /// message a run would refuse the model with.
+    pub fn check_weight_windows(&self) -> Result<Vec<crate::ww_diagnose::Finding>, String> {
         if self.weight_windows().is_empty() {
             return Ok(Vec::new());
         }
         // Sampling a source that a run would refuse spins, then panics.
         self.validate_variance_reduction()?;
         self.validate_source_domains()?;
-        Ok(self.checked_window_warnings())
+        Ok(self.checked_window_findings())
     }
 
-    /// [`Self::weight_window_warnings`] for a model a run has already validated.
-    fn checked_window_warnings(&self) -> Vec<String> {
-        // The default max_split: one split makes at most max_split copies and
-        // one roulette raises a weight at most max_split-fold, so a source
-        // particle further than this from its window is still outside it after
-        // its first collision.
-        const FAR: f64 = 10.0;
+    /// [`Self::check_weight_windows`] for a model a run has already validated.
+    fn checked_window_findings(&self) -> Vec<crate::ww_diagnose::Finding> {
         let windows = self.weight_windows();
         if windows.is_empty() {
             return Vec::new();
@@ -952,88 +968,7 @@ impl Model {
             let mut rng = FastRng::new(0x5EED_3636);
             (0..1000).map(|_| self.sample_source(&mut rng)).collect()
         };
-        let median = |mut v: Vec<f64>| {
-            v.sort_by(f64::total_cmp);
-            v[v.len() / 2]
-        };
-        let mut out = Vec::new();
-        for ww in windows {
-            let kind = format!("{:?}", ww.particle).to_lowercase();
-            let lowest = ww
-                .lower_bounds
-                .iter()
-                .copied()
-                .filter(|&l| l > 0.0)
-                .reduce(f64::min);
-            if let Some(lowest) = lowest.filter(|&l| ww.weight_floor > l) {
-                out.push(format!(
-                    "weight_floor {:.3e} is above the lowest lower bound of the {kind} windows \
-                     ({lowest:.3e}), so below it the floor overrides them. Set weight_floor below \
-                     every lower bound.",
-                    ww.weight_floor
-                ));
-            }
-            let born: Vec<_> = births
-                .iter()
-                .filter(|p| p.particle_type == ww.particle)
-                .collect();
-            if born.is_empty() {
-                continue;
-            }
-            if let Some(bins) = ww.energy_bins.as_ref() {
-                let share = |n: usize| 100.0 * n as f64 / born.len() as f64;
-                if let Some(&bottom) = bins.first() {
-                    let below = born.iter().filter(|p| p.energy < bottom).count();
-                    if 2 * below > born.len() {
-                        out.push(format!(
-                            "the {kind} windows' energy bins start at {bottom:.4e} eV, above the \
-                             energy of {:.0}% of the source particles, which have no window, and \
-                             slowing down never gives them one.",
-                            share(below)
-                        ));
-                    }
-                }
-                if let Some(&top) = bins.last() {
-                    let above = born.iter().filter(|p| p.energy > top).count();
-                    if 2 * above > born.len() {
-                        out.push(format!(
-                            "the {kind} windows' energy bins end at {top:.4e} eV, below the energy \
-                             of {:.0}% of the source particles, which have no window until they \
-                             fall below it.",
-                            share(above)
-                        ));
-                    }
-                }
-            }
-            let (above_upper, below_lower): (Vec<f64>, Vec<f64>) = born
-                .iter()
-                .filter_map(|p| {
-                    ww.window(p.position, p.energy)
-                        .map(|(lower, upper)| (p.weight / upper, lower / p.weight))
-                })
-                .unzip();
-            if above_upper.is_empty() {
-                continue;
-            }
-            let (high, low) = (median(above_upper), median(below_lower));
-            if high > FAR {
-                out.push(format!(
-                    "the {kind} windows where most source particles are born sit {high:.0} times \
-                     below the source weight, so each is split that many times at its first \
-                     collisions. Windows are usually scaled so the source weight falls in the \
-                     window at the source."
-                ));
-            }
-            if low > FAR {
-                out.push(format!(
-                    "the {kind} windows where most source particles are born sit {low:.0} times \
-                     above the source weight, so most are lost to roulette at their first \
-                     collision. Windows are usually scaled so the source weight falls in the \
-                     window at the source."
-                ));
-            }
-        }
-        out
+        crate::ww_diagnose::check_windows(&windows, &births)
     }
 
     /// Sample a particle from the source(s), selecting by strength weight.
@@ -1767,6 +1702,7 @@ impl Model {
         // differ in the real problem). A bin takes part only where both passes
         // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
+        let mut window_relative_error = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
             let expected = fine[i].n_groups() * nv;
@@ -1777,6 +1713,13 @@ impl Model {
                 ));
             }
             let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
+            let mut g_error =
+                crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
+                    &g,
+                    &fiducial.tallies[i].get_rel_error(),
+                    &asymptotic.tallies[i].get_rel_error(),
+                    n,
+                );
             let field = if generator.auto_energy_groups {
                 let bins = fine[i].energy_bins.clone().unwrap_or_default();
                 let relative_error: Vec<f64> = fiducial.tallies[i]
@@ -1786,12 +1729,21 @@ impl Model {
                     .map(|(&a, b)| a.max(b))
                     .collect();
                 let merged = fine[i].merge_energy_groups(&bins, &g, &relative_error);
+                g_error = fine[i].collapse_relative_errors(&bins, &g, &g_error, &merged);
                 g = fine[i].collapse_groups(&bins, &g, &merged);
                 fine[i].with_energy_bins(Some(merged))
             } else {
                 fine[i].clone()
             };
-            windows.push(field.build_bounds(&g, particle));
+            let built = field.build_bounds(&g, particle);
+            // A bin without a window has no error to speak of.
+            for (e, &l) in g_error.iter_mut().zip(&built.lower_bounds) {
+                if l < 0.0 {
+                    *e = f64::NAN;
+                }
+            }
+            windows.push(built);
+            window_relative_error.push(g_error);
         }
         let report = DeGVRReport {
             density_reduction: n,
@@ -1803,6 +1755,7 @@ impl Model {
             } else {
                 Vec::new()
             },
+            window_relative_error,
         };
         Ok((windows, report))
     }
@@ -2442,6 +2395,8 @@ impl Model {
         // A run that fails must not leave the previous run's counts behind.
         self.last_weight_window_counts = None;
         self.last_weight_window_coverage.clear();
+        self.last_weight_window_maps.clear();
+        self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         let (mut capture_out, replay, mut replay_out, cell_source) = match staged {
             None => (None, None, None, None),
@@ -2953,6 +2908,20 @@ impl Model {
         // How much of the geometry each weight window covers, kept for the
         // results once the run's borrow of the windows ends.
         let window_coverage;
+        // What the checks before transport found about the windows; the run's
+        // own findings join them after transport.
+        let mut window_findings: Vec<crate::ww_diagnose::Finding> = Vec::new();
+        // Per-voxel counters of what each window does, when the run asked for
+        // them; read back into `last_weight_window_maps` after transport.
+        let ww_map_accumulators: Vec<crate::ww_maps::WeightWindowMapAccumulator> =
+            if settings.weight_window_maps {
+                self.weight_windows()
+                    .iter()
+                    .map(|w| crate::ww_maps::WeightWindowMapAccumulator::new(w))
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         {
             // Progress reporting is in terms of total particles (not
@@ -3111,9 +3080,15 @@ impl Model {
             }
             window_coverage = coverage;
             // Said once per transmutation, before its first transport.
-            if is_root && transmutation_tallies.is_none() {
-                for warning in self.checked_window_warnings() {
-                    eprintln!("WARNING: {warning}");
+            if transmutation_tallies.is_none() {
+                window_findings = self.checked_window_findings();
+                if is_root {
+                    for f in window_findings
+                        .iter()
+                        .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
+                    {
+                        eprintln!("WARNING: {}", f.printed());
+                    }
                 }
             }
             // Flattened per-(nuclide, MT) inelastic kinematics tables, built
@@ -3137,6 +3112,7 @@ impl Model {
                 score_urr_xs: tallies.iter().any(|t| t.reads_urr_xs()),
                 woodcock_tl_mesh_eligible: &woodcock_tl_mesh_eligible,
                 weight_windows: &weight_window_refs,
+                ww_maps: (!ww_map_accumulators.is_empty()).then_some(&ww_map_accumulators[..]),
                 transmutation_tallies: transmutation_tallies.as_deref(),
                 decay_photon_nuclide_data: &decay_photon_nuclide_data,
                 lost_particle_count: &lost_particle_count,
@@ -4287,6 +4263,25 @@ impl Model {
         let windowed = !self.weight_windows().is_empty();
         self.last_weight_window_counts = windowed.then_some(ww_counts);
         self.last_weight_window_coverage = window_coverage;
+        let window_maps = sum_weight_window_maps(
+            &mpi_ctx,
+            ww_map_accumulators
+                .iter()
+                .zip(self.weight_windows())
+                .map(|(acc, w)| acc.snapshot(w))
+                .collect(),
+        );
+        self.last_weight_window_maps = window_maps;
+        let run_findings = if windowed {
+            crate::ww_diagnose::check_run(
+                &ww_counts,
+                &self.last_weight_window_coverage,
+                &self.weight_windows(),
+                &self.last_weight_window_maps,
+            )
+        } else {
+            Vec::new()
+        };
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
@@ -4300,8 +4295,10 @@ impl Model {
             );
         }
         if is_root && windowed {
-            self.report_weight_windows(&ww_counts);
+            self.report_weight_windows(&ww_counts, &run_findings);
         }
+        window_findings.extend(run_findings);
+        self.last_weight_window_findings = window_findings;
 
         // Collect lost particles into the model
         let total_lost = lost_particle_count.load(std::sync::atomic::Ordering::Relaxed);
@@ -4352,8 +4349,11 @@ impl Model {
     /// playing roulette inside the windows, or windows that never acted. The causes they name are
     /// in the windows, which the user controls; the limits themselves are not
     /// settings.
-    fn report_weight_windows(&self, c: &WeightWindowCounts) {
-        let budget = c.split_budget;
+    fn report_weight_windows(
+        &self,
+        c: &WeightWindowCounts,
+        findings: &[crate::ww_diagnose::Finding],
+    ) {
         if self.verbose.summary {
             println!(
                 "Weight windows: {} splits ({} copies, {} capped at max_split), {} of {} \
@@ -4375,38 +4375,11 @@ impl Model {
                 c.max_particles_per_history,
             );
         }
-        if c.histories > 0
-            && c.histories_at_split_budget as f64 >= SPLIT_BUDGET_WARN_SHARE * c.histories as f64
+        for f in findings
+            .iter()
+            .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
         {
-            eprintln!(
-                "WARNING: {} of {} histories ({:.1}%) reached the weight-window split budget of \
-                 {budget} copies, which refused {} more. Tallies stay unbiased, but what these \
-                 histories reach last gets fewer, heavier particles, and this many histories at \
-                 the budget usually means the windows split far more than the flux falls: they \
-                 drop faster than the flux from voxel to voxel, or sit far below the source \
-                 weight.",
-                c.histories_at_split_budget,
-                c.histories,
-                100.0 * c.histories_at_split_budget as f64 / c.histories as f64,
-                c.splits_cut_short,
-            );
-        }
-        if c.weight_floor_roulettes > 0 {
-            eprintln!(
-                "WARNING: the weight floor played {} roulettes inside the windows, which killed \
-                 {} particles. The roulette keeps the tallies unbiased, but a floor above the \
-                 windows overrides them there. Set weight_floor below every window's lower \
-                 bound.",
-                c.weight_floor_roulettes, c.weight_floor_kills,
-            );
-        }
-        if c.checks == 0 && c.no_window > 0 {
-            eprintln!(
-                "WARNING: the weight windows acted at none of the {} collisions of their particle \
-                 types: every one was outside the window mesh or energy bins, or in a voxel \
-                 without a window, so the windows did nothing.",
-                c.no_window,
-            );
+            eprintln!("WARNING: {}", f.printed());
         }
     }
 
@@ -4740,14 +4713,37 @@ pub(crate) fn derive_chunk_size(total_particles: usize, n_chunks: usize, batch: 
     }
 }
 
-/// Share of histories that may reach the weight-window split budget before
-/// the run warns. With DeGVR windows on 3D concrete, steel and air models, up
-/// to 1.5% of histories reached it. Lifting the budget a hundredfold there cut
-/// the deepest tally's error per history by up to a quarter, but transported
-/// up to about 80% more particles, so the run was no more efficient: below this
-/// share there is nothing to change. A large share usually means windows that
-/// split far more than the flux falls.
-const SPLIT_BUDGET_WARN_SHARE: f64 = 0.05;
+/// Sum each weight-window map over MPI ranks, so every rank holds the run's
+/// totals. Without MPI, or on one rank, unchanged.
+fn sum_weight_window_maps(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    mut maps: Vec<crate::ww_maps::WeightWindowMap>,
+) -> Vec<crate::ww_maps::WeightWindowMap> {
+    if mpi_ctx.size() <= 1 {
+        return maps;
+    }
+    for map in &mut maps {
+        let n = map.counts.len();
+        let bins = map.n_bins();
+        let mut local: Vec<u64> = map.counts.clone();
+        local.extend(&map.log_above_sum);
+        local.extend(&map.log_below_sum);
+        let k = local.len();
+        let mut total = vec![0u64; k];
+        if let Some(all) = mpi_ctx.gather_u64(&local, 0) {
+            for rank in all.chunks_exact(k) {
+                for (t, &v) in total.iter_mut().zip(rank) {
+                    *t = t.wrapping_add(v);
+                }
+            }
+        }
+        mpi_ctx.broadcast_u64(&mut total, 0);
+        map.counts.copy_from_slice(&total[..n]);
+        map.log_above_sum.copy_from_slice(&total[n..n + bins]);
+        map.log_below_sum.copy_from_slice(&total[n + bins..]);
+    }
+    maps
+}
 
 /// Sum `counts` over MPI ranks (the per-history maxima take the largest), so
 /// every rank holds the run's totals. Without MPI, or on one rank, a copy.
@@ -4902,6 +4898,14 @@ pub struct DeGVRReport {
     /// given (and when reading a report written before this was recorded).
     #[serde(default)]
     pub fine_energy_bins: Vec<Option<Vec<f64>>>,
+    /// Per particle, in `particles` order, the relative error of each window
+    /// bin's extrapolated flux, in the windows' bin order (see
+    /// [`WeightWindowGeneratorDeGVR::extrapolation_relative_error`]); NaN for a
+    /// bin without a window. Saved windows keep their own particle's as a
+    /// column of the Arrow file rather than in the JSON, so it is skipped
+    /// here; empty for windows saved before it was recorded.
+    #[serde(skip)]
+    pub window_relative_error: Vec<Vec<f64>>,
 }
 
 impl DeGVRPass {
