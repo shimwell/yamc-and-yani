@@ -126,6 +126,10 @@ def run(
             "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
             "ww": results.weight_window_stats,
             "findings": [f["code"] for f in results.diagnose()],
+            "tallies": {
+                tt.name: [results[tt.name].mean[0], results[tt.name].relative_error[0]]
+                for tt in model.tallies
+            },
             "when": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
         with open(OUT / "results.jsonl", "a") as f:
