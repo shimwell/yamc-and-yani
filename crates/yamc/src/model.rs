@@ -1442,7 +1442,10 @@ impl Model {
             .iter()
             .map(|&p| {
                 if generator.auto_energy_groups {
-                    Some(WeightWindowGeneratorDeGVR::importance_energy_bins(p))
+                    Some(WeightWindowGeneratorDeGVR::with_kept_edges(
+                        WeightWindowGeneratorDeGVR::importance_energy_bins(p),
+                        &self.tally_energy_edges(p),
+                    ))
                 } else {
                     generator.energy_bins.clone()
                 }
@@ -1571,18 +1574,29 @@ impl Model {
             let ng = field.n_groups();
             // Each output group's fine groups.
             let merged: Vec<(usize, usize)> = if generator.auto_energy_groups {
+                let kept = self.tally_energy_edges(particle);
+                let lower_edge = |g: usize| {
+                    field
+                        .energy_bins
+                        .as_ref()
+                        .and_then(|b| b.get(g).copied())
+                        .unwrap_or(0.0)
+                };
                 let mut edges = vec![0usize];
                 let mut lo = vec![f64::INFINITY; nv];
                 let mut hi = vec![0.0_f64; nv];
                 for g in 0..ng {
-                    let fits = (0..nv).all(|v| {
-                        let b = offset + g * nv + v;
-                        if !settled(b) || hi[v] == 0.0 {
-                            return true;
-                        }
-                        let w = k / combined(&[b]).0;
-                        hi[v].max(w) <= generator.ratio * lo[v].min(w)
-                    });
+                    // A tally's energy edge always starts a group.
+                    let forced = g > 0 && WeightWindowGeneratorDeGVR::is_kept(lower_edge(g), &kept);
+                    let fits = !forced
+                        && (0..nv).all(|v| {
+                            let b = offset + g * nv + v;
+                            if !settled(b) || hi[v] == 0.0 {
+                                return true;
+                            }
+                            let w = k / combined(&[b]).0;
+                            hi[v].max(w) <= generator.ratio * lo[v].min(w)
+                        });
                     if !fits {
                         edges.push(g);
                         lo.fill(f64::INFINITY);
@@ -1642,6 +1656,31 @@ impl Model {
             w.validate()?;
         }
         Ok((out, scale, report))
+    }
+
+    /// The energy edges of this model's tallies that score `particle` (those
+    /// with an energy filter and either no particle filter or one for
+    /// `particle`), sorted: automatic window groups keep them.
+    fn tally_energy_edges(&self, particle: yamc_particle::ParticleType) -> Vec<f64> {
+        use yamc_tallies::filter::Filter;
+        let mut edges = Vec::new();
+        for t in &self.tallies {
+            let scores_it = t.filters.iter().all(|f| match f {
+                Filter::ParticleType(p) => p.particle_type == particle,
+                _ => true,
+            });
+            if !scores_it {
+                continue;
+            }
+            for f in &t.filters {
+                if let Filter::Energy(e) = f {
+                    edges.extend(e.bins.iter().copied().filter(|x| x.is_finite() && *x > 0.0));
+                }
+            }
+        }
+        edges.sort_by(f64::total_cmp);
+        edges.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(b.abs()));
+        edges
     }
 
     fn degvr_flux_tallies(
@@ -2010,8 +2049,11 @@ impl Model {
                     generator.with_energy_bins(None)
                 } else if flux_groups_chosen {
                     generator.with_energy_bins(Some(
-                        crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
-                            particle,
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                                particle,
+                            ),
+                            &self.tally_energy_edges(particle),
                         ),
                     ))
                 } else {
@@ -2148,7 +2190,11 @@ impl Model {
                     &single_error,
                 );
                 let (field, aligned) = if flux_groups_chosen {
-                    let merged = fine[i].merge_energy_groups(&bins, &fine_field);
+                    let merged = fine[i].merge_energy_groups(
+                        &bins,
+                        &fine_field,
+                        &self.tally_energy_edges(particle),
+                    );
                     let field = fine[i].with_energy_bins(Some(merged.clone()));
                     let f_m = fine[i].collapse_groups(&bins, &fiducial_fields[i], &merged);
                     let h_m = fine[i].collapse_groups(&bins, &h, &merged);

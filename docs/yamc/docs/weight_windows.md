@@ -130,6 +130,22 @@ scaled to its own flux peak, as generation did before, sat 10 to 200 times
 apart behind a concrete shield, and every neutron slowing down there was
 rouletted.
 
+Automatic groups keep the energy edges of the model's tallies. Every edge of a
+tally's ``energy_bins``, for a tally that scores the particle (no ``particle``
+filter, or that particle), is added to the groups the generation starts from,
+and merging never joins groups across it. A tally of the flux above a
+threshold then has windows that follow what it counts. In a thick shield the
+fast flux falls far faster than the total, and windows that lump fast
+neutrons with slower ones never send them deep. On ``n_iron`` of
+``tools/vr_suite``, the flux above 1 MeV at 94 cm in an iron block:
+
+| Windows | Figure of merit (per CPU second, geometric mean of 4 seeds) |
+|---|---|
+| analog | about 0.0003 (one score in four 60 s runs) |
+| one group | about 0.0006 |
+| automatic groups, before: merged into one | about 0.0003 |
+| automatic groups keeping the tally's 1 MeV edge | 0.065 |
+
 ```python
 gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="auto")
 windows = model.generate_weight_windows(gen)
