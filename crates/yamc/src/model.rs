@@ -1443,9 +1443,25 @@ impl Model {
         let mut pass = self.scaled_density_copy(1.0)?;
         pass.tallies = Self::degvr_flux_tallies(generator, &ones)?;
         pass.convergence_targets = targets.to_vec();
+        // Scaled to the source together, as the windows returned are.
+        let factor = single[0]
+            .clone()
+            .normalise_at_births(births)
+            .filter(|f| (f - 1.0).abs() > PASS_SCALE_TOLERANCE);
         pass.variance_reduction = single
             .iter()
-            .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w.clone())))
+            .map(|w| {
+                let mut w = w.clone();
+                if let Some(f) = factor {
+                    for (lower, upper) in w.lower_bounds.iter_mut().zip(w.upper_bounds.iter_mut()) {
+                        if *lower >= 0.0 {
+                            *lower *= f;
+                            *upper *= f;
+                        }
+                    }
+                }
+                VarianceReduction::WeightWindowBounds(Box::new(w))
+            })
             .collect();
         let credit = single
             .iter()
