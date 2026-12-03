@@ -199,7 +199,13 @@ on. A pass that stopped on ``"total_particles"`` or ``"max_runtime"`` with
 ``bin_relative_error`` above the target built the windows from a flux field
 that had not converged, and the voxels it had not reached get no window (a
 negative lower bound). ``n_histories`` and ``transport_time`` show which pass
-the generation time went to. Each pass also has ``weight_window_stats``, as on
+the generation time went to. Under the default checks, which check the fiducial windows as
+the asymptotic pass enters voxels, the two passes take about the same time:
+over the benchmark suite with ``relative_error=0.1``, 0.5 to 1.8 s for the
+fiducial pass and 0.8 to 3.2 s for the asymptotic one. Checked at collisions
+only, the asymptotic pass needed up to 600,000 histories and ten times as long
+to converge. Splitting the target between the passes (a tighter one for the
+cheap fiducial pass) cost 30 to 50% more in all. Each pass also has ``weight_window_stats``, as on
 ``TransportResults``: ``None`` for the fiducial pass, which runs without
 windows, and what the fiducial windows did for the asymptotic pass.
 
