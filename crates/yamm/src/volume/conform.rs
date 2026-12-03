@@ -55,8 +55,9 @@ pub struct ConformStats {
     /// Surface triangles refined differently by their two owners, or not in a
     /// way that tiles them (left as is).
     pub conflicts: usize,
-    /// Solids whose tets are not conformal with their own surface (a
-    /// legacy-clip fallback, say): left out of the repair entirely.
+    /// Solids with tet faces off their own surface (a legacy-clip fallback,
+    /// or a face cut across two nearly coplanar facets): the surface
+    /// triangles about those faces are left as they are, the rest repaired.
     pub skipped_solids: usize,
     /// The repair would have left a surface that is not closed, so nothing
     /// was changed.
@@ -368,6 +369,12 @@ fn repair(
     // inside one: find which (its centroid is interior to exactly one).
     let mut refinement: HashMap<usize, Vec<(usize, Vec<[usize; 3]>)>> = HashMap::default();
     let mut messy = vec![false; solids.len()];
+    // Surface triangles about a face off its solid's surface: no refinement of
+    // them can match that solid's tets, so they are left alone. The rest of
+    // the solid is repaired: a refinement is only adopted where its faces
+    // tile the triangle exactly (`tiles`), so one stray face does not leave
+    // every other triangle of the solid with hanging nodes.
+    let mut dirty: HashSet<usize> = HashSet::default();
     for (si, s) in solids.iter().enumerate() {
         let own: HashSet<usize> = s.surface.iter().copied().collect();
         let mut per_tri: HashMap<usize, Vec<[usize; 3]>> = HashMap::default();
@@ -382,14 +389,29 @@ fn repair(
                     && locate(vertices, surface[ti as usize], c) == Some(OnTriangle::Interior)
             }) {
                 Some(&ti) => per_tri.entry(ti as usize).or_default().push(f),
-                // a boundary face off its own surface: the solid's tets are
-                // not conformal with it, so leave this solid alone
-                None => messy[si] = true,
+                // a boundary face off its own surface: leave the triangles
+                // about it alone
+                None => {
+                    messy[si] = true;
+                    dirty.extend(
+                        grid.near(c)
+                            .iter()
+                            .map(|&ti| ti as usize)
+                            .filter(|ti| own.contains(ti)),
+                    );
+                    for &v in &f {
+                        dirty.extend(
+                            grid.near(vertices[v])
+                                .iter()
+                                .map(|&ti| ti as usize)
+                                .filter(|ti| own.contains(ti)),
+                        );
+                    }
+                }
             }
         }
         if messy[si] {
             stats.skipped_solids += 1;
-            continue;
         }
         for (ti, mut faces) in per_tri {
             faces.sort_unstable();
@@ -414,10 +436,7 @@ fn repair(
     tris.sort_unstable();
     for ti in tris {
         let refined = &refinement[&ti];
-        if owners
-            .get(&ti)
-            .is_some_and(|o| o.iter().any(|&si| messy[si]))
-        {
+        if dirty.contains(&ti) {
             continue;
         }
         let canonical = refined[0].1.clone();
