@@ -9015,9 +9015,13 @@ class WeightWindowBounds:
           forward importances (``None`` otherwise). ``fiducial`` is then the analog pass from the
           sources and ``asymptotic`` the full-density pass. ``None`` for global
           windows.
-        - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
-          edges both passes scored this particle in, which these windows'
-          ``energy_bins`` were merged from; ``None`` otherwise.
+        - ``importance``: with ``importance=True``, the full-density pass that
+          estimated the windows' forward importances; ``None`` otherwise.
+        - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
+          passes scored this particle in (two per decade), or with
+          ``importance=True`` the groups its importance was estimated in (one
+          per decade or two), which these windows' ``energy_bins`` were merged
+          from; ``None`` otherwise.
         - ``window_relative_error``: for each window bin, flat in the order of
           ``lower_bounds``, the relative error of the extrapolated flux the
           window was built from, NaN where there is no window. The
@@ -9203,7 +9207,24 @@ class WeightWindowGeneratorDeGVR:
             make, its photons' included), and both windows are the inverse of
             it, on one scale, within 100-fold of the corridor's neutron
             windows.
+        importance: Build global windows from forward importances instead of
+            the extrapolated flux. None (default) is True with
+            ``energy_bins="auto"`` and False otherwise. After the two passes, one
+            more at full density, under the windows of one group, credits every
+            track's contribution to every voxel's flux, weighted by the inverse
+            of that voxel's flux, to the window bins it and its ancestors
+            entered (a photon's ancestors being the neutrons that made it); each
+            bin's window is the inverse of its importance. With
+            ``energy_bins="auto"`` the groups are chosen from the importances:
+            those of one group per decade or two, merged where they agree.
+            The extra pass runs at most as long as the two before it.
     """
+    @property
+    def importance(self) -> builtins.bool:
+        r"""
+        Whether the windows come from forward importances (see the
+        constructor).
+        """
     @property
     def density_reduction(self) -> typing.Optional[builtins.float]:
         r"""
@@ -9222,7 +9243,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
