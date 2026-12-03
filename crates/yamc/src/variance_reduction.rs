@@ -589,7 +589,7 @@ impl WeightWindowBounds {
         let mut t = [0.0f64; 3];
         for a in 0..3 {
             let u = (position[a] - ll[a]) / width[a] - 0.5;
-            if !(u > 0.0) || shape[a] < 2 {
+            if u.is_nan() || u <= 0.0 || shape[a] < 2 {
                 continue;
             }
             let k = u.floor();
