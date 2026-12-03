@@ -105,8 +105,11 @@ fn into_interior_vertices(mut vertices: Vec<[f64; 3]>, n_boundary: usize) -> Vec
 /// - any triangle index is out of range
 ///
 /// Returns `MesherError::MeshingFailed` if the meshed result violates the
-/// positive-orientation guarantee above (a mesher bug, not bad input), or if
-/// its tets do not fill the volume the boundary encloses to within 0.1%.
+/// positive-orientation guarantee above (a mesher bug, not bad input), if
+/// any face bounding its tets lies off the boundary (the conforming carve
+/// could not recover the boundary, even after refining it; the message says
+/// what it left missing), or if its tets do not fill the volume the boundary
+/// encloses to within 0.1%.
 pub fn mesh_volume(input: &VolumeInput) -> Result<VolumeOutput> {
     mesh_volume_ref(input.into())
 }
@@ -181,8 +184,10 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
 
     let n = input.boundary_triangles.len();
     // Mesh the boundary refined as far as `coarse` asks (see
-    // [`refine_boundary`]), returning the tets and the refined triangles.
-    let attempt = |coarse: f64| -> Result<(VolumeOutput, Vec<[usize; 3]>)> {
+    // [`refine_boundary`]), with interior points `clearance` target edge
+    // lengths clear of it, returning the tets, the refined triangles and
+    // what the conforming carve left unrecovered, if it was tried and did.
+    let attempt = |(coarse, clearance): (f64, f64)| -> Result<(VolumeOutput, Vec<[usize; 3]>, Option<String>)> {
         let targets = vec![input.target_edge_length; n];
         let (refined_vertices, refined_triangles, _) = refine_boundary_with(
             input.boundary_vertices,
@@ -191,11 +196,16 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
             &vec![0; n],
             coarse,
         );
-        let mut output = mesh_volume_delaunay(&VolumeInputRef {
-            boundary_vertices: &refined_vertices,
-            boundary_triangles: &refined_triangles,
-            target_edge_length: input.target_edge_length,
-        })?;
+        let mut carve_note = None;
+        let mut output = mesh_volume_delaunay(
+            &VolumeInputRef {
+                boundary_vertices: &refined_vertices,
+                boundary_triangles: &refined_triangles,
+                target_edge_length: input.target_edge_length,
+            },
+            clearance,
+            &mut carve_note,
+        )?;
         // The vertices the refinement added come first among the returned
         // extra vertices, which is where the tets already index them.
         if refined_vertices.len() > n_verts {
@@ -203,9 +213,9 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
             extra.append(&mut output.interior_vertices);
             output.interior_vertices = extra;
         }
-        Ok((output, refined_triangles))
+        Ok((output, refined_triangles, carve_note))
     };
-    let (mut output, refined_triangles) = attempt(COARSE)?;
+    let (mut output, refined_triangles, carve_note) = attempt((COARSE, BCC_CLEARANCE))?;
 
     // --- Refine and retry ---
     // When the carve cannot recover the boundary, the mesh kept is not
@@ -214,41 +224,62 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // segments it fails on are mostly long, thin boundary triangles (the
     // sides of a cylinder, meshed as slivers its whole length), which the
     // refinement above leaves alone. Meshing again with those split often
-    // lets the carve succeed; splitting them for every solid instead costs
-    // solids that were fine. A retry is kept only when it leaves none, or at
-    // most half as many, tet faces off the boundary, and still fills it.
-    let off = faces_off_boundary(
+    // lets the carve succeed, and failing that, with the interior points
+    // further from the boundary (see [`RETRIES`]); doing either for every
+    // solid instead costs solids that were fine. A retry is kept when it
+    // leaves no tet face off the boundary and fills it; anything short of
+    // that is refused below.
+    let (mut off, mut bounding) = faces_off_boundary(
         &output.all_vertices(input.boundary_vertices),
         &output.tetrahedra,
         &refined_triangles,
     );
     if off > 0 && std::env::var("YAMM_NO_RETRY").is_err() {
         let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-        let mut best = off;
-        for coarse in COARSE_RETRIES {
-            let Ok((retry, retry_triangles)) = attempt(coarse) else {
+        for (coarse, clearance) in RETRIES {
+            let Ok((retry, retry_triangles, _)) = attempt((coarse, clearance)) else {
                 continue;
             };
             let all = retry.all_vertices(input.boundary_vertices);
-            let off_retry = faces_off_boundary(&all, &retry.tetrahedra, &retry_triangles);
+            let (off_retry, _) = faces_off_boundary(&all, &retry.tetrahedra, &retry_triangles);
             let filled = crate::utils::tet_mesh_volume(&all, &retry.tetrahedra);
-            // A retry refines the solid's boundary, which its neighbours then
-            // have to be made conformal with; a marginal gain is not worth it.
-            let gains = off_retry == 0 || 2 * off_retry <= best;
-            let kept = gains && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
-            eprintln!(
-                "    [vol] {best} tet faces off the boundary; meshed again with boundary edges \
-                 over {coarse} times the split length split: {off_retry}{}",
+            let kept = off_retry == 0 && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
+            crate::progress!(
+                "    [vol] {off} tet faces off the boundary; meshed again with boundary edges \
+                 over {coarse} times the split length split and interior points {clearance} \
+                 target edge lengths clear of it: {off_retry}{}",
                 if kept { ", kept" } else { ", not kept" }
             );
             if kept {
                 output = retry;
-                best = off_retry;
-                if best == 0 {
-                    break;
-                }
+                (off, bounding) = (0, 0);
+                break;
             }
         }
+    }
+
+    // --- Emission-boundary invariant: the tets are conformal with their boundary ---
+    // Every face bounding the tets must lie on the boundary. What is left when
+    // the carve cannot recover it, the legacy clip or a carve over partly
+    // recovered facets, has faces inside the volume or cut across facets:
+    // transport meets a surface the tets do not present, and the conformal
+    // repair between solids cannot close it. Refuse it, saying what recovery
+    // left missing, rather than return it.
+    if off > 0 {
+        let cause = match carve_note {
+            Some(note) => format!("The conforming carve could not recover the surface ({note})"),
+            // Recovered, so the faces are those of holes: flat tets that no
+            // flip could take out were dropped (see `mesh_improve`).
+            None => "The conforming carve recovered the surface, but tets of no volume that \
+                     could not be flipped away were dropped, leaving holes"
+                .into(),
+        };
+        return Err(MesherError::MeshingFailed(format!(
+            "{off} of the {bounding} faces bounding this solid's tets lie off its surface, so \
+             its tets are not conformal with it. {cause}, and meshing it again with its long \
+             edges split, or its interior points further from it, did not help. Mesh this solid surface-only, or try another \
+             target_edge_length or a finer surface mesh"
+        )));
     }
 
     // --- Emission-boundary invariant: positive orientation ---
@@ -328,10 +359,31 @@ pub fn refine_boundary(
     refine_boundary_with(vertices, triangles, target_edge_lengths, groups, COARSE)
 }
 
-/// How many times the split threshold a triangle's longest edge must be for
-/// each of [`mesh_volume`]'s retries to refine it, finer each time: low
-/// enough to split the long sliver triangles segment recovery fails on.
-const COARSE_RETRIES: [f64; 3] = [2.0, 1.0, 0.5];
+/// How far, in target edge lengths, the BCC interior points are kept from
+/// the boundary.
+const BCC_CLEARANCE: f64 = 0.25;
+
+/// [`mesh_volume`]'s retries when the carve fails, in order: how many times
+/// the split threshold a triangle's longest edge must be to refine it (see
+/// [`COARSE`]), and the clearance of the interior points (see
+/// [`BCC_CLEARANCE`]).
+///
+/// The first three refine finer each time, low enough to split the long
+/// sliver triangles segment recovery fails on. The last keeps the interior
+/// points a whole target edge length from the boundary: a lattice point near
+/// a curved wall can sit inside the sphere on a long boundary segment, so
+/// the segment is not an edge of the Delaunay mesh and recovery has to
+/// force it in, which is where it fails. Measured on the model zoo, it
+/// meshes `concentric_cylinders` and `two_annular_sectors` conformal at the
+/// first attempt, where every refinement left thousands of faces off the
+/// surface. It stays last because it changes the interior of solids the
+/// refinements already mesh.
+const RETRIES: [(f64, f64); 4] = [
+    (2.0, BCC_CLEARANCE),
+    (1.0, BCC_CLEARANCE),
+    (0.5, BCC_CLEARANCE),
+    (COARSE, 1.0),
+];
 
 /// [`refine_boundary`] with the factor `coarse` in place of [`COARSE`].
 fn refine_boundary_with(
@@ -360,18 +412,19 @@ fn refine_boundary_with(
 }
 
 /// How many of `tets`' bounding faces (faces of one tet only) lie on no
-/// triangle of `boundary` (over `vertices`, which the tets index too): none
-/// for tets conformal with their boundary, refinements of it included;
-/// thousands for the legacy clip, whose cut cells leave faces of one tet
-/// inside the volume.
+/// triangle of `boundary` (over `vertices`, which the tets index too), and
+/// how many bounding faces there are: none off for tets conformal with their
+/// boundary, refinements of it included; thousands for the legacy clip,
+/// whose cut cells leave faces of one tet inside the volume.
 fn faces_off_boundary(
     vertices: &[[f64; 3]],
     tets: &[[usize; 4]],
     boundary: &[[usize; 3]],
-) -> usize {
+) -> (usize, usize) {
     let grid = conform::TriGrid::new(vertices, boundary);
-    conform::boundary_faces(tets)
-        .into_iter()
+    let faces = conform::boundary_faces(tets);
+    let off = faces
+        .iter()
         .filter(|f| {
             let c = [0, 1, 2]
                 .map(|k| (vertices[f[0]][k] + vertices[f[1]][k] + vertices[f[2]][k]) / 3.0);
@@ -380,7 +433,8 @@ fn faces_off_boundary(
                 .iter()
                 .any(|&ti| conform::locate(vertices, boundary[ti as usize], c).is_some())
         })
-        .count()
+        .count();
+    (off, faces.len())
 }
 
 /// How many boundary triangles are not a face of any tet.
@@ -640,13 +694,6 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
     out
 }
 
-/// Conforming volume mesh: recover the full boundary (no Steiner points - the
-/// input surface triangulation is preserved exactly), then carve the interior
-/// by flood-fill. Self-validating: returns `None` (caller falls back to the
-/// legacy filter path) unless every boundary face was recovered AND the carved
-/// volume matches the boundary-enclosed volume. This can never regress models
-/// the legacy path handled, and exactly fixes both over- and under-shoot where
-/// it succeeds.
 /// The boundary segments recovery left missing from `dt`, for the fallback
 /// note: how many, their lengths against the boundary's median edge, and the
 /// fold between the two facets on each (the angle between their planes, 0
@@ -720,13 +767,23 @@ fn describe_missing_segments(dt: &Delaunay3D, faces: &[[usize; 3]]) -> String {
     out
 }
 
+/// Conforming volume mesh: recover the boundary in a Delaunay of
+/// `all_points` (Steiner points on it subdivide the surface triangulation
+/// without moving it), then carve the interior by flood-fill.
+/// Self-validating: returns `None` (the caller falls back to the legacy
+/// filter path) unless every boundary segment was recovered AND the carved
+/// volume matches the boundary-enclosed volume, with `note` saying what it
+/// left missing. `note` is also set when the carve succeeds over partly
+/// recovered facets.
 fn mesh_volume_conforming(
     input: &VolumeInputRef<'_>,
     all_points: &[[f64; 3]],
     n_boundary: usize,
+    note: &mut Option<String>,
 ) -> Option<VolumeOutput> {
     use std::time::Instant;
     if all_points.len() < 4 {
+        *note = Some(format!("{} points are too few to mesh", all_points.len()));
         return None;
     }
     let t0 = Instant::now();
@@ -854,11 +911,12 @@ fn mesh_volume_conforming(
         tp = Instant::now();
     }
     if !seg_ok {
-        eprintln!(
-            "    [vol] conforming: segments did not fully conform in {:.1}s ({}) - fallback",
+        let missing = describe_missing_segments(&dt, &cur_faces);
+        crate::progress!(
+            "    [vol] conforming: segments did not fully conform in {:.1}s ({missing}) - fallback",
             t0.elapsed().as_secs_f64(),
-            describe_missing_segments(&dt, &cur_faces)
         );
+        *note = Some(missing);
         return None;
     }
 
@@ -884,6 +942,13 @@ fn mesh_volume_conforming(
     }
     let recovered = cur_faces.len();
     if !facet_ok {
+        let missing = cur_faces
+            .iter()
+            .filter(|f| !boundary_recovery::face_exists_in_tets(&dt, f[0], f[1], f[2]))
+            .count();
+        *note = Some(format!(
+            "{missing} of {recovered} boundary facets missing, all segments present"
+        ));
         crate::progress!(
             "    [vol] conforming: facets partial; carve+gate will arbitrate in {:.1}s",
             t0.elapsed().as_secs_f64()
@@ -900,7 +965,8 @@ fn mesh_volume_conforming(
         );
     }
     if tets.is_empty() {
-        eprintln!("    [vol] conforming: carve produced no tets - fallback");
+        crate::progress!("    [vol] conforming: carve produced no tets - fallback");
+        *note = Some("the carve kept no tets".into());
         return None;
     }
 
@@ -937,10 +1003,17 @@ fn mesh_volume_conforming(
     // meshing tolerance and does not mask bugs: the carve's correctness is a
     // topological invariant; this only bounds summation rounding.
     if bvol <= 0.0 || (carved - bvol).abs() > bvol * 1e-4 {
-        eprintln!(
+        crate::progress!(
             "    [vol] conforming: carved vol {:.4} != boundary vol {:.4} - fallback",
-            carved, bvol
+            carved,
+            bvol
         );
+        *note = Some(format!(
+            "{}the carved tets fill {carved:.6e} of the {bvol:.6e} it encloses",
+            note.as_deref()
+                .map(|n| format!("{n}, and "))
+                .unwrap_or_default()
+        ));
         return None;
     }
     crate::progress!(
@@ -1128,8 +1201,15 @@ fn count_tets_cut_by_boundary(
     }
 }
 
-/// Delaunay-based pipeline with iterative quality refinement.
-fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
+/// Delaunay-based pipeline with iterative quality refinement, the interior
+/// points kept `clearance` target edge lengths from the boundary.
+/// `carve_note` is set to what the conforming carve left unrecovered, when
+/// it is tried and does (see [`mesh_volume_conforming`]).
+fn mesh_volume_delaunay(
+    input: &VolumeInputRef<'_>,
+    clearance: f64,
+    carve_note: &mut Option<String>,
+) -> Result<VolumeOutput> {
     let n_boundary = input.boundary_vertices.len();
 
     use std::time::Instant;
@@ -1139,6 +1219,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
         input.boundary_vertices,
         input.boundary_triangles,
         input.target_edge_length,
+        clearance,
     );
     let has_interior_points = !interior_pts.is_empty();
 
@@ -1158,7 +1239,7 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // everywhere (testing / debugging); YAMM_NO_CONFORMING disables both.
     if std::env::var("YAMM_CONFORMING").is_ok()
         && std::env::var("YAMM_NO_CONFORMING").is_err()
-        && let Some(out) = mesh_volume_conforming(input, &all_points, n_boundary)
+        && let Some(out) = mesh_volume_conforming(input, &all_points, n_boundary, carve_note)
     {
         return Ok(out);
     }
@@ -1190,16 +1271,18 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
                 .and_then(|s| s.parse::<f64>().ok())
                 .unwrap_or(CONFORMING_TRIGGER_DEFAULT);
             if bvol > 0.0 && ((bo_vol - bvol).abs() > bvol * trig || missing > 0) {
-                eprintln!(
+                crate::progress!(
                     "  [vol] boundary-only tet-sum {:.4} vs boundary {:.4} ({:+.2}%), {missing} boundary triangles not tet faces - attempting conforming carve",
                     bo_vol,
                     bvol,
                     (bo_vol - bvol) / bvol * 100.0
                 );
-                if let Some(conf) = mesh_volume_conforming(input, &all_points, n_boundary) {
+                if let Some(conf) =
+                    mesh_volume_conforming(input, &all_points, n_boundary, carve_note)
+                {
                     return Ok(conf);
                 }
-                eprintln!("  [vol] conforming carve fell back - keeping boundary-only mesh");
+                crate::progress!("  [vol] conforming carve fell back - keeping boundary-only mesh");
             }
         }
         return Ok(out);
@@ -1893,16 +1976,16 @@ fn mesh_volume_delaunay(input: &VolumeInputRef<'_>) -> Result<VolumeOutput> {
             .unwrap_or(CONFORMING_TRIGGER_DEFAULT);
         let missing = boundary_faces_missing(&tets, input.boundary_triangles);
         if bvol > 0.0 && ((legacy_vol - bvol).abs() > bvol * trig || missing > 0) {
-            eprintln!(
+            crate::progress!(
                 "  [vol] legacy tet-sum {:.4} vs boundary {:.4} ({:+.2}%), {missing} boundary triangles not tet faces - attempting conforming carve",
                 legacy_vol,
                 bvol,
                 (legacy_vol - bvol) / bvol * 100.0
             );
-            if let Some(out) = mesh_volume_conforming(input, &all_points, n_boundary) {
+            if let Some(out) = mesh_volume_conforming(input, &all_points, n_boundary, carve_note) {
                 return Ok(out);
             }
-            eprintln!("  [vol] conforming carve fell back - keeping legacy mesh");
+            crate::progress!("  [vol] conforming carve fell back - keeping legacy mesh");
         }
     }
 
