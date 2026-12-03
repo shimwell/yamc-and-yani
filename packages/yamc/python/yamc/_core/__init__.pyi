@@ -9201,7 +9201,8 @@ class WeightWindowGeneratorDeGVR:
             last full-density pass estimates each particle's forward importance
             for the targets (the score a particle in each window bin goes on to
             make, its photons' included), and both windows are the inverse of
-            it, on one scale.
+            it, on one scale, within 100-fold of the corridor's neutron
+            windows.
     """
     @property
     def density_reduction(self) -> typing.Optional[builtins.float]:
