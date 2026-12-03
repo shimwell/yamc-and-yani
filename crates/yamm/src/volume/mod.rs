@@ -180,23 +180,72 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
     }
 
     let n = input.boundary_triangles.len();
-    let (refined_vertices, refined_triangles, _) = refine_solid_boundaries(
-        input.boundary_vertices,
-        input.boundary_triangles,
-        &vec![0; n],
-        &[((0..n).collect(), input.target_edge_length)],
+    // Mesh the boundary refined as far as `coarse` asks (see
+    // [`refine_boundary`]), returning the tets and the refined triangles.
+    let attempt = |coarse: f64| -> Result<(VolumeOutput, Vec<[usize; 3]>)> {
+        let targets = vec![input.target_edge_length; n];
+        let (refined_vertices, refined_triangles, _) = refine_boundary_with(
+            input.boundary_vertices,
+            input.boundary_triangles,
+            &targets,
+            &vec![0; n],
+            coarse,
+        );
+        let mut output = mesh_volume_delaunay(&VolumeInputRef {
+            boundary_vertices: &refined_vertices,
+            boundary_triangles: &refined_triangles,
+            target_edge_length: input.target_edge_length,
+        })?;
+        // The vertices the refinement added come first among the returned
+        // extra vertices, which is where the tets already index them.
+        if refined_vertices.len() > n_verts {
+            let mut extra = refined_vertices[n_verts..].to_vec();
+            extra.append(&mut output.interior_vertices);
+            output.interior_vertices = extra;
+        }
+        Ok((output, refined_triangles))
+    };
+    let (mut output, refined_triangles) = attempt(COARSE)?;
+
+    // --- Refine and retry ---
+    // When the carve cannot recover the boundary, the mesh kept is not
+    // conformal with it: the legacy clip leaves faces of one tet inside the
+    // volume, and a partial facet recovery faces cut across facets. The
+    // segments it fails on are mostly long, thin boundary triangles (the
+    // sides of a cylinder, meshed as slivers its whole length), which the
+    // refinement above leaves alone. Meshing again with those split often
+    // lets the carve succeed; splitting them for every solid instead costs
+    // solids that were fine. The retry is kept only when it leaves fewer tet
+    // faces off the boundary and still fills it.
+    let off = faces_off_boundary(
+        &output.all_vertices(input.boundary_vertices),
+        &output.tetrahedra,
+        &refined_triangles,
     );
-    let mut output = mesh_volume_delaunay(&VolumeInputRef {
-        boundary_vertices: &refined_vertices,
-        boundary_triangles: &refined_triangles,
-        target_edge_length: input.target_edge_length,
-    })?;
-    // The vertices the refinement added come first among the returned extra
-    // vertices, which is where the tets already index them.
-    if refined_vertices.len() > n_verts {
-        let mut extra = refined_vertices[n_verts..].to_vec();
-        extra.append(&mut output.interior_vertices);
-        output.interior_vertices = extra;
+    if off > 0 && std::env::var("YAMM_NO_RETRY").is_err() {
+        let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
+        let mut best = off;
+        for coarse in COARSE_RETRIES {
+            let Ok((retry, retry_triangles)) = attempt(coarse) else {
+                continue;
+            };
+            let all = retry.all_vertices(input.boundary_vertices);
+            let off_retry = faces_off_boundary(&all, &retry.tetrahedra, &retry_triangles);
+            let filled = crate::utils::tet_mesh_volume(&all, &retry.tetrahedra);
+            let kept = off_retry < best && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
+            eprintln!(
+                "    [vol] {best} tet faces off the boundary; meshed again with boundary edges \
+                 over {coarse} times the split length split: {off_retry}{}",
+                if kept { ", kept" } else { ", not kept" }
+            );
+            if kept {
+                output = retry;
+                best = off_retry;
+                if best == 0 {
+                    break;
+                }
+            }
+        }
     }
 
     // --- Emission-boundary invariant: positive orientation ---
@@ -273,6 +322,22 @@ pub fn refine_boundary(
     target_edge_lengths: &[f64],
     groups: &[usize],
 ) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
+    refine_boundary_with(vertices, triangles, target_edge_lengths, groups, COARSE)
+}
+
+/// How many times the split threshold a triangle's longest edge must be for
+/// each of [`mesh_volume`]'s retries to refine it, finer each time: low
+/// enough to split the long sliver triangles segment recovery fails on.
+const COARSE_RETRIES: [f64; 3] = [2.0, 1.0, 0.5];
+
+/// [`refine_boundary`] with the factor `coarse` in place of [`COARSE`].
+fn refine_boundary_with(
+    vertices: &[[f64; 3]],
+    triangles: &[[usize; 3]],
+    target_edge_lengths: &[f64],
+    groups: &[usize],
+    coarse: f64,
+) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
     let limits: Vec<f64> = triangles
         .iter()
         .zip(target_edge_lengths)
@@ -281,7 +346,7 @@ pub fn refine_boundary(
             let longest = (0..3)
                 .map(|i| predicates3d::dist_sq_3d(vertices[t[i]], vertices[t[(i + 1) % 3]]))
                 .fold(0.0, f64::max);
-            if longest > (COARSE * limit).powi(2) {
+            if longest > (coarse * limit).powi(2) {
                 limit
             } else {
                 f64::INFINITY
@@ -289,6 +354,30 @@ pub fn refine_boundary(
         })
         .collect();
     crate::utils::refine_surface_to_edge_lengths(vertices, triangles, &limits, groups)
+}
+
+/// How many of `tets`' bounding faces (faces of one tet only) lie on no
+/// triangle of `boundary` (over `vertices`, which the tets index too): none
+/// for tets conformal with their boundary, refinements of it included;
+/// thousands for the legacy clip, whose cut cells leave faces of one tet
+/// inside the volume.
+fn faces_off_boundary(
+    vertices: &[[f64; 3]],
+    tets: &[[usize; 4]],
+    boundary: &[[usize; 3]],
+) -> usize {
+    let grid = conform::TriGrid::new(vertices, boundary);
+    conform::boundary_faces(tets)
+        .into_iter()
+        .filter(|f| {
+            let c = [0, 1, 2]
+                .map(|k| (vertices[f[0]][k] + vertices[f[1]][k] + vertices[f[2]][k]) / 3.0);
+            !grid
+                .near(c)
+                .iter()
+                .any(|&ti| conform::locate(vertices, boundary[ti as usize], c).is_some())
+        })
+        .count()
 }
 
 /// How many boundary triangles are not a face of any tet.

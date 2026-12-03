@@ -83,7 +83,7 @@ fn tet_faces(t: [usize; 4]) -> [[usize; 3]; 4] {
 }
 
 /// Faces bounding exactly one tet of `tets` (sorted vertex ids).
-fn boundary_faces(tets: &[[usize; 4]]) -> Vec<[usize; 3]> {
+pub(super) fn boundary_faces(tets: &[[usize; 4]]) -> Vec<[usize; 3]> {
     let mut faces: Vec<[usize; 3]> = tets
         .iter()
         .flat_map(|&t| tet_faces(t).map(sorted3))
