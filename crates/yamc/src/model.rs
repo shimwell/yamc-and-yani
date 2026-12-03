@@ -1721,14 +1721,15 @@ impl Model {
                     h.len()
                 ));
             }
-            let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
-            let mut g_error =
-                crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
-                    &g,
-                    &fiducial.tallies[i].get_rel_error(),
-                    &asymptotic.tallies[i].get_rel_error(),
-                    n,
-                );
+            // Each voxel's ratio smoothed with its neighbours' before the
+            // extrapolation raises it N - 1-fold.
+            let (mut g, mut g_error) = fine[i].extrapolate_smoothed(
+                &fiducial_fields[i],
+                &h,
+                &fiducial.tallies[i].get_rel_error(),
+                &asymptotic.tallies[i].get_rel_error(),
+                n,
+            );
             let field = if generator.auto_energy_groups {
                 let bins = fine[i].energy_bins.clone().unwrap_or_default();
                 let relative_error: Vec<f64> = fiducial.tallies[i]

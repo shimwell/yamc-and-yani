@@ -733,6 +733,12 @@ pub struct WeightWindowGeneratorDeGVR {
     pub targets: Vec<u32>,
 }
 
+/// The smallest variance of a voxel's log ratio the smoothing of
+/// [`WeightWindowGeneratorDeGVR::extrapolate_smoothed`] weights it by: a voxel
+/// the passes resolved to 0.1% does not outweigh its neighbours a
+/// million-fold.
+pub const SMOOTHING_MIN_VARIANCE: f64 = 1.0e-6;
+
 /// The most a local generation's corridor mask raises a window: far enough
 /// that a particle wandering off the corridor is almost surely rouletted,
 /// short of making its rare survivors carry absurd weights.
@@ -1110,6 +1116,95 @@ impl WeightWindowGeneratorDeGVR {
             })
             .collect();
         (mask, corridor, scored)
+    }
+
+    /// [`Self::extrapolate`] with each voxel's log ratio `ln(H / F)`
+    /// smoothed before it is raised to the power `N - 1`, and the relative
+    /// error of the result.
+    ///
+    /// A voxel's ratio is replaced, group by group, by the average of the
+    /// ratios of itself and its 26 neighbours, each weighted by the inverse of
+    /// its variance (`r_F^2 + r_H^2`, from the passes' relative errors), so a
+    /// voxel few histories reached takes its neighbours' ratio rather than its
+    /// own noise, raised `N - 1`-fold. The extrapolation multiplies the
+    /// passes' noise by about `N`; the window of a voxel the passes resolved
+    /// stays almost as it was. The error is
+    /// `sqrt(r_F^2 + (N - 1)^2 / sum of the weights)`. A voxel without both
+    /// fluxes gets 0 (no window) and a NaN error, as before.
+    pub fn extrapolate_smoothed(
+        &self,
+        fiducial: &[f64],
+        asymptotic: &[f64],
+        fiducial_error: &[f64],
+        asymptotic_error: &[f64],
+        n: f64,
+    ) -> (Vec<f64>, Vec<f64>) {
+        let [nx, ny, nz] = self.mesh.shape();
+        let nv = nx * ny * nz;
+        let len = fiducial.len();
+        let usable = |b: usize| {
+            let (f, h) = (fiducial[b], asymptotic[b]);
+            f > 0.0 && h > 0.0 && f.is_finite() && h.is_finite()
+        };
+        let ln_ratio: Vec<f64> = (0..len)
+            .map(|b| {
+                if usable(b) {
+                    (asymptotic[b] / fiducial[b]).ln()
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let weight: Vec<f64> = (0..len)
+            .map(|b| {
+                if !usable(b) {
+                    return 0.0;
+                }
+                let rf = fiducial_error.get(b).copied().unwrap_or(f64::NAN);
+                let rh = asymptotic_error.get(b).copied().unwrap_or(f64::NAN);
+                let var = rf * rf + rh * rh;
+                if var.is_finite() {
+                    1.0 / var.max(SMOOTHING_MIN_VARIANCE)
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let mut flux = vec![0.0; len];
+        let mut error = vec![f64::NAN; len];
+        for b in 0..len {
+            if !usable(b) {
+                continue;
+            }
+            let (base, v) = (b - b % nv, b % nv);
+            let (ix, iy, iz) = (v % nx, (v / nx) % ny, v / (nx * ny));
+            let (mut sum, mut sum_w) = (0.0, 0.0);
+            for z in iz.saturating_sub(1)..=(iz + 1).min(nz - 1) {
+                for y in iy.saturating_sub(1)..=(iy + 1).min(ny - 1) {
+                    for x in ix.saturating_sub(1)..=(ix + 1).min(nx - 1) {
+                        let u = base + (z * ny + y) * nx + x;
+                        sum += weight[u] * ln_ratio[u];
+                        sum_w += weight[u];
+                    }
+                }
+            }
+            let l = if sum_w > 0.0 {
+                sum / sum_w
+            } else {
+                ln_ratio[b]
+            };
+            let g = (fiducial[b].ln() + (n - 1.0) * l).exp();
+            if g.is_finite() && g > 0.0 {
+                flux[b] = g;
+                let rf = fiducial_error.get(b).copied().unwrap_or(f64::NAN);
+                error[b] = if sum_w > 0.0 {
+                    (rf * rf + (n - 1.0) * (n - 1.0) / sum_w).sqrt()
+                } else {
+                    f64::NAN
+                };
+            }
+        }
+        (flux, error)
     }
 
     /// Extrapolate the original-density flux from the DeGVR fiducial field `F`
@@ -1718,6 +1813,34 @@ mod tests {
         assert!((wwb.lower_bounds[0] - (2.0 / 8.0) / 3.0).abs() < 1e-12);
         // unscored voxel -> sentinel
         assert!(wwb.lower_bounds[3] < 0.0);
+    }
+
+    #[test]
+    fn smoothing_takes_a_noisy_voxel_to_its_neighbours_ratio() {
+        // Four voxels in a row; the asymptotic flux is half the fiducial in
+        // each but the third, where few histories went and it reads five times.
+        let generator = WeightWindowGeneratorDeGVR {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [4.0, 1.0, 1.0], [4, 1, 1]).unwrap(),
+            ..degvr(3.0, 5.0, 5.0)
+        };
+        let fiducial = [1.0, 1.0, 1.0, 0.0];
+        let asymptotic = [0.5, 0.5, 5.0, 0.5];
+        let rf = [0.01, 0.01, 0.01, f64::NAN];
+        let rh = [0.01, 0.01, 1.0, 0.01];
+        let (g, e) = generator.extrapolate_smoothed(&fiducial, &asymptotic, &rf, &rh, 5.0);
+        let plain = generator.extrapolate(&fiducial, &asymptotic, 5.0);
+        // Where the ratio is the same throughout, smoothing leaves it.
+        assert!((g[0] - plain[0]).abs() < 1e-12 && (g[0] - 0.0625).abs() < 1e-12);
+        // The noisy voxel would get 5^4 = 625; smoothed, it is near its
+        // neighbours.
+        assert!((plain[2] - 625.0).abs() < 1e-9);
+        assert!(g[2] < 0.07, "{}", g[2]);
+        // Its error comes from the weights, small since its neighbours are
+        // well resolved.
+        assert!(e[2] < 0.1, "{}", e[2]);
+        // A voxel without both fluxes stays without a window.
+        assert_eq!(g[3], 0.0);
+        assert!(e[3].is_nan());
     }
 
     #[test]
