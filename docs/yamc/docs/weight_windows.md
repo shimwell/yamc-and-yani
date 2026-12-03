@@ -290,7 +290,26 @@ starts with the weight of the neutron that made it). A bin entered fewer than
 20 times, or whose entries went on to score fewer than 10 times, keeps that
 reference window: an importance credited by a few scores is mostly noise.
 
-IMPORTANCE_RESULTS
+Over a coupled case of the benchmark suite in ``tools/vr_suite`` (14.1 MeV
+neutrons, 150 cm of concrete with an offset duct, the photon flux at a
+detector behind it; four seeds, figures of merit per CPU second) and the
+tokamak model of issue #26 at a quarter of its density (``t_tokamak_d25``,
+photon dose outside a 3 m bioshield):
+
+| Case | Windows | Photon result | Figure of merit |
+|---|---|---|---|
+| coupled offset duct | global | 1.0e-4 to 2.6e-4 (+/- 12% to 52%) | 0.20 |
+| | local, for the neutrons | mostly 0.7e-4 to 1.1e-4, once 6.0e-4 (+/- 72%) | 0.32, from runs that under-sample |
+| | coupled, from importances | 1.6e-4 to 2.0e-4 (+/- 8% to 12%) | 0.70 |
+| | analog reference | 1.69e-4 +/- 1% | |
+| tokamak, 25% density | global | no score | 0 |
+| | local, for the neutrons | 1.5e-3 to 4.5e-3 (+/- 20% to 44%) | 0.028 |
+| | coupled, from importances | 2.5e-3 to 3.7e-3 (+/- 12% to 20%) | 0.095 |
+
+At the tokamak's full density neither local method converged in two minutes,
+and the coupled windows scored no neutron dose at all: their importance pass
+saw no neutron reach the detector, so the neutron windows served the photons
+alone. Full depth needs more than one pass's importances.
 
 ## Saving windows
 
