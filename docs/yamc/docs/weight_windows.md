@@ -104,7 +104,11 @@ Whether windows should depend on energy, and where the group edges should go,
 depends on the source, materials and geometry, so it is hard to pick before a
 run. ``energy_bins="auto"`` leaves it to the generation. Both passes score each
 particle's flux in fine groups, two per decade from 1e-5 eV (1 eV for photons)
-to 1 GeV, under windows of one group, built from the groups' flux summed.
+to 1 GeV, under windows of one group, built from the groups' flux summed. They
+also score the flux summed over energy, and a ``relative_error`` stop watches
+that alone, so the generation takes as many histories as one group would: the
+fine groups' bins never all reach the target, and passes waiting for them ran
+to their time limit.
 
 The groups' windows are aligned to the windows of one group, the flux summed
 over every energy. Each group takes the shape of its own extrapolated flux

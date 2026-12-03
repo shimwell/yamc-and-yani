@@ -326,7 +326,9 @@ impl PyWeightWindowBounds {
     ///   ``weight_window_stats`` (as ``TransportResults.weight_window_stats``;
     ///   ``None`` for the fiducial pass, which runs without windows).
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
-    ///   scored window-mesh bins reached, which ``relative_error`` watches.
+    ///   scored window-mesh bins reached, which ``relative_error`` watches;
+    ///   with ``energy_bins="auto"``, of its flux summed over energy, which
+    ///   the stop watches there rather than the fine groups.
     /// - ``local``: for windows generated with ``targets``, a dict with the
     ///   ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
     ///   of passes (each with its ``density_factor``), and ``corridor_voxels``

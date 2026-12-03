@@ -1325,6 +1325,15 @@ impl Model {
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
     ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
+        Self::degvr_flux_tallies_named(generator, fields, "")
+    }
+
+    /// [`Self::degvr_flux_tallies`] with `suffix` on each tally's name.
+    fn degvr_flux_tallies_named(
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
+        suffix: &str,
+    ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
         use yamc_tallies::{EnergyFilter, FluxScore, MeshFilter, ParticleTypeFilter, Score, Tally};
@@ -1335,8 +1344,8 @@ impl Model {
             .map(|(&particle, generator)| {
                 let mut tally = Tally::new();
                 tally.name = Some(match particle {
-                    ParticleType::Neutron => "degvr_flux_neutron".to_string(),
-                    ParticleType::Photon => "degvr_flux_photon".to_string(),
+                    ParticleType::Neutron => format!("degvr_flux_neutron{suffix}"),
+                    ParticleType::Photon => format!("degvr_flux_photon{suffix}"),
                 });
                 tally.scores = vec![Score::Flux(FluxScore)];
                 let mut filters = vec![Filter::Mesh(MeshFilter::new(generator.mesh.clone()))];
@@ -1684,11 +1693,37 @@ impl Model {
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
-        fiducial.tallies = Self::degvr_flux_tallies(generator, &fine)?;
-        fiducial.convergence_targets.clone_from(&targets);
+        // With an automatic grouping the passes also score each particle's
+        // flux summed over energy, and a relative_error stop watches that
+        // alone: the fine groups' bins, two per decade, never all reach it,
+        // and a pass waiting for them ran to its time limit. The groups are
+        // then chosen from as many histories as one group needs.
+        let (pass_tallies, pass_targets) = if generator.auto_energy_groups {
+            let summed: Vec<_> = particles
+                .iter()
+                .map(|_| generator.with_energy_bins(None))
+                .collect();
+            let mut tallies = Self::degvr_flux_tallies(generator, &fine)?;
+            tallies.extend(Self::degvr_flux_tallies_named(
+                generator, &summed, "_summed",
+            )?);
+            let watched: Vec<ConvergenceTarget> = targets
+                .iter()
+                .flat_map(|target| {
+                    tallies[particles.len()..]
+                        .iter()
+                        .map(|t| target.clone().for_name(t.name.clone().unwrap_or_default()))
+                })
+                .collect();
+            (tallies, watched)
+        } else {
+            (Self::degvr_flux_tallies(generator, &fine)?, targets.clone())
+        };
+        fiducial.tallies = pass_tallies.clone();
+        fiducial.convergence_targets.clone_from(&pass_targets);
         fiducial.variance_reduction = Vec::new();
         fiducial.simulate_transport(settings)?;
-        let fiducial_pass = DeGVRPass::of(&fiducial)?;
+        let fiducial_pass = DeGVRPass::of(&fiducial)?.watching(particles.len());
         let mut fiducial_fields: Vec<Vec<f64>> = Vec::with_capacity(particles.len());
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
@@ -1711,14 +1746,14 @@ impl Model {
 
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
-        asymptotic.tallies = Self::degvr_flux_tallies(generator, &fine)?;
-        asymptotic.convergence_targets = targets;
+        asymptotic.tallies = pass_tallies;
+        asymptotic.convergence_targets = pass_targets;
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
             .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
             .collect();
         asymptotic.simulate_transport(settings)?;
-        let asymptotic_pass = DeGVRPass::of(&asymptotic)?;
+        let asymptotic_pass = DeGVRPass::of(&asymptotic)?.watching(particles.len());
 
         // Extrapolate each field to the original density and build each window.
         // With an automatic grouping the groups are chosen here, on the
@@ -5231,6 +5266,16 @@ pub struct LocalGeneration {
 const LOCAL_RAMP_STEP: f64 = 1.6;
 
 impl DeGVRPass {
+    /// For a pass that scored each of `n` fields twice, in fine groups and
+    /// summed over energy (an automatic grouping), the relative errors of the
+    /// summed tallies, which its stop rule watched.
+    fn watching(mut self, n: usize) -> Self {
+        if self.bin_relative_error.len() == 2 * n {
+            self.bin_relative_error = self.bin_relative_error.split_off(n);
+        }
+        self
+    }
+
     /// Read a pass off its model after the run; the model's tallies are the
     /// pass's flux tallies, one per generated particle field.
     fn of(pass: &Model) -> Result<Self, String> {
