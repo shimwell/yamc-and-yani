@@ -681,6 +681,11 @@ pub(crate) fn transport_particle<T: Tracker>(
             );
         }
 
+        // The first window-voxel face before the collision where the windows
+        // check at crossings and would act, when they do.
+        let crossing = next_crossing_check(ctx, particle, dist_collision);
+        let dist_crossing = crossing.map_or(f64::INFINITY, |(_, c)| c.distance);
+
         if let Some(mut boundary_hit) = geometry.closest_boundary_within(
             cell_index,
             particle.position,
@@ -689,7 +694,16 @@ pub(crate) fn transport_particle<T: Tracker>(
             dist_collision,
         ) {
             let dist_surface = boundary_hit.distance;
-            if dist_surface < dist_collision {
+            // A window face on a cell surface (or within the surface
+            // tolerance of one) is checked as part of the surface crossing:
+            // stopping a hair short of the surface would leave the particle on
+            // it without the crossing's bookkeeping.
+            let crossing_on_surface = dist_crossing <= dist_surface + SURFACE_TOLERANCE
+                && dist_crossing >= dist_surface - SURFACE_TOLERANCE;
+            if dist_surface < dist_collision
+                && (dist_surface <= dist_crossing || crossing_on_surface)
+            {
+                count_unchecked_crossings(ctx, particle, dist_surface);
                 if verify_crossing(ctx, particle, cell_index, dist_surface) {
                     continue;
                 }
@@ -734,7 +748,60 @@ pub(crate) fn transport_particle<T: Tracker>(
                     end_position,
                     tracker,
                 );
+                if let Some((index, check)) = crossing.filter(|_| crossing_on_surface)
+                    && particle.alive
+                {
+                    apply_crossing_check(
+                        ctx,
+                        index,
+                        check,
+                        particle,
+                        cell,
+                        rng,
+                        particle_bank,
+                        tracker,
+                    );
+                }
+            } else if let Some((index, check)) =
+                crossing.filter(|_| dist_crossing < dist_collision && !crossing_on_surface)
+            {
+                // (A face on a surface the collision comes before is left for
+                // a later flight: stopping on the surface would lose it.)
+                // A window check at a voxel face, before the collision: fly to
+                // the face, check, and sample the rest of the flight afresh
+                // from there on the next step (flights are memoryless).
+                count_unchecked_crossings(ctx, particle, dist_crossing);
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_crossing)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    dist_crossing,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                particle.move_by(dist_crossing);
+                apply_crossing_check(
+                    ctx,
+                    index,
+                    check,
+                    particle,
+                    cell,
+                    rng,
+                    particle_bank,
+                    tracker,
+                );
             } else {
+                count_unchecked_crossings(ctx, particle, dist_collision);
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_collision)
                 });
@@ -1814,7 +1881,6 @@ pub(crate) fn apply_weight_window<T: Tracker>(
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
-    use crate::ww_maps::{log_distance_outside, MapField, Side};
     let Some(index) = weight_windows
         .iter()
         .position(|w| w.particle == particle.particle_type)
@@ -1822,10 +1888,154 @@ pub(crate) fn apply_weight_window<T: Tracker>(
         return;
     };
     let ww = weight_windows[index];
+    if !ww.checks_collisions() {
+        return;
+    }
     // The window's map, when the run keeps one, and the bin this particle is
     // in. A particle outside the mesh or the energy binning has no bin.
     let map = ww_maps.and_then(|maps| maps.get(index));
     let bin = ww.locate(particle.position, particle.energy);
+    apply_window_at(ww, map, bin, particle, cell, rng, particle_bank, tracker);
+}
+
+/// The first voxel face along this flight, within `max_distance`, where the
+/// particle's window checks at crossings would act; with the index of its
+/// window in `ctx.weight_windows`. `None` when its windows check only at
+/// collisions, or nothing along the flight needs a check.
+#[inline]
+pub(crate) fn next_crossing_check(
+    ctx: &TransportCtx,
+    particle: &yamc_particle::particle::Particle,
+    max_distance: f64,
+) -> Option<(usize, crate::variance_reduction::CrossingCheck)> {
+    if ctx.weight_windows.is_empty() {
+        return None;
+    }
+    let index = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)?;
+    let ww = ctx.weight_windows[index];
+    if !ww
+        .checks_for(crate::options::TrackingMode::Surface)
+        .at_crossings()
+    {
+        return None;
+    }
+    ww.next_crossing_check(
+        particle.position,
+        particle.direction,
+        particle.energy,
+        particle.weight,
+        max_distance,
+    )
+    .map(|check| (index, check))
+}
+
+/// With weight-window maps on, count the window faces this flight crosses,
+/// within `distance`, into a voxel whose window the particle is more than
+/// `max_split` times above, where no check is made: the windows check only
+/// at collisions there, or their crossing factor lets the weight through.
+#[inline]
+pub(crate) fn count_unchecked_crossings(
+    ctx: &TransportCtx,
+    particle: &yamc_particle::particle::Particle,
+    distance: f64,
+) {
+    let Some(maps) = ctx.ww_maps else {
+        return;
+    };
+    let Some(index) = ctx
+        .weight_windows
+        .iter()
+        .position(|w| w.particle == particle.particle_type)
+    else {
+        return;
+    };
+    let ww = ctx.weight_windows[index];
+    let limit = ww.max_split as f64;
+    if ww.checks_for(crate::options::TrackingMode::Surface).entry && ww.crossing_factor <= limit {
+        // Entry checks act on every such crossing.
+        return;
+    }
+    let Some(map) = maps.get(index) else {
+        return;
+    };
+    let w = particle.weight;
+    ww.walk_faces(
+        particle.position,
+        particle.direction,
+        particle.energy,
+        distance,
+        |face| {
+            if let Some(bin) = face.entered
+                && ww
+                    .bounds_at(bin)
+                    .is_some_and(|(_, upper)| w > upper * limit)
+            {
+                map.add(crate::ww_maps::MapField::UncheckedHeavyCrossings, bin, 1);
+            }
+            true
+        },
+    );
+}
+
+/// Apply the window checks a voxel crossing asks for, the particle now at
+/// the face: the window of the voxel left, then that of the voxel entered,
+/// each only where it acts on the weight the particle has by then.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_crossing_check<T: Tracker>(
+    ctx: &TransportCtx,
+    index: usize,
+    check: crate::variance_reduction::CrossingCheck,
+    particle: &mut yamc_particle::particle::Particle,
+    cell: &crate::geometry::cell::Cell,
+    rng: &mut FastRng,
+    particle_bank: &mut ParticleBank,
+    tracker: &mut T,
+) {
+    let ww = ctx.weight_windows[index];
+    let map = ctx.ww_maps.and_then(|maps| maps.get(index));
+    let checks = ww.checks_for(crate::options::TrackingMode::Surface);
+    for (enabled, bin) in [(checks.exit, check.left), (checks.entry, check.entered)] {
+        let Some(bin) = bin.filter(|_| enabled) else {
+            continue;
+        };
+        if !particle.alive || !ww.crossing_acts(bin, particle.weight) {
+            continue;
+        }
+        particle_bank.record_ww_crossing();
+        if let Some(map) = map {
+            map.add(crate::ww_maps::MapField::CrossingChecks, bin, 1);
+        }
+        apply_window_at(
+            ww,
+            map,
+            Some(bin),
+            particle,
+            cell,
+            rng,
+            particle_bank,
+            tracker,
+        );
+    }
+}
+
+/// Apply `ww` to `particle` as if it were in window bin `bin` (`None`
+/// outside the mesh or the energy bins): split it above the window, roulette
+/// it at or below it or below the weight floor, and count what happened.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_window_at<T: Tracker>(
+    ww: &crate::variance_reduction::WeightWindowBounds,
+    map: Option<&crate::ww_maps::WeightWindowMapAccumulator>,
+    bin: Option<usize>,
+    particle: &mut yamc_particle::particle::Particle,
+    cell: &crate::geometry::cell::Cell,
+    rng: &mut FastRng,
+    particle_bank: &mut ParticleBank,
+    tracker: &mut T,
+) {
+    use crate::ww_maps::{log_distance_outside, MapField, Side};
     let Some((lower, upper)) = bin.and_then(|b| ww.bounds_at(b)) else {
         particle_bank.record_ww_no_window();
         if let (Some(map), Some(bin)) = (map, bin) {
@@ -3332,6 +3542,8 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 0.01,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
         };
         let windows = [&ww];
         let cell = make_cell(1);

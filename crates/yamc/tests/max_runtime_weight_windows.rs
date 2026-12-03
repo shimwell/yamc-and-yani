@@ -102,6 +102,8 @@ fn model(path: &str) -> Model {
                 survival_factor: 3.0,
                 max_split: 10,
                 weight_floor: 1e-38,
+                checks: None,
+                crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
             },
         )));
     model

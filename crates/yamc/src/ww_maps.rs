@@ -45,6 +45,15 @@ pub enum MapField {
     /// Copies the history's split budget refused: splits that made fewer
     /// copies than the window asked for, counted in copies.
     SplitsCutShort,
+    /// Checks made as a particle crossed a voxel face (a subset of `Checks`),
+    /// when the windows check at crossings.
+    CrossingChecks,
+    /// Faces a particle crossed into this voxel more than `max_split` times
+    /// above its window with no check there: between collisions, when the
+    /// windows do not check at crossings (or their crossing factor lets the
+    /// weight through). Through a duct or a void, the voxels that see these
+    /// and few checks are where heavy particles pass uncorrected.
+    UncheckedHeavyCrossings,
     /// Collisions in a voxel that has no window (a negative lower bound).
     /// Collisions outside the mesh or the energy binning have no bin, so only
     /// the run's `no_window` total counts them.
@@ -52,7 +61,7 @@ pub enum MapField {
 }
 
 /// Every counter, in storage order, with the name it is reported under.
-pub const MAP_FIELDS: [(MapField, &str); 11] = [
+pub const MAP_FIELDS: [(MapField, &str); 13] = [
     (MapField::Checks, "checks"),
     (MapField::InWindow, "in_window"),
     (MapField::AboveWindow, "above_window"),
@@ -63,6 +72,11 @@ pub const MAP_FIELDS: [(MapField, &str); 11] = [
     (MapField::RouletteSurvivals, "roulette_survivals"),
     (MapField::WeightFloorEvents, "weight_floor_events"),
     (MapField::SplitsCutShort, "splits_cut_short"),
+    (MapField::CrossingChecks, "crossing_checks"),
+    (
+        MapField::UncheckedHeavyCrossings,
+        "unchecked_heavy_crossings",
+    ),
     (MapField::NoWindow, "no_window"),
 ];
 
@@ -260,6 +274,16 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+        }
+    }
+
+    /// A field's discriminant is its place in the storage order.
+    #[test]
+    fn map_fields_are_in_storage_order() {
+        for (i, (field, _)) in MAP_FIELDS.iter().enumerate() {
+            assert_eq!(*field as usize, i);
         }
     }
 

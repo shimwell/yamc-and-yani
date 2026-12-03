@@ -22,8 +22,13 @@ pub struct WeightWindowCounts {
     pub particles: u64,
     /// The most particles one history transported.
     pub max_particles_per_history: u64,
-    /// Collisions at which a window was checked.
+    /// Collisions at which a window was checked, and voxel crossings at which
+    /// one was (see `crossing_checks`).
     pub checks: u64,
+    /// The checks made as particles crossed a window voxel face between
+    /// collisions, when the windows check there.
+    #[serde(default)]
+    pub crossing_checks: u64,
     /// Collisions outside the window's mesh or energy bins, or in a voxel
     /// without a window, where the windows do nothing.
     pub no_window: u64,
@@ -59,6 +64,7 @@ impl WeightWindowCounts {
             .max_particles_per_history
             .max(other.max_particles_per_history);
         self.checks += other.checks;
+        self.crossing_checks += other.crossing_checks;
         self.no_window += other.no_window;
         self.split_events += other.split_events;
         self.split_copies += other.split_copies;
@@ -200,6 +206,12 @@ impl ParticleBank {
         if !survived {
             self.ww_counts.weight_floor_kills += 1;
         }
+    }
+
+    /// Count the check about to be recorded as one made at a voxel crossing.
+    #[inline]
+    pub fn record_ww_crossing(&mut self) {
+        self.ww_counts.crossing_checks += 1;
     }
 
     /// Record a weight-window check that left the particle alone.

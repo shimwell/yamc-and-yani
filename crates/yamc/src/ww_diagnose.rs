@@ -47,6 +47,11 @@ pub struct Finding {
     pub severity: Severity,
     /// The particle whose windows it is about, when it is about one.
     pub particle: Option<ParticleType>,
+    /// The tally it is about, by name (or `"id N"`, or `"tally N"` by
+    /// position), when it is about one; its `bins` then index the tally's
+    /// `mean`, not the windows.
+    #[serde(default)]
+    pub tally: Option<String>,
     /// What was found, in a sentence or two.
     pub message: String,
     /// What to change.
@@ -67,6 +72,7 @@ impl Finding {
             code: code.to_string(),
             severity,
             particle,
+            tally: None,
             message: String::new(),
             suggest: String::new(),
             values: BTreeMap::new(),
@@ -540,6 +546,90 @@ pub fn check_generation(
 }
 
 // ---------------------------------------------------------------------------
+// Tallies
+// ---------------------------------------------------------------------------
+
+/// A bin's error estimate is unreliable above this relative variance of the
+/// variance, as the statistical checks judge it.
+pub const UNDERSAMPLED_VOV: f64 = 0.10;
+/// A tally's variance is finite only when its large-score tail falls faster
+/// than this slope.
+pub const UNDERSAMPLED_TAIL_SLOPE: f64 = 3.0;
+/// Fewest histories before a tally is judged under-sampled.
+pub const MIN_TALLY_HISTORIES: u64 = 100;
+
+/// Tallies whose scores show signs of under-sampling: scored bins whose
+/// variance of the variance is above [`UNDERSAMPLED_VOV`], or a large-score
+/// tail falling slower than [`UNDERSAMPLED_TAIL_SLOPE`]. A few large scores
+/// carry such bins, so their means can sit well below the truth however
+/// small their errors look: with weight windows, usually because particles
+/// reach them too heavy and too rarely.
+pub fn check_tallies(results: &yamc_tallies::transport_results::TransportResults) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (i, r) in results.iter().enumerate() {
+        if r.n_histories < MIN_TALLY_HISTORIES {
+            continue;
+        }
+        let label = match (&r.tally.name, r.tally.tally_id) {
+            (Some(name), _) => name.clone(),
+            (None, Some(id)) => format!("id {id}"),
+            (None, None) => format!("tally {i}"),
+        };
+        let vov = r.variance_of_variance();
+        let bad: Vec<(usize, f64)> = vov
+            .iter()
+            .zip(&r.mean)
+            .enumerate()
+            .filter(|&(_, (&v, &m))| m != 0.0 && v > UNDERSAMPLED_VOV)
+            .map(|(b, (&v, _))| (b, v))
+            .collect();
+        let slope = r.aggregate_tail_slope();
+        let tail_fails = r.statistical_checks().tail_slope_ok == Some(false);
+        if bad.is_empty() && !tail_fails {
+            continue;
+        }
+        let worst = bad.iter().map(|b| b.1).fold(0.0, f64::max);
+        let scored = r.mean.iter().filter(|&&m| m != 0.0).count();
+        let mut parts = Vec::new();
+        if !bad.is_empty() {
+            parts.push(format!(
+                "{} of its {scored} scored bins have a variance of the variance above {} (up \
+                 to {worst:.2})",
+                bad.len(),
+                UNDERSAMPLED_VOV
+            ));
+        }
+        if tail_fails {
+            parts.push(format!(
+                "its large-score tail falls with slope {slope:.1}, not faster than {}",
+                UNDERSAMPLED_TAIL_SLOPE
+            ));
+        }
+        let mut f = Finding::new("tally_undersampled", Severity::Warning, None)
+            .message(format!(
+                "tally {label:?}: {}. A few large scores carry it, so its mean can sit well \
+                 below the truth however small its error looks. With weight windows this \
+                 usually means particles reach it too heavy and too rarely.",
+                parts.join(", and ")
+            ))
+            .suggest(
+                "See where particles arrive heavy (unchecked_heavy_crossings, arrive_too_heavy, \
+                 from a run with weight_window_maps=True) and check the windows at voxel \
+                 crossings there (entry checks are the default under surface tracking; a lower \
+                 crossing_factor, or exit checks too, act sooner); run longer; and do not trust \
+                 these bins until the checks pass.",
+            )
+            .value("bins", bad.len() as f64)
+            .value("worst_variance_of_variance", worst)
+            .value("tail_slope", slope)
+            .bins_by(bad);
+        f.tally = Some(label);
+        out.push(f);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
 // After a run
 // ---------------------------------------------------------------------------
 
@@ -719,6 +809,51 @@ fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
     let checks = m.field("checks").unwrap_or(&[]);
     let total_checks: u64 = checks.iter().sum();
 
+    // Heavy particles crossing voxels with no check: through a duct or void,
+    // what collision checks cannot see.
+    let unchecked = m.field("unchecked_heavy_crossings").unwrap_or(&[]);
+    let passed: Vec<(usize, f64)> = unchecked
+        .iter()
+        .zip(checks)
+        .enumerate()
+        .filter(|&(_, (&u, &c))| u >= MIN_MAP_CHECKS && u > c / 10)
+        .map(|(b, (&u, _))| (b, u as f64))
+        .collect();
+    if !passed.is_empty() {
+        let total: u64 = passed.iter().map(|(b, _)| unchecked[*b]).sum();
+        let unseen = passed
+            .iter()
+            .filter(|(b, _)| unchecked[*b] > checks[*b])
+            .count();
+        let severity = if unseen > 0 {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        out.push(
+            Finding::new("unchecked_heavy_crossings", severity, Some(ww.particle))
+                .message(format!(
+                    "{k} particles crossed into {} window bins {total} times more than \
+                     max_split={} times above the window with no check there, in {unseen} of \
+                     them more often than any check was made: they cross several voxels between \
+                     collisions (a duct, a void, thin material) and arrive far too heavy. What \
+                     lies beyond is under-sampled: a few heavy particles carry it, and a run can \
+                     read low with a small error.",
+                    passed.len(),
+                    ww.max_split
+                ))
+                .suggest(
+                    "Check the windows as particles enter voxels, under surface tracking: leave \
+                     checks unset (collision and entry) or include \"entry\", with a \
+                     crossing_factor no larger than max_split.",
+                )
+                .value("bins", passed.len() as f64)
+                .value("crossings", total as f64)
+                .value("bins_with_more_crossings_than_checks", unseen as f64)
+                .bins_by(passed),
+        );
+    }
+
     // Too heavy: particles arrive more e-folds above the window than one
     // split corrects, plus a margin.
     let heavy: Vec<(usize, f64)> = above
@@ -752,7 +887,8 @@ fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
                 ))
                 .suggest(
                     "A finer window mesh there, smoother windows, or (for streaming paths) \
-                     windows checked as particles cross voxels.",
+                     checks as particles cross voxels: entry checks (the default under surface \
+                     tracking) with a lower crossing_factor, or exit checks too.",
                 )
                 .value("bins", heavy.len() as f64)
                 .value("check_share", share)
@@ -814,6 +950,8 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
         }
     }
 
@@ -880,6 +1018,29 @@ mod tests {
             ..Default::default()
         };
         assert!(check_run(&quiet, &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn unchecked_heavy_crossings_name_the_voxels_collisions_miss() {
+        use crate::ww_maps::{MapField, WeightWindowMapAccumulator};
+        let ww = window(vec![1.0, 0.1], None);
+        let acc = WeightWindowMapAccumulator::new(&ww);
+        // Voxel 1: 50 heavy crossings and 3 checks, a void; voxel 0: 50
+        // crossings but 1,000 checks, material where collisions catch them.
+        acc.add(MapField::UncheckedHeavyCrossings, 1, 50);
+        acc.add(MapField::Checks, 1, 3);
+        acc.add(MapField::UncheckedHeavyCrossings, 0, 50);
+        acc.add(MapField::Checks, 0, 1000);
+        let f = check_run(
+            &WeightWindowCounts::default(),
+            &[],
+            &[&ww],
+            &[acc.snapshot(&ww)],
+        );
+        assert_eq!(codes(&f), ["unchecked_heavy_crossings"]);
+        assert_eq!(f[0].bins, [1]);
+        assert_eq!(f[0].severity, Severity::Warning);
+        assert!(f[0].suggest.contains("entry"));
     }
 
     #[test]
