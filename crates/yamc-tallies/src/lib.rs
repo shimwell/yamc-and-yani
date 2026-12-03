@@ -8,6 +8,7 @@ pub mod convergence;
 pub mod convergence_target;
 pub mod estimator;
 pub mod filter;
+pub mod importance;
 pub mod mesh;
 pub mod mesh_parts;
 pub mod mt;

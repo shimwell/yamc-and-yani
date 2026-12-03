@@ -23,3 +23,13 @@ On a shared machine, `interleave.py` compares the arms of a case fairly: it
 builds every arm once, cycles the seeds over the arms so changes in load fall
 on all of them alike, and scores each run per CPU second rather than per wall
 second.
+
+`t_tokamak` is model B of issue #26: a parametric tokamak plasma, a steel first
+wall, 1 m of Li4SiO4 blanket and a 20 cm steel vessel following the plasma's
+shape, an air hall, and a 3 m concrete bioshield, with a detector cube outside
+the wall scoring neutron and photon dose (ICRP-116, AP) from a coupled run.
+About eighteen decades of neutron attenuation lie between the plasma and the
+detector, so no analog run scores there. `t_tokamak_d25` is the same at 25% of
+every density, shallow enough for an analog reference (two runs of 3e6
+histories score the photon dose to 20% to 40%). Every run records each tally's
+first bin under `tallies`, so both doses are kept.
