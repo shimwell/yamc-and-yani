@@ -733,6 +733,15 @@ pub struct WeightWindowGeneratorDeGVR {
     pub targets: Vec<u32>,
 }
 
+/// How many times a voxel's own log ratio counts in the smoothing of
+/// [`WeightWindowGeneratorDeGVR::extrapolate_smoothed`], against once for each
+/// of its 26 neighbours: as much as all of them together. Over the benchmark
+/// suite in `tools/vr_suite`, a voxel counting once gained most on average
+/// (1.18x) but cost 21% on 40 cm voxels, where the neighbours' average spans
+/// a shield's face; counting 26 times it gained 1.10x and cost nothing in any
+/// case.
+pub const SMOOTHING_OWN_WEIGHT: f64 = 26.0;
+
 /// The smallest variance of a voxel's log ratio the smoothing of
 /// [`WeightWindowGeneratorDeGVR::extrapolate_smoothed`] weights it by: a voxel
 /// the passes resolved to 0.1% does not outweigh its neighbours a
@@ -1124,9 +1133,11 @@ impl WeightWindowGeneratorDeGVR {
     ///
     /// A voxel's ratio is replaced, group by group, by the average of the
     /// ratios of itself and its 26 neighbours, each weighted by the inverse of
-    /// its variance (`r_F^2 + r_H^2`, from the passes' relative errors), so a
-    /// voxel few histories reached takes its neighbours' ratio rather than its
-    /// own noise, raised `N - 1`-fold. The extrapolation multiplies the
+    /// its variance (`r_F^2 + r_H^2`, from the passes' relative errors), the
+    /// voxel's own counting [`SMOOTHING_OWN_WEIGHT`] times: a voxel few
+    /// histories reached takes its neighbours' ratio rather than its own
+    /// noise, raised `N - 1`-fold, while a resolved one keeps its own, as it
+    /// must at a shield's face, where the ratio steps. The extrapolation multiplies the
     /// passes' noise by about `N`; the window of a voxel the passes resolved
     /// stays almost as it was. The error is
     /// `sqrt(r_F^2 + (N - 1)^2 / sum of the weights)`. A voxel without both
@@ -1188,6 +1199,10 @@ impl WeightWindowGeneratorDeGVR {
                     }
                 }
             }
+            // The voxel itself was in the sum once.
+            let extra = (SMOOTHING_OWN_WEIGHT - 1.0) * weight[b];
+            sum += extra * ln_ratio[b];
+            sum_w += extra;
             let l = if sum_w > 0.0 {
                 sum / sum_w
             } else {
