@@ -2092,7 +2092,7 @@ impl Model {
             .collect::<Result<_, String>>()?;
         pass.convergence_targets = targets.to_vec();
         pass.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(
-            neutron.clone(),
+            Self::scaled_for_a_pass(neutron.clone(), births),
         ))];
         let n_cells = generator.targets.len();
         pass.importance_estimation = Some(ImportanceRequest {
