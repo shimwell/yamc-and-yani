@@ -2277,8 +2277,11 @@ impl Model {
                     .iter()
                     .map(|&p| {
                         Some(
-                            crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(
-                                p,
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
+                                crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(
+                                    p,
+                                ),
+                                &self.tally_energy_edges(p),
                             ),
                         )
                     })
