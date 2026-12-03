@@ -971,6 +971,44 @@ impl Model {
         crate::ww_diagnose::check_windows(&windows, &births)
     }
 
+    /// `windows` for a generation pass to run under, scaled to the source
+    /// births like the windows generation returns, unless the scaling would
+    /// change them by no more than rounding.
+    ///
+    /// Windows scaled to a flux peak that is far from where the source is
+    /// born (a plasma: a factor of 3e5 at a quarter of a tokamak's density,
+    /// 1e24 at full density) split every source particle to the history's
+    /// split budget, and a pass under them crawls. A point source at the peak
+    /// gives a factor of 1 to within rounding, and there the windows stay as
+    /// they are: rescaled, the source voxel's lower bound sat within rounding
+    /// of 1/3, where split copies of a source particle land, and a last-bit
+    /// difference between a serial and an MPI flux sum decided their
+    /// roulette.
+    fn scaled_for_a_pass(
+        windows: crate::variance_reduction::WeightWindowBounds,
+        births: &[yamc_particle::particle::Particle],
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        let mut scaled = windows.clone();
+        match scaled.normalise_at_births(births) {
+            Some(f) if (f - 1.0).abs() > PASS_SCALE_TOLERANCE => scaled,
+            _ => windows,
+        }
+    }
+
+    /// Source particles that generated windows are scaled to (see
+    /// [`crate::variance_reduction::WeightWindowBounds::normalise_at_births`]),
+    /// sampled on a stream of their own so the generation passes' histories
+    /// do not change. None without a source.
+    fn normalisation_births(&self) -> Vec<yamc_particle::particle::Particle> {
+        if self.sources.is_empty() {
+            return Vec::new();
+        }
+        let mut rng = FastRng::new(0x5EED_4E04);
+        (0..NORMALISATION_BIRTHS)
+            .map(|_| self.sample_source(&mut rng))
+            .collect()
+    }
+
     /// Sample a particle from the source(s), selecting by strength weight.
     pub fn sample_source<R: rand::Rng + ?Sized>(
         &self,
@@ -1653,6 +1691,7 @@ impl Model {
         }
         let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
+        let births = self.normalisation_births();
         // The groups each particle's fiducial flux is scored in: the given
         // ones, or with an automatic grouping that particle's fine groups.
         let fine: Vec<_> = particles
@@ -1688,7 +1727,10 @@ impl Model {
                     f.len()
                 ));
             }
-            fiducial_windows.push(fine[i].build_bounds(&f, particle));
+            fiducial_windows.push(Self::scaled_for_a_pass(
+                fine[i].build_bounds(&f, particle),
+                &births,
+            ));
             fiducial_fields.push(f);
         }
 
@@ -1712,6 +1754,7 @@ impl Model {
         // scored it well.
         let mut windows = Vec::with_capacity(particles.len());
         let mut window_relative_error = Vec::with_capacity(particles.len());
+        let mut source_scale = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
             let expected = fine[i].n_groups() * nv;
@@ -1744,7 +1787,8 @@ impl Model {
             } else {
                 fine[i].clone()
             };
-            let built = field.build_bounds(&g, particle);
+            let mut built = field.build_bounds(&g, particle);
+            source_scale.push(built.normalise_at_births(&births));
             // A bin without a window has no error to speak of.
             for (e, &l) in g_error.iter_mut().zip(&built.lower_bounds) {
                 if l < 0.0 {
@@ -1765,6 +1809,7 @@ impl Model {
                 Vec::new()
             },
             window_relative_error,
+            source_scale,
             local: None,
         };
         Ok((windows, report))
@@ -1817,6 +1862,7 @@ impl Model {
         let nv = generator.mesh.num_voxels();
         let ng = generator.n_groups();
         let reverse_sources = self.target_sources(generator)?;
+        let births = self.normalisation_births();
 
         let one_field = std::slice::from_ref(generator);
         let run_pass = |density: f64,
@@ -1901,7 +1947,8 @@ impl Model {
             } else {
                 fields[0].clone()
             };
-            let (flux, error, pass) = run_pass(densities[k], Some(masked(&predicted)), None)?;
+            let windows = Self::scaled_for_a_pass(masked(&predicted), &births);
+            let (flux, error, pass) = run_pass(densities[k], Some(windows), None)?;
             fields.push(flux);
             last_error = error;
             ramp.push((densities[k], pass));
@@ -1909,7 +1956,10 @@ impl Model {
 
         // 3. The full-density flux, masked.
         let full = fields.last().cloned().unwrap_or_default();
-        let windows = masked(&full);
+        // Scaled to the source only now: the passes ran under the windows
+        // they always have, so their histories do not change.
+        let mut windows = masked(&full);
+        let scale = windows.normalise_at_births(&births);
         let window_relative_error: Vec<f64> = last_error
             .iter()
             .zip(&windows.lower_bounds)
@@ -1926,6 +1976,7 @@ impl Model {
             asymptotic: final_pass,
             fine_energy_bins: Vec::new(),
             window_relative_error: vec![window_relative_error],
+            source_scale: vec![scale],
             local: Some(LocalGeneration {
                 targets: generator.targets.clone(),
                 reverse: reverse_pass,
@@ -5155,6 +5206,14 @@ pub struct DeGVRReport {
     /// here; empty for windows saved before it was recorded.
     #[serde(skip)]
     pub window_relative_error: Vec<Vec<f64>>,
+    /// Per particle, in `particles` order, the factor the windows were scaled
+    /// by so the source particles start at their survival weight (see
+    /// [`crate::variance_reduction::WeightWindowBounds::normalise_at_births`]):
+    /// 1 for a point source at the flux peak, `None` for a particle no source
+    /// emits (secondary photons), whose windows keep their scaling to the
+    /// flux peak.
+    #[serde(default)]
+    pub source_scale: Vec<Option<f64>>,
     /// For local windows (generated with `targets`), how: the reverse pass,
     /// the density ramp and the corridor. `fiducial` is then the forward
     /// analog pass and `asymptotic` the last, full-density pass of the ramp.
@@ -5175,6 +5234,15 @@ pub struct LocalGeneration {
     pub corridor_voxels: usize,
     pub scored_voxels: usize,
 }
+
+/// How far from 1 a source scale must be before generation scales the
+/// windows its passes run under (see `Model::scaled_for_a_pass`).
+const PASS_SCALE_TOLERANCE: f64 = 1.0e-6;
+
+/// Source particles sampled to scale generated windows to the source: enough
+/// that the geometric mean of their windows is good to about 1% however
+/// widely the windows vary over a volume source.
+const NORMALISATION_BIRTHS: usize = 4096;
 
 /// How much the density rises per step of the local generation's ramp.
 const LOCAL_RAMP_STEP: f64 = 1.6;
