@@ -288,9 +288,9 @@ try {
   // enter voxels by default gives 1.176e-05 +/- 13%, scaling the generated
   // windows to the source rather than the flux peak 1.258e-05 +/- 14%, and
   // smoothing each voxel's flux ratio with its neighbours' before the
-  // extrapolation PENDING.
+  // extrapolation 1.398e-05 +/- 12%.
   out = await runCode(examples["Weight windows"]);
-  check(out.includes("      295    0.000e+00 +/-   0%    1.198e-05 +/-  11%"), "weight windows: only the windows reach the back", out);
+  check(out.includes("      295    0.000e+00 +/-   0%    1.398e-05 +/-  12%"), "weight windows: only the windows reach the back", out);
   check(out.includes("Layers with a score: analog 27 of 30, weight windows 30 of 30"), "weight windows: layers reached");
   check((await app(() => window.yamcOnline.plots)) === 2, "weight windows drew both flux maps");
 
