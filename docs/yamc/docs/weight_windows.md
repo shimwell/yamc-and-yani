@@ -359,6 +359,28 @@ breaks even and 10 gains 1.2x there. Compare ``results.time_to_error`` with
 ``checks=["collision"]`` or a larger ``crossing_factor`` on a short run where
 that matters.
 
+### Between voxel centres
+
+A window is constant over its voxel, so windows that fall steeply fall in
+steps at the voxel faces: a particle colliding just short of a face is checked
+against the window of the voxel it is in, however far the next one sits below.
+``interpolated=True`` blends the window at a point between the centres of the
+eight voxels around it instead (the logarithms of the bounds, weighted
+trilinearly by nearness), so windows falling by a constant factor per voxel
+fall by a constant factor per centimetre:
+
+<!-- doctest: skip -->
+```python
+windows.interpolated = True
+print(windows.window((x, y, z), energy))  # the blended window at that point
+```
+
+A neighbour without a window drops out of the blend, and beyond the outermost
+voxel centres the window is the outermost voxel's. Crossing checks see the
+blended window at the face, the same from both sides.
+
+INTERPOLATION_RESULTS
+
 A run with ``weight_window_maps=True`` counts, per voxel,
 ``unchecked_heavy_crossings``: faces a particle crossed more than
 ``max_split`` times above the window with no check there (checks at

@@ -344,6 +344,45 @@ def test_weight_window_stats():
     assert s["coverage"]["neutron"]["short_on"] == ["z"]
 
 
+def test_interpolated_windows_blend_between_voxel_centres():
+    # Four voxels along x with windows falling tenfold per voxel. Taken from
+    # the voxel a point is in, the window steps at each face; interpolated,
+    # it is blended (the logarithms, weighted by nearness) between the voxel
+    # centres around the point, so it falls smoothly.
+    mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[4, 1, 1], shape=[4, 1, 1])
+    ww = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5, 0.05, 0.005, 0.0005], ratio=5.0)
+    assert ww.interpolated is False
+    assert ww.window((1.9, 0.5, 0.5), 1.0e6) == pytest.approx((0.05, 0.25))
+    ww.interpolated = True
+    assert ww.window((1.5, 0.5, 0.5), 1.0e6) == pytest.approx((0.05, 0.25))
+    on_face = math.sqrt(0.05 * 0.005)
+    assert ww.window((2.0, 0.5, 0.5), 1.0e6) == pytest.approx((on_face, 5.0 * on_face))
+    # Beyond the outermost centres the window is the outermost voxel's.
+    assert ww.window((0.2, 0.5, 0.5), 1.0e6) == pytest.approx((0.5, 2.5))
+    # Saved and built with it.
+    assert yamc.WeightWindowBounds.from_arrow(ww.to_arrow()).interpolated is True
+    built = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5] * 4, interpolated=True)
+    assert built.interpolated is True
+
+
+@requires_data
+def test_interpolated_windows_keep_the_flux_unbiased():
+    # Windows falling tenfold per 5 cm, far faster than the flux, split and
+    # roulette hard; blended between voxel centres they still leave the flux
+    # where it was.
+    model, windows, tally = _rod_with_falling_windows()
+    analog = yamc.Model(geometry=model.geometry, source=model.source, tallies=[tally])
+    reference = analog.simulate_transport(total_particles=40_000, seed=1)["flux"]
+    windows.interpolated = True
+    model.variance_reduction = [windows]
+    blended = model.simulate_transport(total_particles=4_000, seed=2)
+    assert blended.weight_window_stats["split_events"] > 0
+    for voxel in range(4):
+        a, w = reference.mean[voxel], blended["flux"].mean[voxel]
+        sigma = math.hypot(a * reference.relative_error[voxel], w * blended["flux"].relative_error[voxel])
+        assert abs(w - a) < 4 * sigma, voxel
+
+
 def _rod_with_falling_windows(groups=1, **ww):
     """The aluminium rod of ``test_weight_window_stats``, with windows falling
     tenfold per 5 cm voxel from 0.3 at the source, the same in each of

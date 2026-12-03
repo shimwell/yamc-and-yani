@@ -33,6 +33,8 @@ def _arm_model(case, arm):
             w.checks = settings["checks"].split("+")
         if "crossing_factor" in settings:
             w.crossing_factor = float(settings["crossing_factor"])
+        if "interpolated" in settings:
+            w.interpolated = settings["interpolated"] in ("1", "true", "yes")
     return case.make_model(windows), bool(windows)
 
 
