@@ -1,4 +1,8 @@
-# Coupling to a heat solve
+# How hot does a liquid breeder get under nuclear heating?
+
+**Uses:** tet meshes from CAD ([Geometry](../geometry.md)), heating on a mesh
+([Tallies](../tallies.md)), per-tet densities ([Models](../models.md)) and
+unit conversion of the [results](../results.md).
 
 This example couples yamc's nuclear heating to a steady heat conduction solve in
 [FEniCSx](https://fenicsproject.org/), and feeds the temperature back into
