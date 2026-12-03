@@ -344,7 +344,9 @@ downloads what it needs from it, says so once, and leaves the older folder in
 place; every file one run reads from a library comes from a single release.
 Without a connection, yamc uses the newest cached release that already holds
 every file the run needs and says which; only a file missing from the cache is
-then an error. Results record the release of each library they used:
+then an error. To have every file in the cache before going without one, see
+[Downloading a whole library](#downloading-a-whole-library). Results record the
+release of each library they used:
 ``TransportResults.runs[i]["data_releases"]`` and
 ``TransmutationResults.data_releases``, each mapping a keyword to its
 ``release``, ``manifest_sha256``, ``format_version``, ``offline`` and
@@ -383,8 +385,10 @@ yamc.transmutation_fission_yields = "/data/endf-b8.1"
 
 A copy of every file a published release's ``manifest.json`` lists, from
 ``https://yamc-data.xsplot.com/<keyword>/<release>/``, with the manifest itself
-at the top, is such a folder, and so is a release folder in the cache
-(``<cache dir>/<keyword>/<release>/``) for the files it holds.
+at the top, is such a folder (``yamc.download_library`` makes one: see
+[Downloading a whole library](#downloading-a-whole-library)), and so is a
+release folder in the cache (``<cache dir>/<keyword>/<release>/``) for the
+files it holds.
 
 Nothing is downloaded. The manifest is read as a published release's is: a
 ``format_version`` this build does not read is refused with the advice to
@@ -423,12 +427,115 @@ pprint.pprint(report, sort_dicts=False)
 ``ok`` is ``True`` when ``missing``, ``changed`` and ``unlisted`` are all empty.
 An unlisted file fails the check, because results identify the library by the
 manifest's sha256 and a file the manifest does not list is data that identity
-does not cover. A release folder in the cache holds only the files runs have
-downloaded, so the rest are reported missing.
+does not cover. A release folder in the cache holds only the files runs (or
+``yamc.download_library``) have downloaded, so the rest are reported missing.
 
 A bare name that is both a keyword and a folder in the working directory
 (``endf-b8.1`` with a folder ``./endf-b8.1`` beside it) is refused rather than
 guessed at. Write ``./endf-b8.1`` or an absolute path to mean the folder.
+
+#### Downloading a whole library
+
+A run downloads only the files it reads. ``yamc.download_library`` downloads a
+whole library, or the parts of it you name, ahead of time: every file of the
+release the keyword resolves to now, each checked against the size and sha256
+its ``manifest.json`` gives it, as every download is.
+
+By default the files go into the release's folder in the cache, where a run
+looks first, so every later run that names the keyword finds them there with no
+connection, and nothing about the run changes:
+
+<!-- doctest: skip -->
+```python
+yamc.download_library("endf-b8.1")
+
+# Later, online or not:
+yamc.neutron_cross_section_data = "endf-b8.1"
+```
+
+Files the cache already holds are kept and not fetched again, so running it
+again fetches only what is missing, and an interrupted download resumes.
+
+With ``path`` the files go into a folder of your own instead, a copy to keep.
+Only the latest release of each library is hosted, so a copy (or a library you
+build yourself, below) is how to hold one release fixed for as long as you like.
+The folder gets the release's ``manifest.json`` byte for byte, so it is a
+library folder as above: every setting can name it, and ``yamc.verify_library``
+checks it:
+
+<!-- doctest: skip -->
+```python
+import pprint
+
+report = yamc.download_library("irdff-ii", path="/data/irdff-ii")
+pprint.pprint(report, sort_dicts=False)
+assert yamc.verify_library("/data/irdff-ii")["ok"]
+
+yamc.transmutation_branch_ratios = "/data/irdff-ii"
+```
+
+Here the cache already held the release, so every file was copied from it
+rather than downloaded:
+
+```text
+{'keyword': 'irdff-ii',
+ 'release': '2026-11-13',
+ 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'path': '/data/irdff-ii',
+ 'parts': ['branching'],
+ 'file_count': 3,
+ 'total_bytes': 6509599,
+ 'downloaded': 0,
+ 'downloaded_bytes': 0,
+ 'copied': 3,
+ 'copied_bytes': 6509599,
+ 'already_present': 0}
+```
+
+``downloaded`` (with ``downloaded_bytes``) counts the files fetched from the
+origin, ``copied`` (with ``copied_bytes``) those taken from the cache, and
+``already_present`` those the folder held already. A copy takes each file the
+cache holds from there, checked against the manifest, rather than downloading it
+again, and adds nothing to the cache. The folder must be new, empty or an earlier copy of the
+same release, and not inside ``yamc.cache_dir()``; a folder holding other files,
+or another release's manifest, is refused. Running it again on an earlier copy
+re-hashes the files it holds, keeps those that match the manifest and fetches the
+rest, so it both resumes and repairs.
+
+``parts`` chooses what to download, by the names ``yamc.generate_library`` uses:
+``"neutron"``, ``"photon"``, ``"photonuclear"``, ``"thermal"``, ``"decay"``,
+``"reactions"``, ``"fission_yields"`` and ``"branching"``. The default is every
+part the release publishes. A name that is not a part is a ``ValueError``, and a
+part the release does not publish is refused naming those it does. The release's
+``NOTICE.md`` (who made the library, what to cite) comes with any selection:
+
+<!-- doctest: skip -->
+```python
+# ENDF/B-VIII.1's decay data, fission yields and isomeric branching, and no
+# cross sections.
+yamc.download_library("endf-b8.1", parts=["decay", "fission_yields", "branching"])
+
+# Add the neutron data to the same copy later.
+yamc.download_library("endf-b8.1", parts=["decay"], path="/data/endf-b8.1")
+yamc.download_library("endf-b8.1", parts=["neutron"], path="/data/endf-b8.1")
+```
+
+A copy of some parts keeps the whole release's manifest, so
+``yamc.verify_library`` reports the other parts' files as ``missing`` until they
+are downloaded too. Temperatures cannot be chosen: a nuclide's files hold all of
+its temperatures, and the manifest pins each file whole.
+
+Files are fetched several nuclides at a time. Each nuclide's files are moved into
+place together once all of them have matched the manifest, so a folder never
+holds half a nuclide, and a
+``<keyword> release <release>: k of N file(s), x GB of y GB`` line reports
+progress. A file that does not match the manifest stops the download with an
+error naming it; so does Ctrl-C, once the files being fetched finish. What is in
+place stays either way, and running again fetches only the rest.
+
+The data origin must answer, since the release to download is the one it names:
+without a connection ``yamc.download_library`` is an error, while runs go on
+reading what the cache holds.
 
 #### Building a library yourself
 

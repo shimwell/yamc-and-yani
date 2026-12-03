@@ -131,7 +131,8 @@ impl Origin {
             })
             .collect();
         let mut manifest = serde_json::json!({
-            "schema": "test",
+            "schema": "yamc-data-manifest",
+            "schema_version": 1,
             "keyword": keyword,
             "release": release,
             "format_version": 2,
@@ -1855,4 +1856,395 @@ fn a_thermal_table_is_not_extrapolated() {
     let reg = registry(&origin.url, &root);
     let err = fetch_thermal(&reg, "c_Graphite", "250").unwrap_err();
     assert!(err.contains("296K"), "{err}");
+}
+
+// download_library: a whole release, or some of its parts, into the cache or
+// into a folder of its own.
+
+const LIBRARY_RELEASE: &str = "2026-10-01";
+
+/// Two nuclides, the neutron index, a decay subsection and the notice: 16
+/// files of the parts `neutron` and `decay`.
+fn publish_library(origin: &Origin, release: &str) {
+    publish(
+        origin,
+        release,
+        &["Fe56", "Li6"],
+        &[
+            ("neutron/index.json", b"{\"format\":1}"),
+            (
+                "transmutation/decay.arrow/nuclides.arrow",
+                b"decay nuclides",
+            ),
+            ("transmutation/decay.arrow/provenance.json", b"{}"),
+            ("NOTICE.md", b"# endf-b8.1\n"),
+        ],
+    );
+}
+
+/// Requests for release files, leaving out the pointer and the manifest.
+fn data_hits(origin: &Origin) -> usize {
+    origin
+        .hits()
+        .iter()
+        .filter(|h| !h.contains("latest.json") && !h.ends_with("manifest.json"))
+        .count()
+}
+
+/// The entries of `dir` whose names start with a dot: staging left behind.
+fn hidden(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.'))
+        .collect()
+}
+
+#[test]
+fn a_library_downloads_whole_into_the_cache_and_serves_later_runs_offline() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", None, None, None)
+        .expect("download");
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    assert_eq!(report.path, release_dir);
+    assert_eq!(report.release, LIBRARY_RELEASE);
+    assert_eq!(report.parts, ["neutron", "decay"]);
+    assert_eq!(
+        (
+            report.file_count,
+            report.downloaded,
+            report.copied,
+            report.already_present
+        ),
+        (16, 16, 0, 0)
+    );
+    assert_eq!(report.downloaded_bytes, report.total_bytes);
+    // Every file the manifest lists is in place as published.
+    let check = crate::storage::release::verify_folder(&release_dir).unwrap();
+    assert!(check.ok(), "{check:?}");
+    assert_eq!(report.manifest_sha256, check.release.manifest_sha256);
+    assert!(hidden(&release_dir).is_empty());
+    // A download is not a run reading data, so it records no release used.
+    assert!(reg.data_releases().is_empty());
+
+    // A later run needs no connection.
+    let offline = registry(&dead_origin(), &root);
+    let dir = fetch(&offline, "Li6").expect("served from the cache");
+    assert_eq!(
+        fs::read(dir.join("energy.arrow")).unwrap(),
+        b"Li6 energy.arrow of 2026-10-01"
+    );
+    fetch_subsection(&offline, "endf-b8.1", "decay").expect("decay from the cache");
+    assert!(offline.data_releases()["endf-b8.1"].offline);
+}
+
+#[test]
+fn a_library_download_fetches_only_what_the_cache_lacks() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-topup");
+    let reg = registry(&origin.url, &root);
+    fetch(&reg, "Fe56").expect("a run's download");
+    assert_eq!(data_hits(&origin), 6);
+
+    let report = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!((report.downloaded, report.already_present), (10, 6));
+    assert_eq!(data_hits(&origin), 16);
+
+    let again = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!((again.downloaded, again.already_present), (0, 16));
+    assert_eq!(data_hits(&origin), 16, "nothing is fetched twice");
+}
+
+#[test]
+fn parts_choose_what_a_library_download_fetches() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-parts");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", Some(&["decay"]), None, None)
+        .unwrap();
+    assert_eq!(report.parts, ["decay"]);
+    // The subsection's two files, and the notice that goes with any part.
+    assert_eq!((report.file_count, report.downloaded), (3, 3));
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    assert!(release_dir.join("NOTICE.md").is_file());
+    assert!(release_dir
+        .join("transmutation/decay.arrow/nuclides.arrow")
+        .is_file());
+    assert!(!release_dir.join("neutron").exists());
+}
+
+#[test]
+fn a_library_download_refuses_what_it_cannot_fetch_before_fetching_anything() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-refused");
+    let reg = registry(&origin.url, &root);
+
+    let err = reg
+        .download_library("endf-b8.0", None, None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("\"endf-b8.0\" is not a hosted library") && err.contains("endf-b8.1"),
+        "{err}"
+    );
+    let err = reg
+        .download_library("endf-b8.1", Some(&["gamma"]), None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("\"gamma\" is not a part of a library")
+            && err.contains("neutron, photon, photonuclear, thermal, decay"),
+        "{err}"
+    );
+    let err = reg
+        .download_library("endf-b8.1", Some(&[]), None, None)
+        .unwrap_err();
+    assert!(err.contains("no parts are named"), "{err}");
+    assert!(origin.hits().is_empty(), "{:?}", origin.hits());
+
+    // A part the release does not publish needs its manifest to tell.
+    let err = reg
+        .download_library("endf-b8.1", Some(&["neutron", "photon"]), None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("release 2026-10-01 publishes no photon data; it publishes neutron, decay"),
+        "{err}"
+    );
+    assert_eq!(data_hits(&origin), 0);
+}
+
+#[test]
+fn a_library_download_needs_the_origin() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-offline");
+    registry(&origin.url, &root)
+        .download_library("endf-b8.1", Some(&["decay"]), None, None)
+        .unwrap();
+
+    let offline = registry(&dead_origin(), &root);
+    let err = offline
+        .download_library("endf-b8.1", None, None, None)
+        .unwrap_err();
+    assert!(err.contains("could not be reached"), "{err}");
+    assert!(err.contains("the cache holds"), "{err}");
+}
+
+#[test]
+fn a_file_that_does_not_verify_fails_the_download_and_a_second_call_finishes_it() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let path = "endf-b8.1/2026-10-01/neutron/Li6.arrow/reactions.arrow";
+    let good = origin.files.lock().unwrap()[path].clone();
+    let mut bad = good.clone();
+    bad[0] ^= 1;
+    origin.put(path, &bad);
+    let root = Scratch::new("library-corrupt");
+    let reg = registry(&origin.url, &root);
+
+    let err = reg
+        .download_library("endf-b8.1", None, None, None)
+        .unwrap_err();
+    assert!(
+        err.contains("sha256 mismatch") && err.contains("neutron/Li6.arrow/reactions.arrow"),
+        "{err}"
+    );
+    assert!(err.contains("running again fetches only the rest"), "{err}");
+    let release_dir = root.0.join("endf-b8.1").join(LIBRARY_RELEASE);
+    // Li6's files are placed together or not at all.
+    assert!(!release_dir.join("neutron/Li6.arrow").exists());
+    assert!(hidden(&release_dir).is_empty());
+
+    origin.put(path, &good);
+    let report = reg.download_library("endf-b8.1", None, None, None).unwrap();
+    assert_eq!(
+        report.downloaded + report.already_present,
+        report.file_count
+    );
+    assert!(crate::storage::release::verify_folder(&release_dir)
+        .unwrap()
+        .ok());
+}
+
+#[test]
+fn a_stopped_library_download_fetches_nothing_more() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-stopped");
+    let stop = AtomicBool::new(true);
+    let err = registry(&origin.url, &root)
+        .download_library("endf-b8.1", None, None, Some(&stop))
+        .unwrap_err();
+    assert!(err.contains("stopped"), "{err}");
+    assert!(err.contains("0 of the 16 file(s) are in place"), "{err}");
+    assert_eq!(data_hits(&origin), 0);
+}
+
+#[test]
+fn a_copy_at_a_path_is_a_local_library_that_verifies() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-copy-cache");
+    let mine = Scratch::new("library-copy");
+    let dest = mine.0.join("endf-b8.1");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&dest), None)
+        .unwrap();
+    assert_eq!(report.path, dest);
+    assert_eq!(
+        (report.downloaded, report.copied, report.already_present),
+        (16, 0, 0)
+    );
+    // The manifest is the one published, byte for byte.
+    let published = origin.files.lock().unwrap()["endf-b8.1/2026-10-01/manifest.json"].clone();
+    assert_eq!(fs::read(dest.join("manifest.json")).unwrap(), published);
+    let check = crate::storage::release::verify_folder(&dest).unwrap();
+    assert!(check.ok(), "{check:?}");
+    assert_eq!(check.release.manifest_sha256, report.manifest_sha256);
+    assert!(hidden(&dest).is_empty());
+
+    // It is a local library.
+    let local = super::super::local_release::open(&dest)
+        .unwrap()
+        .expect("a release folder");
+    let fe56 = local.particle(DataKind::Neutron, "Fe56").expect("Fe56");
+    assert_eq!(
+        fs::read(fe56.join("reactions.arrow")).unwrap(),
+        b"Fe56 reactions.arrow of 2026-10-01"
+    );
+    local.subsection("decay").expect("decay");
+
+    // The copy added no data to the cache.
+    let cached: Vec<String> = fs::read_dir(root.0.join("endf-b8.1").join(LIBRARY_RELEASE))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(cached, ["manifest.json"]);
+}
+
+#[test]
+fn a_copy_takes_what_the_cache_holds_once_it_verifies() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-copy-from-cache");
+    let mine = Scratch::new("library-copy-reuse");
+    let dest = mine.0.join("lib");
+    let reg = registry(&origin.url, &root);
+    let fe56 = fetch(&reg, "Fe56").expect("a run's download");
+    // One cached file no longer matches its manifest entry.
+    fs::write(
+        fe56.join("energy.arrow"),
+        b"Fe56 energy.arrow of 2026-10-0X",
+    )
+    .unwrap();
+    let before = data_hits(&origin);
+
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&dest), None)
+        .unwrap();
+    assert_eq!((report.copied, report.downloaded), (5, 11));
+    assert_eq!(data_hits(&origin), before + 11);
+    assert!(crate::storage::release::verify_folder(&dest).unwrap().ok());
+}
+
+#[test]
+fn a_copy_of_some_parts_is_completed_and_repaired_by_a_second_call() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-partial-cache");
+    let mine = Scratch::new("library-partial");
+    let reg = registry(&origin.url, &root);
+
+    let report = reg
+        .download_library("endf-b8.1", Some(&["neutron"]), Some(&mine.0), None)
+        .unwrap();
+    assert_eq!(
+        (report.parts.as_slice(), report.file_count),
+        (&["neutron".to_string()][..], 14)
+    );
+    // The manifest is the whole release's, so the other part is missing.
+    let check = crate::storage::release::verify_folder(&mine.0).unwrap();
+    assert_eq!(
+        check.missing,
+        [
+            "transmutation/decay.arrow/nuclides.arrow",
+            "transmutation/decay.arrow/provenance.json"
+        ]
+    );
+    assert!(check.changed.is_empty() && check.unlisted.is_empty());
+
+    // An edited file is replaced, the rest kept.
+    fs::write(mine.0.join("neutron/Li6.arrow/energy.arrow"), b"edited").unwrap();
+    let report = reg
+        .download_library("endf-b8.1", None, Some(&mine.0), None)
+        .unwrap();
+    assert_eq!((report.downloaded, report.already_present), (3, 13));
+    assert!(crate::storage::release::verify_folder(&mine.0)
+        .unwrap()
+        .ok());
+}
+
+#[test]
+fn a_copy_refuses_a_folder_it_must_not_write_into() {
+    let origin = Origin::start();
+    publish_library(&origin, LIBRARY_RELEASE);
+    let root = Scratch::new("library-dest-cache");
+    let mine = Scratch::new("library-dest");
+    let reg = registry(&origin.url, &root);
+    let copy = |dest: &Path| reg.download_library("endf-b8.1", None, Some(dest), None);
+
+    let err = copy(&root.0.join("mine")).unwrap_err();
+    assert!(err.contains("inside the nuclear data cache"), "{err}");
+    let file = mine.0.join("file");
+    fs::write(&file, b"x").unwrap();
+    let err = copy(&file).unwrap_err();
+    assert!(err.contains("is not a folder"), "{err}");
+    let other = mine.0.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("notes.txt"), b"mine").unwrap();
+    let err = copy(&other).unwrap_err();
+    assert!(
+        err.contains("already holds files and no manifest.json"),
+        "{err}"
+    );
+    assert!(origin.hits().is_empty(), "{:?}", origin.hits());
+    assert!(!root.0.join("mine").exists());
+
+    // A copy of one release is not filled from another.
+    let older = mine.0.join("older");
+    copy(&older).unwrap();
+    publish_library(&origin, "2026-11-01");
+    let err = registry(&origin.url, &root)
+        .download_library("endf-b8.1", None, Some(&older), None)
+        .unwrap_err();
+    assert!(
+        err.contains("already holds 'endf-b8.1' release 2026-10-01")
+            && err.contains("not 'endf-b8.1' release 2026-11-01"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_release_file_is_placed_with_its_folder() {
+    assert_eq!(
+        folder_of("neutron/Fe56.arrow/reactions.arrow"),
+        "neutron/Fe56.arrow"
+    );
+    assert_eq!(folder_of("neutron/Fe56.arrow/a/b"), "neutron/Fe56.arrow");
+    assert_eq!(folder_of("neutron/index.json"), "neutron");
+    assert_eq!(folder_of("NOTICE.md"), "");
+    assert_eq!(readable_size(999), "999 bytes");
+    assert_eq!(readable_size(1_250_000), "1.2 MB");
+    assert_eq!(readable_size(9_800_000_000), "9.8 GB");
 }
