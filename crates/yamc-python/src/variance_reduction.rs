@@ -343,6 +343,16 @@ impl PyWeightWindowBounds {
     ///   about N, so a bin both passes resolved to 10% carries a window
     ///   uncertain by about half at N = 5. ``None`` for windows saved before it
     ///   was recorded.
+    /// - ``source_scale``: the factor the windows were scaled by so the
+    ///   source particles start at their survival weight
+    ///   (``survival_factor * lower``) on average, the geometric mean over
+    ///   4096 sampled source particles. Generation first scales each energy
+    ///   group to its flux peak, which puts a point source in a void there
+    ///   already (a factor of 1); a source spread over voxels of different
+    ///   flux, such as a plasma, moves the windows. ``None`` for a particle no
+    ///   source emits (the photons of a coupled run), whose windows stay
+    ///   scaled to the flux peak, and for windows saved before it was
+    ///   recorded.
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -374,6 +384,10 @@ impl PyWeightWindowBounds {
                 .get(g.field)
                 .filter(|e| !e.is_empty())
                 .cloned(),
+        )?;
+        d.set_item(
+            "source_scale",
+            g.report.source_scale.get(g.field).copied().flatten(),
         )?;
         let local = match &g.report.local {
             Some(l) => {

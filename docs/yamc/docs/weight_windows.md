@@ -209,6 +209,18 @@ It reports a pass that stopped on its budget before converging
 (``noisy_windows``, worst first in ``bins``), and the checks of
 ``model.check_weight_windows()`` that need no source.
 
+The windows' scale is set at the source. Generation first scales each energy
+group's windows to its flux peak, then scales them all by one factor, so the
+model's source particles start at their window's survival weight
+(``survival_factor * lower``) on a geometric average over 4096 sampled births.
+They are then neither split nor rouletted at their first collision.
+``source_scale`` is that factor. It is 1 for a point source at the flux peak,
+which is born there already. A source spread over voxels of very different
+flux, such as a plasma or a source inside a shield, moves the windows: scaled
+to the peak instead, its particles born away from the peak would start above
+their windows and be split at once. ``source_scale`` is ``None`` for the photons of a coupled
+run, which no source emits; their windows stay scaled to the photon flux peak.
+
 ### Windows for one target
 
 DeGVR windows are global: they spread the effort so every voxel of the mesh

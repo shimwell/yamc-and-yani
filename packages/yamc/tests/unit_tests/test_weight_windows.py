@@ -628,6 +628,31 @@ def test_generation_report_shows_a_pass_cut_short():
 
 
 @requires_data
+def test_generated_windows_start_the_source_at_its_survival_weight():
+    # Generation scales the windows to the flux peak and then to the source,
+    # so source particles start, on a geometric average, at their window's
+    # survival weight (survival_factor * lower) rather than above the windows
+    # wherever the flux is below the peak.
+    rod, gen = _degvr_rod_model(density_reduction=4.0)
+    spread = yamc.NeutronSource(
+        position=yamc.sources.CylindricalRing(radius=1.0, z=yamc.sources.Uniform(0.0, 50.0)),
+        energy=yamc.sources.Discrete([1.0e6], [1.0]),
+    )
+    model = yamc.Model(geometry=rod.geometry, source=spread, tallies=rod.tallies)
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    scale = windows.generation["source_scale"]
+    assert scale > 1.0
+    # The births fill the ten equal voxels about equally.
+    survival = [windows.survival_factor * lower for lower in windows.lower_bounds]
+    mean_log = sum(math.log(s) for s in survival) / len(survival)
+    assert math.exp(mean_log) == pytest.approx(1.0, rel=0.05)
+    # A point source at the rod's end is born at the flux peak already.
+    at_end = rod.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert at_end.generation["source_scale"] == pytest.approx(1.0)
+    assert at_end.survival_factor * max(at_end.lower_bounds) == pytest.approx(1.0)
+
+
+@requires_data
 @pytest.mark.parametrize("histories", [200, 1])
 def test_saved_windows_load_with_their_generation(tmp_path, histories):
     # Generation is the expensive part: windows saved with to_arrow load in a
@@ -832,6 +857,10 @@ def test_coupled_neutron_photon_weight_windows_one_call():
     assert isinstance(windows, list) and len(windows) == 2
     assert windows[0].particle == "neutron"
     assert windows[1].particle == "photon"
+    # The neutron windows are scaled to the neutron source; no source emits
+    # the photons, whose windows stay scaled to their flux peak.
+    assert windows[0].generation["source_scale"] == pytest.approx(1.0, rel=0.5)
+    assert windows[1].generation["source_scale"] is None
 
     # A single-string particle still returns ONE bounds (no regression); a
     # single-element LIST returns a one-element list and round-trips as a list.
