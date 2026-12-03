@@ -236,8 +236,14 @@ one before, so none rests on a long extrapolation. ``generation["local"]``
 gives the ``reverse`` pass, the ``ramp`` and the corridor's size.
 
 Local windows are for the particle the sources emit, one at a time, with
-given ``energy_bins``. Behind a duct or a void, check them at crossings too
-(``windows.checks = ["collision", "exit"]``).
+given ``energy_bins``. They gain most with checks at voxel crossings, which
+the default makes under surface tracking: over the benchmark suite (see
+[Where windows are checked](#where-windows-are-checked)), local windows with
+the default checks gained 4.1x over global windows checked at collisions
+only (geometric mean over the cases; 5x to 9x on the neutron shields, 11x on the
+photon dogleg), against 1.3x for local windows checked at collisions only.
+In a coupled run they serve the source's particle, not the secondary photons
+at the target, so there they did not help.
 
 ## Saving windows
 
