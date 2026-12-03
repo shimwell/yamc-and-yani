@@ -403,6 +403,70 @@ The data is published as evaluated and not patched, and yamc does not warn.
 For a photon or heating result in hafnium, ytterbium, or a material rich in
 In113, Se78 or Kr84, take those nuclides from another library.
 
+### Fission photons short of the fission energy release
+
+A fission's photons come from its photon products, which hold the prompt
+photons only. A coupled run and the ``heating-local`` score add the delayed
+ones by scaling the products by ``(P + D) / P``, the prompt and delayed photon
+energies per fission from the evaluation's own fission energy release
+(MF=1/MT=458; see [Heating](method.md#heating)). That gives the release's
+``P + D`` only where the products carry ``P``. Where they carry less, or
+none over part of the energy range, coupled runs and ``heating-local`` are
+short by the difference, scaled the same way: up to 15 MeV per fission.
+
+`yamc-nuclide`'s `fission_photon_scan` example compares the two, nuclide by
+nuclide, at incident energies up to 20 MeV:
+
+```bash
+cargo run -p yamc-nuclide --features download-tls --release \
+    --example fission_photon_scan -- endf-b8.1 Th232 Np237 U235
+```
+
+Over every fissionable nuclide with a fission energy release, these fall more
+than 10% short of it somewhere, counting photon production lumped on
+nonelastic (MT 3) as fission's where there is any:
+
+| Library | Compared | More than 10% short |
+|---|---|---|
+| ``endf-b8.1`` | 79 | none at any energy: Am242, Am242m1, Am244, Am244m1, Pu238; short over part of the range: Am241 (-22%), Np237 (-100%), Pa231 (-100%), Pa233 (-100%), Th232 (-100%), U236 (-16%) |
+| ``fendl-3.2d`` | 4 | none at any energy: U234; short over part of the range: Th232 (-100%) |
+| ``jeff-4.0`` | 46 | none at any energy: Ac225, Ac226, Ac227, Bk248, Es252, Np238, Np239, Pu237, Pu243, Pu244, Pu246, Th227, Th228, Th229, Th230, Th233, Th234, U239, U240, U241; short over part of the range: Am241 (-22%), Np237 (-100%), Th232 (-100%), U233 (-29%) |
+| ``jendl-5.0`` | 31 | short over part of the range: U238 (-11%) |
+| ``tendl-2017`` | 235 | all but Pu239, U233 and U235 (232), most with no fission photon data at all; Th232 and U238 (-16%) over part of the range |
+| ``tendl-2025`` | 240 | all 240: no evaluation gives fission photon data |
+
+The shortfalls are in the evaluations as published: ENDF/B-VIII.1's
+MF=12/MT=18 gives Np237 7.17 photons per fission up to 549.23 keV and none
+above, and its nonelastic photon production above that energy is a tenth of
+what fission alone would need; Th232's MF=6/MT=18 photon yield is zero up to
+a few MeV.
+
+Other evaluations move fission's photons into the nonelastic photon
+production above some energy: ENDF/B-VIII.1's Pu240 above 1.09 MeV (its
+MF=12/MT=18 yield stops there and MF=13/MT=3 starts, at 16.7 barns), Pu241
+above 0.1 MeV and Am243 above 0.3 MeV, and FENDL-3.2d's U235 above
+1.09 MeV. Those photons are emitted, but the delayed-photon scaling, which
+acts on fission channels, does not reach them, so about half the photon
+energy per fission is missing there. Lumping is not warned about, since the
+lumped photons cannot be told from the nonelastic ones.
+
+Some products carry more than the release states. JEFF-4.0's releases for
+U235, U238 and Pu239 give a prompt photon energy that does not rise with the
+incident energy, while their products do (U238 48% above it at 14 MeV), and
+ENDF/B-VIII.1's U240 and Pu240 carry 11% and 13% more at low energies. The
+release is the cruder of the two there, so these are not warned about.
+
+TENDL-2017 and TENDL-2025 give most actinides no fission photon data at all
+(no MF=6, 12, 13 or 15 on MT 18; TENDL-2025's U235, U238 and Pu239 included),
+and a generic 6.18 MeV of prompt photons per fission in their releases.
+
+The data is used as published. When a run loads a nuclide whose products fall
+more than 10% short, it warns once, naming the nuclide, library, energy and
+size. For U235, U238 and Pu239, the products agree with the release within 1%
+in ENDF/B-VIII.1, and within 11% in JENDL-5.0 (U238 at 20 MeV). Where photons
+from fission matter, take the other nuclides from a library that carries
+them.
+
 ### Lithium in TENDL-2025
 
 [TENDL-2025][cite-tendl-2025]'s Li6 and Li7 produce no tritium below 30 MeV. For a breeder
