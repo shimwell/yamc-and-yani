@@ -998,17 +998,28 @@ class _CadMesher:
             own = [tri_index[i] for i in order if mesh.triangle_face_ids[i] in faces_of[sid]]
             solids.append((own, [[imap[t[0]], imap[t[1]], imap[t[2]], imap[t[3]]] for t in tet_t]))
 
-        refined, parent, solids, stats = conform_tet_meshes(mesh.vertices, surface, solids)
+        refined, parent, solids, stats = conform_tet_meshes(
+            mesh.vertices,
+            surface,
+            solids,
+            [mesh.triangle_face_ids[i] for i in order],
+        )
         self._conform_stats = stats
 
         # surface: each parent keeps its slot (first child) and appends the rest;
         # a child corner that is a parent corner keeps the parent's own vertex id
         original = {src: list(mesh.triangles[src]) for src in order}
+        # A child of a flat patch can take a corner of another triangle of the
+        # patch: that corner keeps its surface vertex id too.
+        surface_id = {}
+        for par, src in enumerate(order):
+            for t, v in zip(surface[par], original[src]):
+                surface_id.setdefault(t, v)
         first = {}
         for j, (tri, par) in enumerate(zip(refined, parent)):
             src = order[par]
             corner = dict(zip(surface[par], original[src]))
-            child = [corner.get(v, v) for v in tri]
+            child = [corner.get(v, surface_id.get(v, v)) for v in tri]
             if par not in first:
                 first[par] = j
                 mesh.triangles[src] = child
@@ -1016,6 +1027,14 @@ class _CadMesher:
                 mesh.triangles.append(child)
                 mesh.triangle_face_ids.append(mesh.triangle_face_ids[src])
                 mesh.triangle_surface_ids.append(mesh.triangle_surface_ids[src])
+        # A flat patch the tets triangulated their own way takes their
+        # triangles whole, and a triangle of it that none of them fell in is
+        # gone.
+        gone = sorted((order[par] for par in range(len(order)) if par not in first), reverse=True)
+        for src in gone:
+            del mesh.triangles[src]
+            del mesh.triangle_face_ids[src]
+            del mesh.triangle_surface_ids[src]
         # tets: back to each solid's local (vertices, connectivity) form
         for sid, (_own, tets) in zip(solid_ids, solids):
             used = sorted({g for t in tets for g in t})
