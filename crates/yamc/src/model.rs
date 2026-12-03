@@ -1501,6 +1501,11 @@ impl Model {
             (if w > 0.0 && s > 0.0 { s / w } else { 0.0 }, e)
         };
         let known = |(imp, entries): (f64, u64)| imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES;
+        // Merging groups compares fine bins' windows, so only those whose
+        // importance rests on enough scores take part: a fine bin credited a
+        // few times is noisier than the ratio groups are merged within.
+        let settled =
+            |b: usize| known(combined(&[b])) && tally.scored[b] >= IMPORTANCE_MERGE_MIN_SCORED;
         // One scale for every particle, from the first's bins where the
         // importance is known: matched there to its windows of one group.
         let (first, offset0) = bins
@@ -1547,11 +1552,10 @@ impl Model {
                 for g in 0..ng {
                     let fits = (0..nv).all(|v| {
                         let b = offset + g * nv + v;
-                        let est = combined(&[b]);
-                        if !known(est) || hi[v] == 0.0 {
+                        if !settled(b) || hi[v] == 0.0 {
                             return true;
                         }
-                        let w = k / est.0;
+                        let w = k / combined(&[b]).0;
                         hi[v].max(w) <= generator.ratio * lo[v].min(w)
                     });
                     if !fits {
@@ -1560,9 +1564,9 @@ impl Model {
                         hi.fill(0.0);
                     }
                     for v in 0..nv {
-                        let est = combined(&[offset + g * nv + v]);
-                        if known(est) {
-                            let w = k / est.0;
+                        let b = offset + g * nv + v;
+                        if settled(b) {
+                            let w = k / combined(&[b]).0;
                             lo[v] = lo[v].min(w);
                             hi[v] = hi[v].max(w);
                         }
@@ -5823,6 +5827,11 @@ const IMPORTANCE_MIN_ENTRIES: u64 = 20;
 
 /// See [`IMPORTANCE_MIN_ENTRIES`].
 const IMPORTANCE_MIN_SCORED: u64 = 10;
+
+/// Fine bins whose entries went on to score fewer times than this take no
+/// part in merging automatic groups of windows from importances: at about
+/// 1/sqrt(30) their importances are good to 20%, inside the window ratio.
+const IMPORTANCE_MERGE_MIN_SCORED: u64 = 30;
 
 /// The furthest an importance window may move from its reference window,
 /// either way. At full tokamak depth a pass of 2e5 histories credited some
