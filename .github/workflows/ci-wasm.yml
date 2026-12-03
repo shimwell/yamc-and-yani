@@ -33,6 +33,10 @@ env:
   # unreachable, and a release has already been lost to a twelve-second one
   # (yani 0.11.0). Ten stretches the same ladder over about a minute.
   CARGO_NET_RETRY: 10
+  # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
+  # the test fixtures from instead of the one latest.json names. Empty, so
+  # latest.json, unless the repository variable is set: see the script.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE }}
 
 jobs:
   build_and_test:
