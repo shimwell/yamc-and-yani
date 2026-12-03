@@ -866,6 +866,15 @@ pub struct WeightWindowGeneratorDeGVR {
     /// `Model::generate_weight_windows`).
     #[serde(default)]
     pub targets: Vec<u32>,
+    /// Build global windows from forward importances rather than from the
+    /// extrapolated flux: after the two passes, one more at full density,
+    /// under the flux-based windows of one group, credits every track's
+    /// contribution to every voxel's flux, weighted by the inverse of that
+    /// voxel's extrapolated flux (FW-CADIS's global objective), to the window
+    /// bins it and its ancestors entered; each bin's window is the inverse of
+    /// its importance (see `Model::generate_weight_windows`). Default false.
+    #[serde(default)]
+    pub importance: bool,
 }
 
 /// How many times a voxel's own log ratio counts in the smoothing of
@@ -928,12 +937,28 @@ impl WeightWindowGeneratorDeGVR {
             .collect()
     }
 
+    /// The groups windows from forward importances (`importance`) with an
+    /// automatic grouping estimate `particle`'s importance in, before merging
+    /// those that agree: about one group per decade or two, from 1e-5 eV
+    /// (neutrons; 1 eV for photons) to 1 GeV. The fine groups of
+    /// [`Self::fine_energy_bins`] leave too few scores in each bin for an
+    /// importance; over the benchmark suite in `tools/vr_suite`, importances in
+    /// these groups gained 3.6x on one group of flux-based windows, and
+    /// merged from the fine groups as little as 1.0x.
+    pub fn importance_energy_bins(particle: ParticleType) -> Vec<f64> {
+        match particle {
+            ParticleType::Neutron => vec![1e-5, 1.0, 1e3, 1e5, 1e6, 1e7, 1e9],
+            ParticleType::Photon => vec![1.0, 3e4, 1e5, 3e5, 1e6, 1e9],
+        }
+    }
+
     /// This generator with explicit `energy_bins` and no automatic grouping.
     pub fn with_energy_bins(&self, energy_bins: Option<Vec<f64>>) -> Self {
         Self {
             energy_bins,
             auto_energy_groups: false,
             targets: Vec::new(),
+            importance: false,
             ..self.clone()
         }
     }
@@ -1114,6 +1139,13 @@ impl WeightWindowGeneratorDeGVR {
             if self.auto_energy_groups {
                 return Err(
                     "targets= does not yet choose energy groups: give energy_bins".to_string(),
+                );
+            }
+            if self.importance {
+                return Err(
+                    "importance= makes global windows; targets= makes local ones, a coupled \
+                     run's from forward importances already"
+                        .to_string(),
                 );
             }
         }
@@ -1950,6 +1982,7 @@ mod tests {
             weight_floor: 1e-38,
             auto_energy_groups: false,
             targets: Vec::new(),
+            importance: false,
         }
     }
 

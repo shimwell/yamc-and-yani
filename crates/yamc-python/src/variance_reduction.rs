@@ -344,9 +344,13 @@ impl PyWeightWindowBounds {
     ///   forward importances (``None`` otherwise). ``fiducial`` is then the analog pass from the
     ///   sources and ``asymptotic`` the full-density pass. ``None`` for global
     ///   windows.
-    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
-    ///   edges both passes scored this particle in, which these windows'
-    ///   ``energy_bins`` were merged from; ``None`` otherwise.
+    /// - ``importance``: with ``importance=True``, the full-density pass that
+    ///   estimated the windows' forward importances; ``None`` otherwise.
+    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
+    ///   passes scored this particle in (two per decade), or with
+    ///   ``importance=True`` the groups its importance was estimated in (one
+    ///   per decade or two), which these windows' ``energy_bins`` were merged
+    ///   from; ``None`` otherwise.
     /// - ``window_relative_error``: for each window bin, flat in the order of
     ///   ``lower_bounds``, the relative error of the extrapolated flux the
     ///   window was built from, NaN where there is no window. The
@@ -425,6 +429,13 @@ impl PyWeightWindowBounds {
             None => None,
         };
         d.set_item("local", local)?;
+        let importance = g
+            .report
+            .importance
+            .as_ref()
+            .map(|p| degvr_pass_dict(py, p, g.field))
+            .transpose()?;
+        d.set_item("importance", importance)?;
         Ok(Some(d))
     }
 
@@ -697,6 +708,18 @@ impl PyWeightWindowBounds {
 ///         make, its photons' included), and both windows are the inverse of
 ///         it, on one scale, within 100-fold of the corridor's neutron
 ///         windows.
+///     importance: Build global windows from forward importances instead of
+///         the extrapolated flux. None (default) is True with
+///         ``energy_bins="auto"`` and False otherwise. After the two passes, one
+///         more at full density, under the windows of one group, credits every
+///         track's contribution to every voxel's flux, weighted by the inverse
+///         of that voxel's flux, to the window bins it and its ancestors
+///         entered (a photon's ancestors being the neutrons that made it); each
+///         bin's window is the inverse of its importance. With
+///         ``energy_bins="auto"`` the groups are chosen from the importances:
+///         those of one group per decade or two, merged where they agree.
+///         The extra pass runs at most as long as the two before it took,
+///         for each energy group.
 #[gen_stub_pyclass]
 #[pyclass(
     module = "yamc._core",
@@ -718,7 +741,7 @@ pub struct PyWeightWindowGeneratorDeGVR {
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None))]
+    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -740,6 +763,7 @@ impl PyWeightWindowGeneratorDeGVR {
         photon_energy: Option<f64>,
         #[gen_stub(override_type(type_repr = "typing.Sequence[Cell] | None", imports = ("typing")))]
         targets: Option<Vec<pyo3::PyRef<'_, crate::geometry::PyCell>>>,
+        importance: Option<bool>,
     ) -> PyResult<Self> {
         let (particles, particle_is_list) = parse_particles(particle)?;
         let targets: Vec<u32> = targets
@@ -777,6 +801,9 @@ impl PyWeightWindowGeneratorDeGVR {
             weight_floor,
             auto_energy_groups,
             targets,
+            // Automatic groups are chosen from importances unless asked not
+            // to: groups chosen from the flux's shape did not help.
+            importance: importance.unwrap_or(auto_energy_groups),
         };
         inner
             .validate()
@@ -785,6 +812,13 @@ impl PyWeightWindowGeneratorDeGVR {
             inner,
             particle_is_list,
         })
+    }
+
+    /// Whether the windows come from forward importances (see the
+    /// constructor).
+    #[getter]
+    pub fn importance(&self) -> bool {
+        self.inner.importance
     }
 
     /// Density-reduction factor N (None = auto, computed at generation time).
