@@ -463,7 +463,7 @@ run, come first, then those from what the windows did:
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
 | ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
-| ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, windows checked between collisions |
+| ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, a lower ``crossing_factor`` or exit checks too |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
 | ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
 | ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |
