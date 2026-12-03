@@ -983,28 +983,54 @@ impl Model {
         crate::ww_diagnose::check_windows(&windows, &births)
     }
 
-    /// `windows` for a generation pass to run under, scaled to the source
-    /// births like the windows generation returns, unless the scaling would
-    /// change them by no more than rounding.
+    /// `windows` for a generation pass to run under: scaled to the source
+    /// births like the windows generation returns, then snapped to a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold.
     ///
-    /// Windows scaled to a flux peak that is far from where the source is
-    /// born (a plasma: a factor of 3e5 at a quarter of a tokamak's density,
-    /// 1e24 at full density) split every source particle to the history's
-    /// split budget, and a pass under them crawls. A point source at the peak
-    /// gives a factor of 1 to within rounding, and there the windows stay as
-    /// they are: rescaled, the source voxel's lower bound sat within rounding
-    /// of 1/3, where split copies of a source particle land, and a last-bit
-    /// difference between a serial and an MPI flux sum decided their
-    /// roulette.
+    /// Scaled: windows scaled to a flux peak that is far from where the
+    /// source is born (a plasma: a factor of 3e5 at a quarter of a tokamak's
+    /// density, 1e24 at full density) split every source particle to the
+    /// history's split budget, and a pass under them crawls.
+    ///
+    /// Snapped: the windows come from a pass's flux, whose last bits depend on
+    /// the order the threads (or MPI ranks) summed it in. Unsnapped, a last
+    /// bit could decide a history: scaled to the source, the source voxel's
+    /// lower bound sits within rounding of `weight / survival_factor`, 1/3 for
+    /// a source of unit weight, which is where the copies of a source
+    /// particle split three ways land, and `weight <= lower` then rouletted
+    /// them or not run by run. A pass run twice with the same seed, or under
+    /// MPI and serially, gave windows a few percent apart. On the grid,
+    /// windows a few last bits apart are the same windows, and none sits
+    /// within rounding of such a weight.
     fn scaled_for_a_pass(
-        windows: crate::variance_reduction::WeightWindowBounds,
+        mut windows: crate::variance_reduction::WeightWindowBounds,
         births: &[yamc_particle::particle::Particle],
     ) -> crate::variance_reduction::WeightWindowBounds {
-        let mut scaled = windows.clone();
-        match scaled.normalise_at_births(births) {
-            Some(f) if (f - 1.0).abs() > PASS_SCALE_TOLERANCE => scaled,
-            _ => windows,
+        windows.normalise_at_births(births);
+        Self::snapped_for_a_pass(windows)
+    }
+
+    /// `windows` with every bound snapped to the nearest of a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold (see
+    /// [`Self::scaled_for_a_pass`]). Sentinels stay as they are.
+    fn snapped_for_a_pass(
+        mut windows: crate::variance_reduction::WeightWindowBounds,
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        for bound in windows
+            .lower_bounds
+            .iter_mut()
+            .chain(windows.upper_bounds.iter_mut())
+        {
+            if *bound > 0.0 && bound.is_finite() {
+                let snapped = ((bound.ln() * PASS_WINDOW_STEPS_PER_EFOLD).round()
+                    / PASS_WINDOW_STEPS_PER_EFOLD)
+                    .exp();
+                if snapped > 0.0 && snapped.is_finite() {
+                    *bound = snapped;
+                }
+            }
         }
+        windows
     }
 
     /// Source particles that generated windows are scaled to (see
@@ -5493,9 +5519,11 @@ pub struct LocalGeneration {
     pub importance: Option<DeGVRPass>,
 }
 
-/// How far from 1 a source scale must be before generation scales the
-/// windows its passes run under (see `Model::scaled_for_a_pass`).
-const PASS_SCALE_TOLERANCE: f64 = 1.0e-6;
+/// Steps per e-fold of the grid the windows a generation pass runs under are
+/// snapped to (see `Model::scaled_for_a_pass`): 2^20, so a window moves by at
+/// most 5e-7 of itself, and windows a few last bits apart (about 1e-16 of
+/// themselves) land on the same step but once in billions.
+const PASS_WINDOW_STEPS_PER_EFOLD: f64 = 1_048_576.0;
 
 /// What a coupled local generation carries from its ramp to its importance
 /// pass, for the report.
