@@ -432,7 +432,9 @@ Over every nuclide with capture and a positive capture Q value, these fall more
 than 10% short somewhere below inelastic (the size at thermal for those short
 there, else the largest):
 
-__CAPTURE_TABLE__
+| Library | Compared | More than 10% short |
+|---|---|---|
+| ``endf-b8.1`` | 540 | no capture photons: Ce140, Ce142, N15, O17, O18, Sr88; short at thermal: Kr86 (-61%), Pb204 (-56%), Ca42 (-51%), Ca44 (-48%), Ca48 (-39%), Ca40 (-34%), Ca43 (-34%), Si32 (-31%), Ca46 (-30%), Re187 (-23%), Re185 (-19%), Si31 (-15%), Ni63 (-12%), Cr52 (-12%), Fe54 (-11%); short over part of the range: Al27 (-99%), Ta180 (-91%), Xe123 (-91%), Mo97 (-50%), N14 (-19%), S35 (-15%), Cl37 (-13%), Cl36 (-12%), Cr54 (-11%) |
 
 These are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
 of photons per capture at thermal, where a capture releases 5.52 MeV, and the
