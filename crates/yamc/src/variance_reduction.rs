@@ -807,10 +807,24 @@ pub const LOCAL_MASK_CAP: f64 = 1.0e4;
 /// Fine groups per decade the fiducial pass of an automatic grouping scores.
 pub const AUTO_GROUPS_PER_DECADE: usize = 2;
 
-/// A fine group's flux in a voxel takes part in merging only below this
-/// relative error: one that few histories reached says nothing about the
-/// window's shape, and its noise would keep apart groups that agree.
-pub const AUTO_GROUPS_MAX_RELATIVE_ERROR: f64 = 0.25;
+/// A fine group's window in a voxel takes part in merging only below this
+/// relative error of its extrapolated flux: one that few histories reached
+/// says nothing about the window's shape, and its noise would keep apart
+/// groups that agree.
+pub const AUTO_GROUPS_MAX_RELATIVE_ERROR: f64 = 0.3;
+
+/// Energy-dependent windows' field (see
+/// [`WeightWindowGeneratorDeGVR::aligned_field`]), flat over (group, voxel).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlignedField {
+    /// The flux the windows are built from.
+    pub flux: Vec<f64>,
+    /// Whether a bin takes its group's own shape, rather than the
+    /// single-group windows.
+    pub own: Vec<bool>,
+    /// The relative error of each bin's flux.
+    pub relative_error: Vec<f64>,
+}
 
 impl WeightWindowGeneratorDeGVR {
     /// The fine energy groups (eV) an automatic grouping scores `particle`'s
@@ -840,25 +854,19 @@ impl WeightWindowGeneratorDeGVR {
         }
     }
 
-    /// Merge adjacent groups of a fine flux field, returning the edges of the
-    /// merged groups (always starting at `bins[0]` and ending at the last
-    /// edge, so the merged groups cover what the fine ones did).
+    /// Merge adjacent groups of an aligned field (see
+    /// [`Self::aligned_field`]) over the groups `bins` edges, returning the
+    /// edges of the merged groups (always starting at `bins[0]` and ending
+    /// at the last edge, so the merged groups cover what the fine ones did).
     ///
-    /// `flux` and `relative_error` are flat over (group, voxel) for the
-    /// groups `bins` edges. [`Self::build_bounds`] normalises each group to its
-    /// peak, so a group's window shape is its flux over its peak flux. Groups
-    /// are joined from the lowest energy up while, in every voxel, the largest
-    /// and smallest normalised flux of the joined groups are within `ratio`
+    /// Groups are joined from the lowest energy up while, in every voxel
+    /// where each takes its own shape (rather than the single-group window)
+    /// with a relative error below [`AUTO_GROUPS_MAX_RELATIVE_ERROR`], the
+    /// largest and smallest window of the joined groups are within `ratio`
     /// of each other: one window for them all is then within a window width
-    /// of each group's own. Only fluxes with a relative error below
-    /// [`AUTO_GROUPS_MAX_RELATIVE_ERROR`] take part, and a group with no such
-    /// flux joins its neighbours.
-    pub fn merge_energy_groups(
-        &self,
-        bins: &[f64],
-        flux: &[f64],
-        relative_error: &[f64],
-    ) -> Vec<f64> {
+    /// of each group's own. A group whose own shape is nowhere reliable
+    /// takes the single-group window everywhere and joins its neighbours.
+    pub fn merge_energy_groups(&self, bins: &[f64], aligned: &AlignedField) -> Vec<f64> {
         let nv = self.mesh.num_voxels();
         let ng = bins.len().saturating_sub(1);
         let mut edges = vec![bins[0]];
@@ -867,22 +875,15 @@ impl WeightWindowGeneratorDeGVR {
         for (g, &edge) in bins.iter().enumerate().take(ng) {
             let base = g * nv;
             let reliable = |v: usize| {
-                let f = flux[base + v];
-                let r = relative_error[base + v];
-                f > 0.0 && f.is_finite() && r.is_finite() && r < AUTO_GROUPS_MAX_RELATIVE_ERROR
+                let r = aligned.relative_error[base + v];
+                aligned.own[base + v]
+                    && aligned.flux[base + v] > 0.0
+                    && r.is_finite()
+                    && r < AUTO_GROUPS_MAX_RELATIVE_ERROR
             };
-            let peak = (0..nv)
-                .filter(|&v| reliable(v))
-                .map(|v| flux[base + v])
-                .fold(0.0_f64, f64::max);
-            if peak <= 0.0 {
-                continue;
-            }
-            let shape = |v: usize| flux[base + v] / peak;
+            let w = |v: usize| aligned.flux[base + v];
             let fits = (0..nv).all(|v| {
-                !reliable(v)
-                    || hi[v] == 0.0
-                    || hi[v].max(shape(v)) <= self.ratio * lo[v].min(shape(v))
+                !reliable(v) || hi[v] == 0.0 || hi[v].max(w(v)) <= self.ratio * lo[v].min(w(v))
             });
             if !fits {
                 edges.push(edge);
@@ -890,12 +891,84 @@ impl WeightWindowGeneratorDeGVR {
                 hi.fill(0.0);
             }
             for v in (0..nv).filter(|&v| reliable(v)) {
-                lo[v] = lo[v].min(shape(v));
-                hi[v] = hi[v].max(shape(v));
+                lo[v] = lo[v].min(w(v));
+                hi[v] = hi[v].max(w(v));
             }
         }
         edges.push(bins[ng]);
         edges
+    }
+
+    /// Energy-dependent windows' field, from the passes' fluxes over this
+    /// generator's groups (fiducial `fiducial`, asymptotic `asymptotic` and
+    /// their relative errors, flat over (group, voxel)) and the single-group
+    /// extrapolated flux `single` (per voxel, the groups' fluxes summed
+    /// before extrapolating) with its relative error.
+    ///
+    /// Each group's windows are its own extrapolated flux where the
+    /// extrapolation is in its attenuation regime, the asymptotic flux no
+    /// higher than the fiducial one; elsewhere they are the single-group
+    /// windows. Particles slowed down by collisions (thermal and epithermal
+    /// neutrons, at about 4 to 20 times the fiducial flux in the asymptotic
+    /// pass) grow with density rather than fall, and raising that growth to
+    /// the power `N - 1` makes nonsense of their shape. Each group's own
+    /// shape is scaled to agree, on a flux-weighted log average over the
+    /// voxels it is used in, with the single-group windows, so a particle
+    /// changing group is not split or rouletted on average: groups scaled
+    /// each to its own peak sat ten to a hundred times apart deep in a
+    /// shield, and every neutron slowing down there was rouletted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn aligned_field(
+        &self,
+        fiducial: &[f64],
+        asymptotic: &[f64],
+        fiducial_error: &[f64],
+        asymptotic_error: &[f64],
+        n: f64,
+        single: &[f64],
+        single_error: &[f64],
+    ) -> AlignedField {
+        let nv = self.mesh.num_voxels();
+        let ng = self.n_groups();
+        let g_all = self.extrapolate(fiducial, asymptotic, n);
+        let e_all = Self::extrapolation_relative_error(&g_all, fiducial_error, asymptotic_error, n);
+        let mut flux = vec![0.0; ng * nv];
+        let mut own = vec![false; ng * nv];
+        let mut relative_error = vec![f64::NAN; ng * nv];
+        for g in 0..ng {
+            let base = g * nv;
+            let uses_own = |v: usize| {
+                g_all[base + v] > 0.0
+                    && single[v] > 0.0
+                    && asymptotic[base + v] <= fiducial[base + v]
+            };
+            let (mut sum_w, mut sum) = (0.0, 0.0);
+            for v in (0..nv).filter(|&v| uses_own(v)) {
+                let x = g_all[base + v];
+                sum_w += x;
+                sum += x * (single[v].ln() - x.ln());
+            }
+            let k = if sum_w > 0.0 {
+                (sum / sum_w).exp()
+            } else {
+                1.0
+            };
+            for v in 0..nv {
+                if sum_w > 0.0 && uses_own(v) {
+                    flux[base + v] = k * g_all[base + v];
+                    own[base + v] = true;
+                    relative_error[base + v] = e_all[base + v];
+                } else {
+                    flux[base + v] = single[v];
+                    relative_error[base + v] = single_error[v];
+                }
+            }
+        }
+        AlignedField {
+            flux,
+            own,
+            relative_error,
+        }
     }
 
     /// Sum a fine flux field (flat over (group, voxel) for the groups `bins`
@@ -1066,6 +1139,35 @@ impl WeightWindowGeneratorDeGVR {
             checks: None,
             crossing_factor: DEFAULT_CROSSING_FACTOR,
         }
+    }
+
+    /// [`Self::build_bounds`] with every group scaled to one `peak` flux
+    /// rather than each to its own: the windows of an aligned field (see
+    /// [`Self::aligned_field`]), whose groups share the single-group
+    /// windows' scale.
+    pub fn build_bounds_at_peak(
+        &self,
+        flux: &[f64],
+        peak: f64,
+        particle: ParticleType,
+    ) -> WeightWindowBounds {
+        let mut w = self.build_bounds(flux, particle);
+        if !(peak > 0.0 && peak.is_finite()) {
+            return w;
+        }
+        for (b, (lower, upper)) in w
+            .lower_bounds
+            .iter_mut()
+            .zip(w.upper_bounds.iter_mut())
+            .enumerate()
+        {
+            let f = flux[b];
+            if *lower >= 0.0 && f > 0.0 && f.is_finite() {
+                *lower = f / (self.survival_factor * peak);
+                *upper = self.ratio * *lower;
+            }
+        }
+        w
     }
 
     /// Relative error of each extrapolated bin of [`Self::extrapolate`], from
@@ -1642,52 +1744,98 @@ mod tests {
         assert!((photon[0] - 1.0).abs() < 1e-12);
     }
 
+    fn field(flux: &[f64], relative_error: &[f64]) -> super::AlignedField {
+        super::AlignedField {
+            flux: flux.to_vec(),
+            own: flux.iter().map(|&x| x > 0.0).collect(),
+            relative_error: relative_error.to_vec(),
+        }
+    }
+
     #[test]
     fn groups_merge_while_their_windows_agree_within_the_ratio() {
-        // Four voxels, five groups. Groups 0 and 1 have one shape; group 2 is
-        // 2.5x off it in voxel 2, still within ratio 5 of 0 and 1 together;
-        // group 3 falls 50x faster, so it starts a new group; group 4 scored
-        // nothing and joins it.
+        // Four voxels, five groups of aligned windows. Groups 0 and 1 agree;
+        // group 2 is 2.5x off them in voxel 2, still within ratio 5 of both;
+        // group 3 falls 50x faster, so it starts a new group; group 4 has no
+        // shape of its own and joins it.
         let generator = degvr(3.0, 5.0, 4.0);
         let bins = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         #[rustfmt::skip]
         let flux = [
             8.0, 4.0, 2.0, 1.0,
-            4.0, 2.0, 1.0, 0.5,
+            8.0, 4.0, 2.0, 1.0,
             8.0, 4.0, 5.0, 1.0,
             8.0, 4.0, 0.04, 0.02,
             0.0, 0.0, 0.0, 0.0,
         ];
         let rel = [0.05; 20];
-        let merged = generator.merge_energy_groups(&bins, &flux, &rel);
+        let merged = generator.merge_energy_groups(&bins, &field(&flux, &rel));
         assert_eq!(merged, [1.0, 4.0, 6.0]);
         let collapsed = generator.collapse_groups(&bins, &flux, &merged);
-        assert_eq!(collapsed, [20.0, 10.0, 8.0, 2.5, 8.0, 4.0, 0.04, 0.02]);
-        // A stricter ratio splits group 2 off too; groups 0 and 1 have the
-        // same shape, so they still merge.
+        assert_eq!(collapsed, [24.0, 12.0, 9.0, 3.0, 8.0, 4.0, 0.04, 0.02]);
+        // A stricter ratio splits group 2 off too; groups 0 and 1 agree, so
+        // they still merge.
         assert_eq!(
-            degvr(3.0, 1.5, 4.0).merge_energy_groups(&bins, &flux, &rel),
+            degvr(3.0, 1.5, 4.0).merge_energy_groups(&bins, &field(&flux, &rel)),
             [1.0, 3.0, 4.0, 6.0]
         );
     }
 
     #[test]
-    fn noisy_fluxes_do_not_keep_groups_apart() {
-        // Group 1 disagrees only in a voxel few histories reached.
+    fn noisy_windows_and_borrowed_ones_do_not_keep_groups_apart() {
+        // Group 1 disagrees only in a voxel few histories reached, or one
+        // where it takes the single-group window rather than its own.
         let generator = degvr(3.0, 5.0, 4.0);
         let bins = [1.0, 2.0, 3.0];
         let flux = [8.0, 4.0, 2.0, 1.0, 8.0, 4.0, 2.0, 100.0];
         let mut rel = [0.05; 8];
         rel[7] = 0.9;
         assert_eq!(
-            generator.merge_energy_groups(&bins, &flux, &rel),
+            generator.merge_energy_groups(&bins, &field(&flux, &rel)),
             [1.0, 3.0]
         );
         rel[7] = 0.05;
         assert_eq!(
-            generator.merge_energy_groups(&bins, &flux, &rel),
+            generator.merge_energy_groups(&bins, &field(&flux, &rel)),
             [1.0, 2.0, 3.0]
         );
+        let mut borrowed = field(&flux, &rel);
+        borrowed.own[7] = false;
+        assert_eq!(generator.merge_energy_groups(&bins, &borrowed), [1.0, 3.0]);
+    }
+
+    #[test]
+    fn groups_align_to_the_single_group_windows() {
+        // Two voxels, two groups. Group 0 attenuates (the asymptotic flux
+        // below the fiducial) with the single group's shape at a tenth of its
+        // level; group 1 grows with density in voxel 0 (slowed down by
+        // collisions) and attenuates in voxel 1.
+        let generator = WeightWindowGeneratorDeGVR {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]).unwrap(),
+            energy_bins: Some(vec![1.0, 2.0, 3.0]),
+            ..degvr(3.0, 5.0, 2.0)
+        };
+        let fiducial = [1.0, 0.5, 1.0, 1.0];
+        let asymptotic = [0.1, 0.01, 3.0, 0.5];
+        let rel = [0.1; 4];
+        // N = 2: the extrapolation is the asymptotic flux.
+        let single = [1.0, 0.1];
+        let a =
+            generator.aligned_field(&fiducial, &asymptotic, &rel, &rel, 2.0, &single, &[0.2; 2]);
+        // Group 0 takes its own shape, scaled up to the single group's.
+        assert!(a.own[0] && a.own[1]);
+        assert!((a.flux[0] - 1.0).abs() < 1e-12 && (a.flux[1] - 0.1).abs() < 1e-12);
+        // Group 1 borrows the single-group window where it grows, and keeps
+        // its own (scaled to agree where it is used) where it attenuates.
+        assert!(!a.own[2] && a.own[3]);
+        assert_eq!(a.flux[2], 1.0);
+        assert!((a.flux[3] - 0.1).abs() < 1e-12);
+        assert_eq!(a.relative_error[2], 0.2);
+        // All groups share the single group's peak.
+        let w = generator.build_bounds_at_peak(&a.flux, 1.0, ParticleType::Neutron);
+        assert!((w.lower_bounds[0] - 1.0 / 3.0).abs() < 1e-12);
+        assert!((w.lower_bounds[2] - 1.0 / 3.0).abs() < 1e-12);
+        assert!((w.lower_bounds[3] - 0.1 / 3.0).abs() < 1e-12);
     }
 
     #[test]

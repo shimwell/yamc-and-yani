@@ -326,7 +326,9 @@ impl PyWeightWindowBounds {
     ///   ``weight_window_stats`` (as ``TransportResults.weight_window_stats``;
     ///   ``None`` for the fiducial pass, which runs without windows).
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
-    ///   scored window-mesh bins reached, which ``relative_error`` watches.
+    ///   scored window-mesh bins reached, which ``relative_error`` watches;
+    ///   with ``energy_bins="auto"``, of its flux summed over energy, which
+    ///   the stop watches there rather than the fine groups.
     /// - ``local``: for windows generated with ``targets``, a dict with the
     ///   ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
     ///   of passes (each with its ``density_factor``), ``corridor_voxels``
@@ -629,10 +631,15 @@ impl PyWeightWindowBounds {
 /// Args:
 ///     mesh: RegularRectangularMesh the windows are generated on.
 ///     energy_bins: Energy group edges in eV, ascending. None = single group.
+///         Groups' windows are aligned to the single-group windows: each group
+///         takes its own extrapolated flux's shape only where that flux
+///         attenuates with density (not where collisions build it up, as for
+///         slowed-down neutrons), scaled to agree with the single-group
+///         windows there, and the single-group windows elsewhere.
 ///         ``"auto"`` chooses the groups during generation: both passes score
-///         each particle's flux in fine groups (two per decade), and after the
-///         extrapolation adjacent groups whose windows agree within ``ratio``
-///         in every voxel are merged. The windows returned carry the chosen groups as their
+///         each particle's flux in fine groups (two per decade), and adjacent
+///         groups whose aligned windows agree within ``ratio`` in every voxel
+///         are merged. The windows returned carry the chosen groups as their
 ///         ``energy_bins`` (each particle its own), and ``generation`` lists
 ///         the fine groups they were chosen from.
 ///     particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
