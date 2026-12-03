@@ -215,8 +215,8 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
     // sides of a cylinder, meshed as slivers its whole length), which the
     // refinement above leaves alone. Meshing again with those split often
     // lets the carve succeed; splitting them for every solid instead costs
-    // solids that were fine. The retry is kept only when it leaves fewer tet
-    // faces off the boundary and still fills it.
+    // solids that were fine. A retry is kept only when it leaves none, or at
+    // most half as many, tet faces off the boundary, and still fills it.
     let off = faces_off_boundary(
         &output.all_vertices(input.boundary_vertices),
         &output.tetrahedra,
@@ -232,7 +232,10 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
             let all = retry.all_vertices(input.boundary_vertices);
             let off_retry = faces_off_boundary(&all, &retry.tetrahedra, &retry_triangles);
             let filled = crate::utils::tet_mesh_volume(&all, &retry.tetrahedra);
-            let kept = off_retry < best && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
+            // A retry refines the solid's boundary, which its neighbours then
+            // have to be made conformal with; a marginal gain is not worth it.
+            let gains = off_retry == 0 || 2 * off_retry <= best;
+            let kept = gains && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
             eprintln!(
                 "    [vol] {best} tet faces off the boundary; meshed again with boundary edges \
                  over {coarse} times the split length split: {off_retry}{}",
