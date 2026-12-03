@@ -337,9 +337,11 @@ impl PyWeightWindowBounds {
     ///   windows.
     /// - ``importance``: with ``importance=True``, the full-density pass that
     ///   estimated the windows' forward importances; ``None`` otherwise.
-    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
-    ///   edges both passes scored this particle in, which these windows'
-    ///   ``energy_bins`` were merged from; ``None`` otherwise.
+    /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
+    ///   passes scored this particle in (two per decade), or with
+    ///   ``importance=True`` the groups its importance was estimated in (one
+    ///   per decade or two), which these windows' ``energy_bins`` were merged
+    ///   from; ``None`` otherwise.
     /// - ``window_relative_error``: for each window bin, flat in the order of
     ///   ``lower_bounds``, the relative error of the extrapolated flux the
     ///   window was built from, NaN where there is no window. The

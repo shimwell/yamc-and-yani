@@ -1416,7 +1416,7 @@ impl Model {
             .iter()
             .map(|&p| {
                 if generator.auto_energy_groups {
-                    Some(WeightWindowGeneratorDeGVR::fine_energy_bins(p))
+                    Some(WeightWindowGeneratorDeGVR::importance_energy_bins(p))
                 } else {
                     generator.energy_bins.clone()
                 }
@@ -2115,7 +2115,7 @@ impl Model {
                     .iter()
                     .map(|&p| {
                         Some(
-                            crate::variance_reduction::WeightWindowGeneratorDeGVR::fine_energy_bins(
+                            crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(
                                 p,
                             ),
                         )

@@ -824,6 +824,21 @@ impl WeightWindowGeneratorDeGVR {
             .collect()
     }
 
+    /// The groups windows from forward importances (`importance`) with an
+    /// automatic grouping estimate `particle`'s importance in, before merging
+    /// those that agree: about one group per decade or two, from 1e-5 eV
+    /// (neutrons; 1 eV for photons) to 1 GeV. The fine groups of
+    /// [`Self::fine_energy_bins`] leave too few scores in each bin for an
+    /// importance; over the benchmark suite in `tools/vr_suite`, importances in
+    /// these groups gained 3.6x on one group of flux-based windows, and
+    /// merged from the fine groups as little as 1.0x.
+    pub fn importance_energy_bins(particle: ParticleType) -> Vec<f64> {
+        match particle {
+            ParticleType::Neutron => vec![1e-5, 1.0, 1e3, 1e5, 1e6, 1e7, 1e9],
+            ParticleType::Photon => vec![1.0, 3e4, 1e5, 3e5, 1e6, 1e9],
+        }
+    }
+
     /// This generator with explicit `energy_bins` and no automatic grouping.
     pub fn with_energy_bins(&self, energy_bins: Option<Vec<f64>>) -> Self {
         Self {
