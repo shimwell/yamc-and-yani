@@ -680,13 +680,15 @@ impl PyWeightWindowBounds {
 ///         it, on one scale, within 100-fold of the corridor's neutron
 ///         windows.
 ///     importance: Build global windows from forward importances instead of
-///         the extrapolated flux (default False). After the two passes, one
+///         the extrapolated flux. None (default) is True with
+///         ``energy_bins="auto"`` and False otherwise. After the two passes, one
 ///         more at full density, under the windows of one group, credits every
 ///         track's contribution to every voxel's flux, weighted by the inverse
 ///         of that voxel's flux, to the window bins it and its ancestors
 ///         entered (a photon's ancestors being the neutrons that made it); each
 ///         bin's window is the inverse of its importance. With
-///         ``energy_bins="auto"`` the groups are chosen from the importances.
+///         ``energy_bins="auto"`` the groups are chosen from the importances:
+///         those of one group per decade or two, merged where they agree.
 ///         The extra pass runs at most as long as the two before it.
 #[gen_stub_pyclass]
 #[pyclass(
@@ -709,7 +711,7 @@ pub struct PyWeightWindowGeneratorDeGVR {
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=false))]
+    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -731,7 +733,7 @@ impl PyWeightWindowGeneratorDeGVR {
         photon_energy: Option<f64>,
         #[gen_stub(override_type(type_repr = "typing.Sequence[Cell] | None", imports = ("typing")))]
         targets: Option<Vec<pyo3::PyRef<'_, crate::geometry::PyCell>>>,
-        importance: bool,
+        importance: Option<bool>,
     ) -> PyResult<Self> {
         let (particles, particle_is_list) = parse_particles(particle)?;
         let targets: Vec<u32> = targets
@@ -769,7 +771,9 @@ impl PyWeightWindowGeneratorDeGVR {
             weight_floor,
             auto_energy_groups,
             targets,
-            importance,
+            // Automatic groups are chosen from importances unless asked not
+            // to: groups chosen from the flux's shape did not help.
+            importance: importance.unwrap_or(auto_energy_groups),
         };
         inner
             .validate()

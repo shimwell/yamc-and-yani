@@ -1110,7 +1110,7 @@ def test_auto_energy_bins_merge_the_fine_groups():
     """The windows' groups are merged from two fine groups per decade: edges
     a subset of the fine ones with the same end points, and the generation
     report lists the fine groups. The windows run in production."""
-    model, gen = _polyethylene_block(energy_bins="auto")
+    model, gen = _polyethylene_block(energy_bins="auto", importance=False)
     windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
     fine = windows.generation["fine_energy_bins"]
     assert fine == pytest.approx(_fine_neutron_edges())
@@ -1131,7 +1131,7 @@ def test_auto_energy_bins_merge_the_fine_groups():
 def test_auto_energy_bins_keep_one_group_where_energy_does_not_matter():
     """In a thin aluminium rod every energy's flux falls off alike, so the
     fine groups merge back into one."""
-    model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0)
+    model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0, importance=False)
     windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
     assert len(windows.energy_bins) == 2
 
@@ -1232,9 +1232,11 @@ def test_importance_windows_report_their_pass_and_keep_the_flux():
 
 @requires_data
 def test_importance_windows_choose_their_groups():
-    """With energy_bins="auto" the groups are merged from the fine ones by
-    the importance windows; given groups are kept."""
-    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True, energy_bins="auto")
+    """With energy_bins="auto" the windows come from importances unless
+    asked not to, in groups merged from about one per decade or two by the
+    importance windows; given groups are kept."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, energy_bins="auto")
+    assert gen.importance is True
     auto = model.generate_weight_windows(gen, total_particles=4000, seed=1)
     fine = auto.generation["fine_energy_bins"]
     if auto.energy_bins is not None:
