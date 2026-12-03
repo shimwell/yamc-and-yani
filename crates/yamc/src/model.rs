@@ -1387,8 +1387,8 @@ impl Model {
     /// known. Bins entered fewer than [`IMPORTANCE_MIN_ENTRIES`] times keep
     /// the window of one group. All particles' windows share one scale,
     /// matched to the windows of one group where the importance is known and
-    /// then to the source. The pass runs at most `cap` seconds, as long as
-    /// the two passes before it.
+    /// then to the source. The pass runs at most `cap` seconds: as long as
+    /// the two passes before it took, for each group.
     fn importance_windows(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -2085,7 +2085,24 @@ impl Model {
         }
         let mut importance_pass = None;
         if generator.importance {
-            let cap = fiducial_pass.transport_secs + asymptotic_pass.transport_secs;
+            // As long as the two passes took, for each group the importance
+            // is estimated in: every group's bins need about the statistics
+            // one group's do.
+            let groups = particles
+                .iter()
+                .map(|&p| {
+                    if generator.auto_energy_groups {
+                        crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(p)
+                            .len()
+                            - 1
+                    } else {
+                        generator.n_groups()
+                    }
+                })
+                .max()
+                .unwrap_or(1);
+            let cap =
+                (fiducial_pass.transport_secs + asymptotic_pass.transport_secs) * groups as f64;
             let (imp_windows, scale, pass) = self.importance_windows(
                 generator,
                 settings,

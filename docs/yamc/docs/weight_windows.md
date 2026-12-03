@@ -249,7 +249,7 @@ adjacent groups are merged while their windows agree within ``ratio``; with
 given ``energy_bins``, in those. A coupled generation credits both particles'
 flux, so a neutron's importance counts the photons it will make, and both
 particles' windows share one scale. The extra pass runs at most as long as the
-two before it.
+two before it took, for each energy group.
 
 Energy is where flux-based windows go wrong and importance does not: the flux
 of slowed-down neutrons grows with density in the passes, and a flux-shaped
