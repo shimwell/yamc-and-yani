@@ -489,6 +489,21 @@ scored with `heating-local` therefore deposits, where each photon is born,
 exactly the photon energy a coupled run transports. Where an evaluation gives
 a reaction no photon data, neither has those photons.
 
+The delayed-photon scaling $f_r = (P + D) / P$ takes the prompt and delayed
+photon energies per fission, $P(E)$ and $D(E)$, from the evaluation's fission
+energy release (MF=1/MT=458), so fission emits $P + D$ only where the fission
+photon products carry $P$. Some evaluations' products carry less, or none
+over part of the energy range (ENDF/B-VIII.1's Th232 none below 6 MeV, its
+Np237 none above 549 keV). Others lump fission's photons into their
+nonelastic photon production over part of the range (ENDF/B-VIII.1's Pu240
+above 1.09 MeV): they are emitted, but the delayed-photon scaling, which
+acts on fission channels, does not reach them. The data is used as published; the loader warns
+once per nuclide when the products fall short of $P$ by more than 10% at
+some energy up to 20 MeV, counting photon production lumped on nonelastic as
+fission's where there is any, and [Fission photons short of the fission energy
+release](nuclear_data_libraries.md#fission-photons-short-of-the-fission-energy-release)
+lists them by library.
+
 Photon heating depends on the estimator:
 
 - **Collision:** the energy absorbed at each collision,
