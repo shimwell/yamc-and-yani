@@ -555,6 +555,79 @@ fn carve_interior(dt: &Delaunay3D, boundary_faces: &[[usize; 3]]) -> Vec<[usize;
 /// volume matches the boundary-enclosed volume. This can never regress models
 /// the legacy path handled, and exactly fixes both over- and under-shoot where
 /// it succeeds.
+/// The boundary segments recovery left missing from `dt`, for the fallback
+/// note: how many, their lengths against the boundary's median edge, and the
+/// fold between the two facets on each (the angle between their planes, 0
+/// for coplanar). Thin features show as short segments, nearly coplanar
+/// facets as folds near 0.
+fn describe_missing_segments(dt: &Delaunay3D, faces: &[[usize; 3]]) -> String {
+    let p = &dt.vertices;
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
+    for (i, f) in faces.iter().enumerate() {
+        for &(u, v) in &[(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+            edge_faces.entry((u.min(v), u.max(v))).or_default().push(i);
+        }
+    }
+    let length = |a: usize, b: usize| predicates3d::dist_sq_3d(p[a], p[b]).sqrt();
+    let normal = |f: [usize; 3]| {
+        let (a, b, c) = (p[f[0]], p[f[1]], p[f[2]]);
+        let (u, v) = (
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let m = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if m > 0.0 {
+            [n[0] / m, n[1] / m, n[2] / m]
+        } else {
+            [0.0; 3]
+        }
+    };
+    let mut all: Vec<f64> = edge_faces.keys().map(|&(a, b)| length(a, b)).collect();
+    all.sort_by(f64::total_cmp);
+    let median = all.get(all.len() / 2).copied().unwrap_or(0.0);
+    let (mut lengths, mut folds) = (Vec::new(), Vec::new());
+    let mut keys: Vec<(usize, usize)> = edge_faces.keys().copied().collect();
+    keys.sort_unstable();
+    for (a, b) in keys {
+        if boundary_recovery::edge_exists_in_tets(dt, a, b) {
+            continue;
+        }
+        lengths.push(length(a, b));
+        if let [f, g] = edge_faces[&(a, b)][..] {
+            let (n, m) = (normal(faces[f]), normal(faces[g]));
+            let cos = (n[0] * m[0] + n[1] * m[1] + n[2] * m[2]).abs().min(1.0);
+            folds.push(cos.acos().to_degrees());
+        }
+    }
+    let range = |v: &[f64]| {
+        let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (lo, hi)
+    };
+    if lengths.is_empty() {
+        return format!("all {} segments present", edge_faces.len());
+    }
+    let (l0, l1) = range(&lengths);
+    let mut out = format!(
+        "{} of {} boundary segments missing, {l0:.3e} to {l1:.3e} long against a median \
+         boundary edge of {median:.3e}",
+        lengths.len(),
+        edge_faces.len()
+    );
+    if !folds.is_empty() {
+        let (f0, f1) = range(&folds);
+        out.push_str(&format!(
+            ", their facets folding by {f0:.2} to {f1:.2} degrees (0: coplanar)"
+        ));
+    }
+    out
+}
+
 fn mesh_volume_conforming(
     input: &VolumeInputRef<'_>,
     all_points: &[[f64; 3]],
@@ -690,8 +763,9 @@ fn mesh_volume_conforming(
     }
     if !seg_ok {
         eprintln!(
-            "    [vol] conforming: segments did not fully conform in {:.1}s - fallback",
-            t0.elapsed().as_secs_f64()
+            "    [vol] conforming: segments did not fully conform in {:.1}s ({}) - fallback",
+            t0.elapsed().as_secs_f64(),
+            describe_missing_segments(&dt, &cur_faces)
         );
         return None;
     }
