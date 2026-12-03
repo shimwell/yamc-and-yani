@@ -209,6 +209,42 @@ It reports a pass that stopped on its budget before converging
 (``noisy_windows``, worst first in ``bins``), and the checks of
 ``model.check_weight_windows()`` that need no source.
 
+### Windows for one target
+
+DeGVR windows are global: they spread the effort so every voxel of the mesh
+is reached about evenly. Most shielding questions need one place, such as a
+detector, a dose point or the hall behind one wall, and global windows spend
+most of their histories elsewhere. ``targets`` makes local windows for cells:
+
+<!-- doctest: skip -->
+```python
+generator = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", targets=[detector])
+windows = model.generate_weight_windows(generator, relative_error=0.1)
+print(windows.generation["local"])  # the corridor and the density ramp
+```
+
+Generation runs two cheap analog passes at density / N, one from the sources
+and one from the targets (particles born in the target cells, with the
+sources' energies), and multiplies their fluxes voxel by voxel. That product,
+the contributon, is large along the paths that carry particles from the
+sources to the targets, and the voxels holding half of it are the corridor.
+Outside it the windows are raised by the square of the shortfall, up to
+10,000-fold, so particles that wander off the corridor are rouletted rather
+than followed. The windows themselves come from passes at densities rising
+1.6-fold per step to the full density, each under windows predicted from the
+one before, so none rests on a long extrapolation. ``generation["local"]``
+gives the ``reverse`` pass, the ``ramp`` and the corridor's size.
+
+Local windows are for the particle the sources emit, one at a time, with
+given ``energy_bins``. They gain most with checks at voxel crossings, which
+the default makes under surface tracking: over the benchmark suite (see
+[Where windows are checked](#where-windows-are-checked)), local windows with
+the default checks gained 4.1x over global windows checked at collisions
+only (geometric mean over the cases; 5x to 9x on the neutron shields, 11x on the
+photon dogleg), against 1.3x for local windows checked at collisions only.
+In a coupled run they serve the source's particle, not the secondary photons
+at the target, so there they did not help.
+
 ## Saving windows
 
 Generation is the expensive part, so windows can be saved and loaded in

@@ -1642,6 +1642,15 @@ impl Model {
                 (n, Some(tau))
             }
         };
+        if !generator.targets.is_empty() {
+            return self.generate_local_weight_windows(
+                generator,
+                settings,
+                &targets,
+                n,
+                optical_depth,
+            );
+        }
         let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
         // The groups each particle's fiducial flux is scored in: the given
@@ -1756,8 +1765,229 @@ impl Model {
                 Vec::new()
             },
             window_relative_error,
+            local: None,
         };
         Ok((windows, report))
+    }
+
+    /// Local windows for `generator.targets`: the corridor-masked density ramp
+    /// of #26.
+    ///
+    /// 1. Two analog passes at density / N: one from the model's sources and
+    ///    one from the targets (particles born uniformly in the target cells,
+    ///    isotropic, with the sources' energies). The product of their fluxes,
+    ///    voxel by voxel, is a contributon map: large where particles from the
+    ///    source pass on their way to the targets. The voxels holding the top
+    ///    half of it are the corridor, and outside it the windows are raised by
+    ///    the square of the shortfall, so particles there are rouletted rather
+    ///    than followed. The ideal local window is the global one divided by
+    ///    the contributon flux, which is nearly constant along the corridor,
+    ///    so the map needs only the corridor's shape, not its magnitude.
+    /// 2. Passes at densities rising 1.6-fold per step to the full density,
+    ///    each under masked windows predicted from the passes before it by a
+    ///    one-step log-log extrapolation, so no window rests on a long
+    ///    extrapolation.
+    /// 3. The windows are the full-density flux, masked.
+    fn generate_local_weight_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        n: f64,
+        optical_depth: Option<f64>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        use crate::variance_reduction::{VarianceReduction, WeightWindowGeneratorDeGVR};
+        // `validate` has refused more than one particle with targets.
+        let [particle] = generator.particles[..] else {
+            return Err("targets= makes windows for one particle at a time".to_string());
+        };
+        if self.sources.is_empty() || self.sources.iter().any(|s| s.particle_type() != particle) {
+            return Err(format!(
+                "targets= makes windows for the particle the sources emit, and these sources \
+                 do not all emit {}s",
+                format!("{particle:?}").to_lowercase()
+            ));
+        }
+        let nv = generator.mesh.num_voxels();
+        let ng = generator.n_groups();
+        let reverse_sources = self.target_sources(generator)?;
+
+        let one_field = std::slice::from_ref(generator);
+        let run_pass = |density: f64,
+                        windows: Option<crate::variance_reduction::WeightWindowBounds>,
+                        sources: Option<&Vec<yamc_source::source::ParticleSource>>|
+         -> Result<(Vec<f64>, Vec<f64>, DeGVRPass), String> {
+            let mut pass = self.scaled_density_copy(density)?;
+            pass.tallies = Self::degvr_flux_tallies(generator, one_field)?;
+            pass.convergence_targets = targets.to_vec();
+            pass.variance_reduction = windows
+                .into_iter()
+                .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
+                .collect();
+            if let Some(s) = sources {
+                pass.sources = s.clone();
+            }
+            pass.simulate_transport(settings)?;
+            let report = DeGVRPass::of(&pass)?;
+            let mean = pass.tallies[0].get_mean();
+            if mean.len() != ng * nv {
+                return Err(format!(
+                    "local generation flux tally returned {} bins, expected {}",
+                    mean.len(),
+                    ng * nv
+                ));
+            }
+            Ok((mean, pass.tallies[0].get_rel_error(), report))
+        };
+
+        // 1. The two analog passes, and the corridor mask.
+        let d0 = 1.0 / n;
+        let (forward, _, forward_pass) = run_pass(d0, None, None)?;
+        let (reverse, _, reverse_pass) = run_pass(d0, None, Some(&reverse_sources))?;
+        let (mask, corridor_voxels, scored_voxels) =
+            WeightWindowGeneratorDeGVR::corridor_mask(&forward, &reverse, ng, nv);
+        let masked = |flux: &[f64]| {
+            let mut w = generator.build_bounds(flux, particle);
+            // Bins are group-major, so bin b is voxel b % nv.
+            for (b, (lower, upper)) in w
+                .lower_bounds
+                .iter_mut()
+                .zip(w.upper_bounds.iter_mut())
+                .enumerate()
+            {
+                if *lower >= 0.0 {
+                    *lower *= mask[b % nv];
+                    *upper *= mask[b % nv];
+                }
+            }
+            w
+        };
+
+        // 2. The density ramp.
+        let mut densities = vec![d0];
+        while *densities.last().unwrap_or(&1.0) < 1.0 {
+            let next = (densities.last().copied().unwrap_or(1.0) * LOCAL_RAMP_STEP).min(1.0);
+            densities.push(next);
+        }
+        let mut fields: Vec<Vec<f64>> = vec![forward];
+        let mut ramp = Vec::with_capacity(densities.len() - 1);
+        let mut last_error = Vec::new();
+        for k in 1..densities.len() {
+            let predicted = if k >= 2 {
+                let p = (densities[k] / densities[k - 1]).ln()
+                    / (densities[k - 1] / densities[k - 2]).ln();
+                fields[k - 1]
+                    .iter()
+                    .zip(&fields[k - 2])
+                    .map(|(&a, &b)| {
+                        if a > 0.0 && b > 0.0 {
+                            let g = a * (a / b).powf(p);
+                            if g.is_finite() {
+                                g
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            a
+                        }
+                    })
+                    .collect()
+            } else {
+                fields[0].clone()
+            };
+            let (flux, error, pass) = run_pass(densities[k], Some(masked(&predicted)), None)?;
+            fields.push(flux);
+            last_error = error;
+            ramp.push((densities[k], pass));
+        }
+
+        // 3. The full-density flux, masked.
+        let full = fields.last().cloned().unwrap_or_default();
+        let windows = masked(&full);
+        let window_relative_error: Vec<f64> = last_error
+            .iter()
+            .zip(&windows.lower_bounds)
+            .map(|(&e, &l)| if l < 0.0 { f64::NAN } else { e })
+            .collect();
+        let final_pass = ramp
+            .last()
+            .map(|(_, p)| p.clone())
+            .ok_or("the local ramp ran no pass")?;
+        let report = DeGVRReport {
+            density_reduction: n,
+            optical_depth,
+            fiducial: forward_pass,
+            asymptotic: final_pass,
+            fine_energy_bins: Vec::new(),
+            window_relative_error: vec![window_relative_error],
+            local: Some(LocalGeneration {
+                targets: generator.targets.clone(),
+                reverse: reverse_pass,
+                ramp,
+                corridor_voxels,
+                scored_voxels,
+            }),
+        };
+        Ok((vec![windows], report))
+    }
+
+    /// One source per target cell of `generator`: particles of its particle
+    /// type born uniformly in the cell (a box over its bounding box, kept
+    /// within the cell), isotropic, with the model's first source's energies,
+    /// each cell weighted by its bounding box's volume.
+    fn target_sources(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> Result<Vec<yamc_source::source::ParticleSource>, String> {
+        use yamc_source::distribution::mesh::{MeshDistribution, MeshElements, SourceDomain};
+        use yamc_source::source::{ParticleSource, Source, SourceSpatialDistribution};
+        let energy = self
+            .sources
+            .first()
+            .map(|s| s.source().energy.clone())
+            .ok_or("targets= needs the model to have a source")?;
+        let mut out = Vec::new();
+        for &id in &generator.targets {
+            let cell = self
+                .geometry
+                .cells()
+                .iter()
+                .find(|c| c.cell_id == Some(id))
+                .ok_or_else(|| format!("target cell id {id} is not a cell of the geometry"))?;
+            let bbox = cell.region.bounding_box();
+            let width = [0, 1, 2].map(|i| bbox.upper_right[i] - bbox.lower_left[i]);
+            if !width.iter().all(|w| w.is_finite() && *w > 0.0) {
+                return Err(format!(
+                    "target cell id {id} is unbounded: a target must be a bounded cell"
+                ));
+            }
+            let space = MeshDistribution::new(
+                MeshElements::Rectangular {
+                    lower_left: bbox.lower_left,
+                    width,
+                    shape: [1, 1, 1],
+                },
+                None,
+            )?
+            .with_domain(SourceDomain::Cells(vec![id]))?;
+            let source = Source {
+                space: SourceSpatialDistribution::Mesh(Box::new(space)),
+                angle: yamc_source::distribution::angular::AngularDistribution::Isotropic,
+                energy: energy.clone(),
+                strength: width.iter().product(),
+            };
+            out.push(match generator.particles.first() {
+                Some(yamc_particle::ParticleType::Photon) => ParticleSource::Photon(source),
+                _ => ParticleSource::Neutron(source),
+            });
+        }
+        Ok(out)
     }
 
     /// Populate the global LINEAR-space TTB energy grids from element 0's raw
@@ -4925,7 +5155,29 @@ pub struct DeGVRReport {
     /// here; empty for windows saved before it was recorded.
     #[serde(skip)]
     pub window_relative_error: Vec<Vec<f64>>,
+    /// For local windows (generated with `targets`), how: the reverse pass,
+    /// the density ramp and the corridor. `fiducial` is then the forward
+    /// analog pass and `asymptotic` the last, full-density pass of the ramp.
+    #[serde(default)]
+    pub local: Option<LocalGeneration>,
 }
+
+/// How local windows were generated; see `Model::generate_weight_windows`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LocalGeneration {
+    /// The target cells' ids.
+    pub targets: Vec<u32>,
+    /// The analog pass at density / N from the targets.
+    pub reverse: DeGVRPass,
+    /// Each pass of the density ramp, with its density factor.
+    pub ramp: Vec<(f64, DeGVRPass)>,
+    /// Voxels in the corridor, and voxels both analog passes scored.
+    pub corridor_voxels: usize,
+    pub scored_voxels: usize,
+}
+
+/// How much the density rises per step of the local generation's ramp.
+const LOCAL_RAMP_STEP: f64 = 1.6;
 
 impl DeGVRPass {
     /// Read a pass off its model after the run; the model's tallies are the

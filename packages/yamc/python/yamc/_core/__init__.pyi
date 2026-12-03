@@ -9007,6 +9007,12 @@ class WeightWindowBounds:
           ``None`` for the fiducial pass, which runs without windows).
           ``bin_relative_error`` is the relative error 95% of this particle's
           scored window-mesh bins reached, which ``relative_error`` watches.
+        - ``local``: for windows generated with ``targets``, a dict with the
+          ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
+          of passes (each with its ``density_factor``), and ``corridor_voxels``
+          of the ``scored_voxels``. ``fiducial`` is then the analog pass from the
+          sources and ``asymptotic`` the full-density pass. ``None`` for global
+          windows.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
           edges both passes scored this particle in, which these windows'
           ``energy_bins`` were merged from; ``None`` otherwise.
@@ -9170,6 +9176,15 @@ class WeightWindowGeneratorDeGVR:
             energy for a photon source, else ~1 MeV for neutron-driven secondary
             / decay photons. Only affects the auto ``density_reduction``, never
             bias.
+        targets: Cells the windows should serve, for example a detector
+            behind a shield. None (default) makes global windows, which spread
+            the effort to reach every voxel evenly. With targets, generation
+            runs an analog pass from the sources and one from the targets, takes
+            the voxels where their fluxes' product is largest as the corridor
+            particles take to the targets, and raises the windows outside it, so
+            the effort goes along it; then it builds the windows through passes
+            at densities rising to the full one. For the particle the sources
+            emit, one particle at a time, with given ``energy_bins``.
     """
     @property
     def density_reduction(self) -> typing.Optional[builtins.float]:
@@ -9189,7 +9204,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:

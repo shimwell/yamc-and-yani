@@ -327,6 +327,12 @@ impl PyWeightWindowBounds {
     ///   ``None`` for the fiducial pass, which runs without windows).
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
     ///   scored window-mesh bins reached, which ``relative_error`` watches.
+    /// - ``local``: for windows generated with ``targets``, a dict with the
+    ///   ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
+    ///   of passes (each with its ``density_factor``), and ``corridor_voxels``
+    ///   of the ``scored_voxels``. ``fiducial`` is then the analog pass from the
+    ///   sources and ``asymptotic`` the full-density pass. ``None`` for global
+    ///   windows.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the fine group
     ///   edges both passes scored this particle in, which these windows'
     ///   ``energy_bins`` were merged from; ``None`` otherwise.
@@ -369,6 +375,25 @@ impl PyWeightWindowBounds {
                 .filter(|e| !e.is_empty())
                 .cloned(),
         )?;
+        let local = match &g.report.local {
+            Some(l) => {
+                let ld = PyDict::new(py);
+                ld.set_item("targets", l.targets.clone())?;
+                ld.set_item("reverse", degvr_pass_dict(py, &l.reverse, g.field)?)?;
+                let ramp = pyo3::types::PyList::empty(py);
+                for (density, pass) in &l.ramp {
+                    let pd = degvr_pass_dict(py, pass, g.field)?;
+                    pd.set_item("density_factor", density)?;
+                    ramp.append(pd)?;
+                }
+                ld.set_item("ramp", ramp)?;
+                ld.set_item("corridor_voxels", l.corridor_voxels)?;
+                ld.set_item("scored_voxels", l.scored_voxels)?;
+                Some(ld)
+            }
+            None => None,
+        };
+        d.set_item("local", local)?;
         Ok(Some(d))
     }
 
@@ -606,6 +631,15 @@ impl PyWeightWindowBounds {
 ///         energy for a photon source, else ~1 MeV for neutron-driven secondary
 ///         / decay photons. Only affects the auto ``density_reduction``, never
 ///         bias.
+///     targets: Cells the windows should serve, for example a detector
+///         behind a shield. None (default) makes global windows, which spread
+///         the effort to reach every voxel evenly. With targets, generation
+///         runs an analog pass from the sources and one from the targets, takes
+///         the voxels where their fluxes' product is largest as the corridor
+///         particles take to the targets, and raises the windows outside it, so
+///         the effort goes along it; then it builds the windows through passes
+///         at densities rising to the full one. For the particle the sources
+///         emit, one particle at a time, with given ``energy_bins``.
 #[gen_stub_pyclass]
 #[pyclass(
     module = "yamc._core",
@@ -627,7 +661,7 @@ pub struct PyWeightWindowGeneratorDeGVR {
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None))]
+    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -647,8 +681,19 @@ impl PyWeightWindowGeneratorDeGVR {
         max_split: u32,
         weight_floor: f64,
         photon_energy: Option<f64>,
+        #[gen_stub(override_type(type_repr = "typing.Sequence[Cell] | None", imports = ("typing")))]
+        targets: Option<Vec<pyo3::PyRef<'_, crate::geometry::PyCell>>>,
     ) -> PyResult<Self> {
         let (particles, particle_is_list) = parse_particles(particle)?;
+        let targets: Vec<u32> = targets
+            .unwrap_or_default()
+            .iter()
+            .map(|c| {
+                c.id().ok_or_else(|| {
+                    pyo3::exceptions::PyValueError::new_err("a target cell has no id")
+                })
+            })
+            .collect::<PyResult<_>>()?;
         let (energy_bins, auto_energy_groups) = match energy_bins {
             None => (None, false),
             Some(b) if b.extract::<String>().is_ok_and(|s| s == "auto") => (None, true),
@@ -674,6 +719,7 @@ impl PyWeightWindowGeneratorDeGVR {
             max_split,
             weight_floor,
             auto_energy_groups,
+            targets,
         };
         inner
             .validate()

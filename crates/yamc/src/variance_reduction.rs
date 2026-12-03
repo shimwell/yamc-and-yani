@@ -723,7 +723,20 @@ pub struct WeightWindowGeneratorDeGVR {
     /// the merged groups, which can differ per particle.
     #[serde(default)]
     pub auto_energy_groups: bool,
+    /// Ids of the cells the windows should serve. Empty (the default) makes
+    /// global windows, which spread the effort to reach every voxel evenly.
+    /// With targets, generation instead finds the corridor of voxels that
+    /// carries particles from the source to the targets, and raises the
+    /// windows outside it so the effort goes along it (see
+    /// `Model::generate_weight_windows`).
+    #[serde(default)]
+    pub targets: Vec<u32>,
 }
+
+/// The most a local generation's corridor mask raises a window: far enough
+/// that a particle wandering off the corridor is almost surely rouletted,
+/// short of making its rare survivors carry absurd weights.
+pub const LOCAL_MASK_CAP: f64 = 1.0e4;
 
 /// Fine groups per decade the fiducial pass of an automatic grouping scores.
 pub const AUTO_GROUPS_PER_DECADE: usize = 2;
@@ -756,6 +769,7 @@ impl WeightWindowGeneratorDeGVR {
         Self {
             energy_bins,
             auto_energy_groups: false,
+            targets: Vec::new(),
             ..self.clone()
         }
     }
@@ -862,6 +876,20 @@ impl WeightWindowGeneratorDeGVR {
             return Err(
                 "WeightWindowGeneratorDeGVR requires at least one particle type".to_string(),
             );
+        }
+        if !self.targets.is_empty() {
+            if self.particles.len() != 1 {
+                return Err(
+                    "targets= makes windows for one particle at a time: give particle= one of \
+                     \"neutron\" and \"photon\""
+                        .to_string(),
+                );
+            }
+            if self.auto_energy_groups {
+                return Err(
+                    "targets= does not yet choose energy groups: give energy_bins".to_string(),
+                );
+            }
         }
         for (i, p) in self.particles.iter().enumerate() {
             if self.particles[..i].contains(p) {
@@ -1026,6 +1054,62 @@ impl WeightWindowGeneratorDeGVR {
             .zip(&var)
             .map(|(&s, &v)| if s > 0.0 { v.sqrt() / s } else { f64::NAN })
             .collect()
+    }
+
+    /// The corridor mask of local generation, per voxel: 1 inside the
+    /// corridor, and outside it the square of the shortfall, how many times
+    /// the voxel's contributon falls short of the corridor's smallest, capped
+    /// at [`LOCAL_MASK_CAP`]. The contributon of a voxel is its forward flux
+    /// (summed over the `ng` groups of `forward`) times its reverse flux
+    /// (`reverse`, summed likewise); the corridor is the fewest voxels that
+    /// hold half the total. Returns the mask, the corridor's voxel count and
+    /// the count of voxels both fluxes scored.
+    pub fn corridor_mask(
+        forward: &[f64],
+        reverse: &[f64],
+        ng: usize,
+        nv: usize,
+    ) -> (Vec<f64>, usize, usize) {
+        let sum_groups = |flux: &[f64], v: usize| -> f64 {
+            (0..ng)
+                .map(|g| flux.get(g * nv + v).copied().unwrap_or(0.0).max(0.0))
+                .sum()
+        };
+        let contributon: Vec<f64> = (0..nv)
+            .map(|v| sum_groups(forward, v) * sum_groups(reverse, v))
+            .collect();
+        let total: f64 = contributon.iter().sum();
+        let scored = contributon.iter().filter(|&&c| c > 0.0).count();
+        if total.is_nan() || total <= 0.0 {
+            // Nothing joins the source to the targets yet: no mask.
+            return (vec![1.0; nv], 0, scored);
+        }
+        let mut order: Vec<usize> = (0..nv).filter(|&v| contributon[v] > 0.0).collect();
+        order.sort_by(|&a, &b| contributon[b].total_cmp(&contributon[a]));
+        let mut held = 0.0;
+        let mut corridor = 0;
+        let mut threshold = 0.0;
+        for &v in &order {
+            held += contributon[v];
+            corridor += 1;
+            threshold = contributon[v];
+            if held >= 0.5 * total {
+                break;
+            }
+        }
+        let mask = contributon
+            .iter()
+            .map(|&c| {
+                if c >= threshold {
+                    1.0
+                } else if c > 0.0 {
+                    ((threshold / c).powi(2)).min(LOCAL_MASK_CAP)
+                } else {
+                    LOCAL_MASK_CAP
+                }
+            })
+            .collect();
+        (mask, corridor, scored)
     }
 
     /// Extrapolate the original-density flux from the DeGVR fiducial field `F`
@@ -1461,6 +1545,7 @@ mod tests {
             max_split: 10,
             weight_floor: 1e-38,
             auto_energy_groups: false,
+            targets: Vec::new(),
         }
     }
 
@@ -1573,6 +1658,27 @@ mod tests {
             ww.next_crossing_check([0.5, 5.0, 0.5], [1.0, 0.0, 0.0], 1e6, 1.0, 10.0),
             None
         );
+    }
+
+    /// The corridor is the fewest voxels holding half the contributon; outside
+    /// it windows rise by the square of the shortfall, capped, and unscored
+    /// voxels get the cap.
+    #[test]
+    fn corridor_mask_holds_half_the_contributon() {
+        // Two groups of four voxels; contributon per voxel 8, 4, 2, 0.
+        let forward = [2.0, 2.0, 1.0, 0.0, 2.0, 0.0, 1.0, 1.0];
+        let reverse = [2.0, 2.0, 1.0, 0.0];
+        let (mask, corridor, scored) =
+            WeightWindowGeneratorDeGVR::corridor_mask(&forward, &reverse, 2, 4);
+        assert_eq!((corridor, scored), (1, 3));
+        assert_eq!(mask[0], 1.0);
+        assert!((mask[1] - 4.0).abs() < 1e-12); // (8 / 4)^2
+        assert!((mask[2] - 16.0).abs() < 1e-12); // (8 / 2)^2
+        assert_eq!(mask[3], super::LOCAL_MASK_CAP);
+        // Nothing joins source and target: no mask.
+        let (none, corridor, _) =
+            WeightWindowGeneratorDeGVR::corridor_mask(&[1.0; 4], &[0.0; 4], 1, 4);
+        assert_eq!((none, corridor), (vec![1.0; 4], 0));
     }
 
     /// The extrapolated error grows about N-fold over the passes' errors, and

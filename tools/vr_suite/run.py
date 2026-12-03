@@ -31,18 +31,27 @@ def _windows_path(case: str, particle: str, tag: str = "") -> Path:
     return OUT / "windows" / f"{case}{tag}_{particle}.arrow"
 
 
-def generate(case_name: str, histories: int, threads: int | None, energy_bins) -> None:
+def generate(
+    case_name: str, histories: int, threads: int | None, energy_bins, local: bool = False
+) -> None:
     """Generate DeGVR windows for every particle of the case, once, and save
     them, so every arm and seed uses the same windows. Windows with
-    ``energy_bins="auto"`` are saved under their own name (arm ``wwe``)."""
-    tag = "_auto" if energy_bins == "auto" else ""
+    ``energy_bins="auto"`` (arm ``wwe``) and local windows for the detector
+    cell (``local``, arm ``wwl``) are saved under their own names."""
+    tag = "_local" if local else "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
     model = case.make_model([])
+    detector = [c for c in model.geometry.cells if c.name == "detector"]
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
     for particle in case.particles:
         t0 = time.perf_counter()
+        if local and particle != case.particles[0]:
+            continue  # local windows serve the particle the source emits
         generator = yamc.WeightWindowGeneratorDeGVR(
-            mesh=case.window_mesh, particle=particle, energy_bins=energy_bins
+            mesh=case.window_mesh,
+            particle=particle,
+            energy_bins=energy_bins,
+            targets=detector if local else None,
         )
         windows = model.generate_weight_windows(
             generator, total_particles=histories, seed=12345, threads=threads
@@ -78,9 +87,9 @@ def run(
     ``seconds`` of wall time."""
     case = cases.build(case_name)
     kind, _, options = arm.partition(":")
-    windows = {"analog": [], "ww": None, "wwe": None}[kind]
+    windows = {"analog": [], "ww": None, "wwe": None, "wwl": None}[kind]
     if windows is None:
-        windows = _load_windows(case, "_auto" if kind == "wwe" else "")
+        windows = _load_windows(case, {"ww": "", "wwe": "_auto", "wwl": "_local"}[kind])
     settings = dict(o.split("=", 1) for o in options.split(",") if o)
     for w in windows:
         if "checks" in settings:
@@ -150,6 +159,7 @@ def main() -> None:
     g.add_argument("--histories", type=int, default=200_000)
     g.add_argument("--threads", type=int)
     g.add_argument("--energy-bins", default=None, help='"auto" for automatic groups')
+    g.add_argument("--local", action="store_true", help="local windows for the detector cell")
     r = sub.add_parser("run")
     r.add_argument("case")
     r.add_argument("arm")
@@ -164,7 +174,7 @@ def main() -> None:
     elif a.cmd == "generate":
         names = cases.CASES if a.cases == ["all"] else a.cases
         for name in names:
-            generate(name, a.histories, a.threads, a.energy_bins)
+            generate(name, a.histories, a.threads, a.energy_bins, a.local)
     else:
         if (a.histories is None) == (a.seconds is None):
             ap.error("give one of --histories and --seconds")
