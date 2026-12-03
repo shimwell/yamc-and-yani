@@ -782,6 +782,15 @@ pub struct WeightWindowGeneratorDeGVR {
     /// `Model::generate_weight_windows`).
     #[serde(default)]
     pub targets: Vec<u32>,
+    /// Build global windows from forward importances rather than from the
+    /// extrapolated flux: after the two passes, one more at full density,
+    /// under the flux-based windows of one group, credits every track's
+    /// contribution to every voxel's flux, weighted by the inverse of that
+    /// voxel's extrapolated flux (FW-CADIS's global objective), to the window
+    /// bins it and its ancestors entered; each bin's window is the inverse of
+    /// its importance (see `Model::generate_weight_windows`). Default false.
+    #[serde(default)]
+    pub importance: bool,
 }
 
 /// The most a local generation's corridor mask raises a window: far enough
@@ -821,6 +830,7 @@ impl WeightWindowGeneratorDeGVR {
             energy_bins,
             auto_energy_groups: false,
             targets: Vec::new(),
+            importance: false,
             ..self.clone()
         }
     }
@@ -942,6 +952,13 @@ impl WeightWindowGeneratorDeGVR {
             if self.auto_energy_groups {
                 return Err(
                     "targets= does not yet choose energy groups: give energy_bins".to_string(),
+                );
+            }
+            if self.importance {
+                return Err(
+                    "importance= makes global windows; targets= makes local ones, a coupled \
+                     run's from forward importances already"
+                        .to_string(),
                 );
             }
         }
@@ -1602,6 +1619,7 @@ mod tests {
             weight_floor: 1e-38,
             auto_energy_groups: false,
             targets: Vec::new(),
+            importance: false,
         }
     }
 

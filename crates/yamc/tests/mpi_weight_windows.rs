@@ -88,6 +88,7 @@ fn generator() -> WeightWindowGeneratorDeGVR {
         weight_floor: 1e-38,
         auto_energy_groups: false,
         targets: Vec::new(),
+        importance: false,
     }
 }
 

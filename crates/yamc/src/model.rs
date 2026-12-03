@@ -1359,6 +1359,246 @@ impl Model {
     ///
     /// `fields[i]` is the generator whose mesh and energy groups particle `i`'s
     /// tally uses: with an automatic grouping each particle has its own.
+    /// A flux field flat over (group, voxel) summed over its groups, per
+    /// voxel.
+    fn sum_groups(flux: &[f64], nv: usize) -> Vec<f64> {
+        let mut out = vec![0.0; nv];
+        for (b, &x) in flux.iter().enumerate() {
+            if x.is_finite() {
+                out[b % nv] += x;
+            }
+        }
+        out
+    }
+
+    /// Global windows from forward importances (`generator.importance`).
+    ///
+    /// One pass at full density under `single`, each particle's windows of
+    /// one group, credits every score of each particle's flux in the window
+    /// mesh, weighted by the inverse of that voxel's flux as the windows
+    /// estimate it, to the window bins the scoring track and its ancestors
+    /// entered. That is the objective of global FW-CADIS: every voxel's flux
+    /// to the same relative error. A bin's importance is the credited score
+    /// over the weight that entered it, and its window the inverse; a coupled
+    /// run's photons count toward the neutrons that made them. The groups
+    /// are the generator's `energy_bins`, or with an automatic grouping its
+    /// fine groups, merged from the lowest energy up while the windows of
+    /// the merged groups agree within `ratio` wherever their importance is
+    /// known. Bins entered fewer than [`IMPORTANCE_MIN_ENTRIES`] times keep
+    /// the window of one group. All particles' windows share one scale,
+    /// matched to the windows of one group where the importance is known and
+    /// then to the source. The pass runs at most `cap` seconds, as long as
+    /// the two passes before it.
+    fn importance_windows(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        targets: &[yamc_tallies::ConvergenceTarget],
+        single: &[crate::variance_reduction::WeightWindowBounds],
+        births: &[yamc_particle::particle::Particle],
+        cap: f64,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            Option<f64>,
+            DeGVRPass,
+        ),
+        String,
+    > {
+        use crate::forward_importance::{ImportanceBins, ImportanceRequest};
+        use crate::variance_reduction::{
+            VarianceReduction, WeightWindowBounds, WeightWindowGeneratorDeGVR,
+        };
+        let nv = generator.mesh.num_voxels();
+        let particles = &generator.particles;
+        // The groups each particle's importance is estimated in.
+        let groups: Vec<Option<Vec<f64>>> = particles
+            .iter()
+            .map(|&p| {
+                if generator.auto_energy_groups {
+                    Some(WeightWindowGeneratorDeGVR::fine_energy_bins(p))
+                } else {
+                    generator.energy_bins.clone()
+                }
+            })
+            .collect();
+        let n_groups =
+            |g: &Option<Vec<f64>>| g.as_ref().map_or(1, |b| b.len().saturating_sub(1).max(1));
+        let templates: Vec<WeightWindowBounds> = single
+            .iter()
+            .zip(&groups)
+            .map(|(w, g)| {
+                let nb = n_groups(g) * nv;
+                WeightWindowBounds {
+                    energy_bins: g.clone(),
+                    lower_bounds: vec![0.0; nb],
+                    upper_bounds: vec![1.0; nb],
+                    ..w.clone()
+                }
+            })
+            .collect();
+        let bins = ImportanceBins::new(templates)?;
+        let one = generator.with_energy_bins(None);
+        let ones: Vec<_> = particles.iter().map(|_| one.clone()).collect();
+        let mut pass = self.scaled_density_copy(1.0)?;
+        pass.tallies = Self::degvr_flux_tallies(generator, &ones)?;
+        pass.convergence_targets = targets.to_vec();
+        pass.variance_reduction = single
+            .iter()
+            .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w.clone())))
+            .collect();
+        let credit = single
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let weights = w
+                    .lower_bounds
+                    .iter()
+                    .map(|&l| if l > 0.0 { 1.0 / l } else { 0.0 })
+                    .collect();
+                Some((i.min(yamc_tallies::importance::SLOTS - 1), weights))
+            })
+            .collect();
+        pass.importance_estimation = Some(ImportanceRequest {
+            bins: bins.clone(),
+            credit,
+        });
+        let mut pass_settings = settings.clone();
+        let cap = cap.max(1.0);
+        pass_settings.max_runtime = Some(pass_settings.max_runtime.map_or(cap, |t| t.min(cap)));
+        pass.simulate_transport(&pass_settings)?;
+        let report = DeGVRPass::of(&pass)?;
+        let tally = pass
+            .last_importance
+            .take()
+            .ok_or("the importance pass kept no importances")?;
+
+        // A bin's importance from (score, weight, entries) summed over the
+        // fine bins `fine` lists.
+        let combined = |fine: &[usize]| -> (f64, u64) {
+            let (mut s, mut w, mut e) = (0.0, 0.0, 0u64);
+            for &b in fine {
+                s += tally.score.iter().map(|slot| slot[b]).sum::<f64>();
+                w += tally.weight[b];
+                e += tally.entries[b];
+            }
+            (if w > 0.0 && s > 0.0 { s / w } else { 0.0 }, e)
+        };
+        let known = |(imp, entries): (f64, u64)| imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES;
+        // One scale for every particle, from the first's bins where the
+        // importance is known: matched there to its windows of one group.
+        let (first, offset0) = bins
+            .field(particles[0])
+            .ok_or("the importance bins lost the first particle")?;
+        let ng0 = first.n_groups();
+        let (mut sum, mut count) = (0.0, 0usize);
+        for b in 0..ng0 * nv {
+            let est = combined(&[offset0 + b]);
+            let l = single[0].lower_bounds[b % nv];
+            if known(est) && l > 0.0 {
+                sum += (l * est.0).ln();
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err(
+                "the importance pass resolved no window bin: generate longer, or with a \
+                 smaller relative_error"
+                    .to_string(),
+            );
+        }
+        let k = (sum / count as f64).exp();
+        let window = |fine: &[usize], v: usize, reference: &WeightWindowBounds| -> f64 {
+            let est = combined(fine);
+            if known(est) {
+                k / est.0
+            } else {
+                reference.lower_bounds[v]
+            }
+        };
+
+        let mut out = Vec::with_capacity(particles.len());
+        for (i, &particle) in particles.iter().enumerate() {
+            let (field, offset) = bins
+                .field(particle)
+                .ok_or("the importance bins lost a particle")?;
+            let ng = field.n_groups();
+            // Each output group's fine groups.
+            let merged: Vec<(usize, usize)> = if generator.auto_energy_groups {
+                let mut edges = vec![0usize];
+                let mut lo = vec![f64::INFINITY; nv];
+                let mut hi = vec![0.0_f64; nv];
+                for g in 0..ng {
+                    let fits = (0..nv).all(|v| {
+                        let b = offset + g * nv + v;
+                        let est = combined(&[b]);
+                        if !known(est) || hi[v] == 0.0 {
+                            return true;
+                        }
+                        let w = k / est.0;
+                        hi[v].max(w) <= generator.ratio * lo[v].min(w)
+                    });
+                    if !fits {
+                        edges.push(g);
+                        lo.fill(f64::INFINITY);
+                        hi.fill(0.0);
+                    }
+                    for v in 0..nv {
+                        let est = combined(&[offset + g * nv + v]);
+                        if known(est) {
+                            let w = k / est.0;
+                            lo[v] = lo[v].min(w);
+                            hi[v] = hi[v].max(w);
+                        }
+                    }
+                }
+                edges.push(ng);
+                edges.windows(2).map(|e| (e[0], e[1])).collect()
+            } else {
+                (0..ng).map(|g| (g, g + 1)).collect()
+            };
+            let energy_bins = field.energy_bins.as_ref().map(|edges| {
+                let mut out: Vec<f64> = merged.iter().map(|&(a, _)| edges[a]).collect();
+                out.push(edges[ng]);
+                out
+            });
+            let mut lower = vec![-1.0; merged.len() * nv];
+            for (m, &(a, z)) in merged.iter().enumerate() {
+                for v in 0..nv {
+                    let fine: Vec<usize> = (a..z).map(|g| offset + g * nv + v).collect();
+                    lower[m * nv + v] = window(&fine, v, &single[i]);
+                }
+            }
+            let upper = lower
+                .iter()
+                .map(|&l| if l >= 0.0 { generator.ratio * l } else { -1.0 })
+                .collect();
+            out.push(WeightWindowBounds {
+                energy_bins: if merged.len() > 1 { energy_bins } else { None },
+                lower_bounds: lower,
+                upper_bounds: upper,
+                particle,
+                ..single[i].clone()
+            });
+        }
+        // Every particle scaled to the source together.
+        let scale = out[0].normalise_at_births(births);
+        if let Some(f) = scale {
+            for w in out.iter_mut().skip(1) {
+                for (lower, upper) in w.lower_bounds.iter_mut().zip(w.upper_bounds.iter_mut()) {
+                    if *lower >= 0.0 {
+                        *lower *= f;
+                        *upper *= f;
+                    }
+                }
+            }
+        }
+        for w in &out {
+            w.validate()?;
+        }
+        Ok((out, scale, report))
+    }
+
     fn degvr_flux_tallies(
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
@@ -1749,7 +1989,7 @@ impl Model {
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
         asymptotic.tallies = Self::degvr_flux_tallies(generator, &fine)?;
-        asymptotic.convergence_targets = targets;
+        asymptotic.convergence_targets = targets.clone();
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
             .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
@@ -1767,6 +2007,10 @@ impl Model {
         let mut windows = Vec::with_capacity(particles.len());
         let mut window_relative_error = Vec::with_capacity(particles.len());
         let mut source_scale = Vec::with_capacity(particles.len());
+        // Each particle's windows of one group, from its extrapolated flux
+        // summed over energy: the importance pass runs under them, and they
+        // are the reference for its windows.
+        let mut single_windows = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let h = asymptotic.tallies[i].get_mean();
             let expected = fine[i].n_groups() * nv;
@@ -1799,6 +2043,10 @@ impl Model {
             } else {
                 fine[i].clone()
             };
+            if generator.importance {
+                let one = generator.with_energy_bins(None);
+                single_windows.push(one.build_bounds(&Self::sum_groups(&g, nv), particle));
+            }
             let mut built = field.build_bounds(&g, particle);
             source_scale.push(built.normalise_at_births(&births));
             // A bin without a window has no error to speak of.
@@ -1810,11 +2058,31 @@ impl Model {
             windows.push(built);
             window_relative_error.push(g_error);
         }
+        let mut importance_pass = None;
+        if generator.importance {
+            let cap = fiducial_pass.transport_secs + asymptotic_pass.transport_secs;
+            let (imp_windows, scale, pass) = self.importance_windows(
+                generator,
+                settings,
+                &targets,
+                &single_windows,
+                &births,
+                cap,
+            )?;
+            window_relative_error = imp_windows
+                .iter()
+                .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                .collect();
+            source_scale = vec![scale; imp_windows.len()];
+            windows = imp_windows;
+            importance_pass = Some(pass);
+        }
         let report = DeGVRReport {
             density_reduction: n,
             optical_depth,
             fiducial: fiducial_pass,
             asymptotic: asymptotic_pass,
+            importance: importance_pass,
             fine_energy_bins: if generator.auto_energy_groups {
                 fine.into_iter().map(|f| f.energy_bins).collect()
             } else {
@@ -2024,6 +2292,7 @@ impl Model {
             fiducial: forward_pass,
             asymptotic: final_pass,
             fine_energy_bins: Vec::new(),
+            importance: None,
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             local: Some(LocalGeneration {
@@ -2212,6 +2481,7 @@ impl Model {
             fiducial: carried.forward,
             asymptotic: carried.final_pass,
             fine_energy_bins: Vec::new(),
+            importance: None,
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
@@ -5473,6 +5743,10 @@ pub struct DeGVRReport {
     /// analog pass and `asymptotic` the last, full-density pass of the ramp.
     #[serde(default)]
     pub local: Option<LocalGeneration>,
+    /// With `importance`, the full-density pass that estimated the
+    /// windows' forward importances.
+    #[serde(default)]
+    pub importance: Option<DeGVRPass>,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
