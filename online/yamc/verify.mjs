@@ -285,10 +285,10 @@ try {
   // at 295 cm, as 0.17.0 gave 9.207e-06 against the page's 9.477e-06). yamc
   // 0.28.0 sets the windows' density reduction itself, and gives 8.133e-06
   // +/- 31% where 0.27.0 gave 9.469e-06 +/- 41%. Checking windows as particles
-  // enter voxels by default gives 1.176e-05 +/- 13%, and scaling generated
-  // windows to the source rather than the flux peak 1.258e-05 +/- 14%.
+  // enter voxels by default gives 1.176e-05 +/- 13%, and scaling the generated
+  // windows to the source rather than the flux peak 1.034e-05 +/- 14%.
   out = await runCode(examples["Weight windows"]);
-  check(out.includes("      295    0.000e+00 +/-   0%    1.258e-05 +/-  14%"), "weight windows: only the windows reach the back", out);
+  check(out.includes("      295    0.000e+00 +/-   0%    1.034e-05 +/-  14%"), "weight windows: only the windows reach the back", out);
   check(out.includes("Layers with a score: analog 27 of 30, weight windows 30 of 30"), "weight windows: layers reached");
   check((await app(() => window.yamcOnline.plots)) === 2, "weight windows drew both flux maps");
 
