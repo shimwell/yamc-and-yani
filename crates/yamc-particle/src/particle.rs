@@ -82,6 +82,9 @@ pub fn urr_from_option(value: Option<f64>) -> f64 {
 }
 
 /// A collision event for history tracking
+/// No forward-importance ledger entry (see [`Particle::importance_entry`]).
+pub const NO_IMPORTANCE_ENTRY: u32 = u32::MAX;
+
 #[derive(Debug, Clone)]
 pub struct CollisionEvent {
     pub energy_before: f64,
@@ -143,6 +146,10 @@ pub struct Particle {
     /// inherits the parent's ratios, which is what the likelihood ratio of its
     /// history up to its birth is.
     pub replica: Option<Box<[f64]>>,
+    /// The latest forward-importance ledger entry of this track (the window
+    /// bin it last entered, on a pass that estimates importances), which a
+    /// split copy or a secondary inherits; [`NO_IMPORTANCE_ENTRY`] otherwise.
+    pub importance_entry: u32,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
     pub history: Vec<CollisionEvent>,
@@ -168,6 +175,7 @@ impl Particle {
             parent_nuclide: None,         // Set only for D1S decay photons
             birth_mt: 0,                  // Set by the reaction that makes a secondary
             replica: None,
+            importance_entry: NO_IMPORTANCE_ENTRY,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
         }

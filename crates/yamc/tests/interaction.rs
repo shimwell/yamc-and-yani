@@ -39,6 +39,7 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -254,6 +255,7 @@ mod tests {
             on_surface_id: yamc_particle::particle::NO_SURFACE,
             parent_nuclide: None,
             replica: None,
+            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),

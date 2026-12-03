@@ -392,6 +392,8 @@ impl PyModel {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
             last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),

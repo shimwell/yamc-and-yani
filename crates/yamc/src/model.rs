@@ -499,6 +499,14 @@ pub struct Model {
     /// with [`TransportSettings::weight_window_maps`].
     #[serde(skip)]
     pub last_weight_window_maps: Vec<crate::ww_maps::WeightWindowMap>,
+    /// Estimate forward importances in the next run (see
+    /// [`crate::forward_importance`]): window generation sets it on the
+    /// copies of the model its passes run.
+    #[serde(skip)]
+    pub importance_estimation: Option<crate::forward_importance::ImportanceRequest>,
+    /// The importances the last run estimated, when it estimated them.
+    #[serde(skip)]
+    pub last_importance: Option<yamc_tallies::importance::ImportanceTally>,
     /// What the checks of the weight windows found in the last run, before
     /// transport and after it (see [`crate::ww_diagnose`]); empty without
     /// windows.
@@ -761,6 +769,8 @@ impl Model {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
             last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
@@ -797,6 +807,8 @@ impl Model {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             last_weight_window_maps: Vec::new(),
+            importance_estimation: None,
+            last_importance: None,
             last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
@@ -2692,6 +2704,7 @@ impl Model {
         self.last_weight_window_counts = None;
         self.last_weight_window_coverage.clear();
         self.last_weight_window_maps.clear();
+        self.last_importance = None;
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
         let (mut capture_out, replay, mut replay_out, cell_source) = match staged {
@@ -2756,6 +2769,15 @@ impl Model {
         let mpi_ctx = MpiContext::init();
         let mpi_rank = mpi_ctx.rank();
         let mpi_size = mpi_ctx.size();
+        // Forward importances are summed over this process's threads only.
+        if self.importance_estimation.is_some() && mpi_size > 1 {
+            return Err(
+                "forward importance estimation runs on one MPI rank: generate the windows \
+                 without MPI"
+                    .to_string(),
+            );
+        }
+        let importance_request = self.importance_estimation.clone();
         let is_root = mpi_ctx.is_root();
 
         if staged && mpi_size > 1 {
@@ -3145,6 +3167,15 @@ impl Model {
                     } else {
                         state
                     };
+                    let state = match &self.importance_estimation {
+                        Some(request) => {
+                            state.with_importance(yamc_tallies::importance::ImportanceState::new(
+                                request.bins.n_bins(),
+                                request.credit.clone(),
+                            ))
+                        }
+                        None => state,
+                    };
                     Ok(parking_lot::Mutex::new(state))
                 })
                 .collect::<Result<_, String>>()?;
@@ -3418,6 +3449,7 @@ impl Model {
                 inelastic_flat_cache: &inelastic_flat_cache,
                 replica: replica_ctx.as_ref(),
                 surface_scoring: surface_scoring.as_ref(),
+                importance: importance_request.as_ref().map(|r| &r.bins),
             };
             let transport_ctx = &transport_ctx;
 
@@ -4394,6 +4426,7 @@ impl Model {
                 .map(|m| m.into_inner())
                 .reduce(|a, b| a.combine(b));
             if let Some(mut combined) = combined {
+                self.last_importance = combined.importance.take().map(|state| state.tally);
                 let raw_sums = combined.take_raw_sums();
                 let mut global_stats = combined.finalize();
                 // A replay hands back its folded statistics as they are: the
