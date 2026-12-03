@@ -197,8 +197,11 @@ def _mesh_model(path, target_fraction, queue):
 
 
 def _run(path, target_fraction, timeout):
-    queue = mp.Queue()
-    proc = mp.Process(target=_mesh_model, args=(path, target_fraction, queue))
+    # Spawned, not forked: the models are started from a thread pool, and a
+    # child forked while another thread holds a lock can hang before it runs.
+    ctx = mp.get_context("spawn")
+    queue = ctx.Queue()
+    proc = ctx.Process(target=_mesh_model, args=(path, target_fraction, queue))
     proc.start()
     proc.join(timeout)
     if proc.is_alive():
