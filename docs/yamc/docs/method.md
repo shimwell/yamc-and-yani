@@ -390,7 +390,13 @@ default 1). Photons stay analog.
 ### Weight windows
 
 A weight window gives lower and upper weight bounds per mesh voxel and energy
-group, for each particle type. Windows are applied after each collision:
+group, for each particle type. Windows are applied after each collision and,
+under surface tracking, as a particle enters a window voxel with a weight
+more than `crossing_factor` (default 3) times outside that voxel's window
+(`checks` sets where; see [Where windows are
+checked](weight_windows.md#where-windows-are-checked)). At a face the flight
+stops, the window acts and the rest of the flight is sampled afresh, which
+keeps the result unbiased because flights are memoryless. In either place:
 
 - above the upper bound, the particle is split into
   $n = \min(\lceil w / w_u \rceil, n_\text{max})$ copies of weight $w/n$, with
