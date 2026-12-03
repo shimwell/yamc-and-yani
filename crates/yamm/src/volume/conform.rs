@@ -583,22 +583,17 @@ fn repair(
                 }) {
                 Some(&ti) => per_tri.entry(ti as usize).or_default().push(f),
                 // a boundary face off its own surface: leave the triangles
-                // about it alone
+                // it touches (those its corners lie on) alone
                 None => {
                     messy[si] = true;
-                    dirty.extend(
-                        grid.near(c)
-                            .iter()
-                            .map(|&ti| ti as usize)
-                            .filter(|ti| own.contains(ti)),
-                    );
                     for &v in &f {
-                        dirty.extend(
-                            grid.near(vertices[v])
-                                .iter()
-                                .map(|&ti| ti as usize)
-                                .filter(|ti| own.contains(ti)),
-                        );
+                        dirty.extend(grid.near(vertices[v]).iter().map(|&ti| ti as usize).filter(
+                            |ti| {
+                                own.contains(ti)
+                                    && (surface[*ti].contains(&v)
+                                        || locate(vertices, surface[*ti], vertices[v]).is_some())
+                            },
+                        ));
                     }
                 }
             }
