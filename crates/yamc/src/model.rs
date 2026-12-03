@@ -983,28 +983,54 @@ impl Model {
         crate::ww_diagnose::check_windows(&windows, &births)
     }
 
-    /// `windows` for a generation pass to run under, scaled to the source
-    /// births like the windows generation returns, unless the scaling would
-    /// change them by no more than rounding.
+    /// `windows` for a generation pass to run under: scaled to the source
+    /// births like the windows generation returns, then snapped to a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold.
     ///
-    /// Windows scaled to a flux peak that is far from where the source is
-    /// born (a plasma: a factor of 3e5 at a quarter of a tokamak's density,
-    /// 1e24 at full density) split every source particle to the history's
-    /// split budget, and a pass under them crawls. A point source at the peak
-    /// gives a factor of 1 to within rounding, and there the windows stay as
-    /// they are: rescaled, the source voxel's lower bound sat within rounding
-    /// of 1/3, where split copies of a source particle land, and a last-bit
-    /// difference between a serial and an MPI flux sum decided their
-    /// roulette.
+    /// Scaled: windows scaled to a flux peak that is far from where the
+    /// source is born (a plasma: a factor of 3e5 at a quarter of a tokamak's
+    /// density, 1e24 at full density) split every source particle to the
+    /// history's split budget, and a pass under them crawls.
+    ///
+    /// Snapped: the windows come from a pass's flux, whose last bits depend on
+    /// the order the threads (or MPI ranks) summed it in. Unsnapped, a last
+    /// bit could decide a history: scaled to the source, the source voxel's
+    /// lower bound sits within rounding of `weight / survival_factor`, 1/3 for
+    /// a source of unit weight, which is where the copies of a source
+    /// particle split three ways land, and `weight <= lower` then rouletted
+    /// them or not run by run. A pass run twice with the same seed, or under
+    /// MPI and serially, gave windows a few percent apart. On the grid,
+    /// windows a few last bits apart are the same windows, and none sits
+    /// within rounding of such a weight.
     fn scaled_for_a_pass(
-        windows: crate::variance_reduction::WeightWindowBounds,
+        mut windows: crate::variance_reduction::WeightWindowBounds,
         births: &[yamc_particle::particle::Particle],
     ) -> crate::variance_reduction::WeightWindowBounds {
-        let mut scaled = windows.clone();
-        match scaled.normalise_at_births(births) {
-            Some(f) if (f - 1.0).abs() > PASS_SCALE_TOLERANCE => scaled,
-            _ => windows,
+        windows.normalise_at_births(births);
+        Self::snapped_for_a_pass(windows)
+    }
+
+    /// `windows` with every bound snapped to the nearest of a grid of
+    /// [`PASS_WINDOW_STEPS_PER_EFOLD`] steps per e-fold (see
+    /// [`Self::scaled_for_a_pass`]). Sentinels stay as they are.
+    fn snapped_for_a_pass(
+        mut windows: crate::variance_reduction::WeightWindowBounds,
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        for bound in windows
+            .lower_bounds
+            .iter_mut()
+            .chain(windows.upper_bounds.iter_mut())
+        {
+            if *bound > 0.0 && bound.is_finite() {
+                let snapped = ((bound.ln() * PASS_WINDOW_STEPS_PER_EFOLD).round()
+                    / PASS_WINDOW_STEPS_PER_EFOLD)
+                    .exp();
+                if snapped > 0.0 && snapped.is_finite() {
+                    *bound = snapped;
+                }
+            }
         }
+        windows
     }
 
     /// Source particles that generated windows are scaled to (see
@@ -1443,11 +1469,10 @@ impl Model {
         let mut pass = self.scaled_density_copy(1.0)?;
         pass.tallies = Self::degvr_flux_tallies(generator, &ones)?;
         pass.convergence_targets = targets.to_vec();
-        // Scaled to the source together, as the windows returned are.
-        let factor = single[0]
-            .clone()
-            .normalise_at_births(births)
-            .filter(|f| (f - 1.0).abs() > PASS_SCALE_TOLERANCE);
+        // Scaled to the source together, as the windows returned are, and
+        // snapped to the grid every pass's windows are on (see
+        // `Self::scaled_for_a_pass`).
+        let factor = single[0].clone().normalise_at_births(births);
         pass.variance_reduction = single
             .iter()
             .map(|w| {
@@ -1460,7 +1485,7 @@ impl Model {
                         }
                     }
                 }
-                VarianceReduction::WeightWindowBounds(Box::new(w))
+                VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
             })
             .collect();
         let credit = single
@@ -1623,6 +1648,15 @@ impl Model {
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
     ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
+        Self::degvr_flux_tallies_named(generator, fields, "")
+    }
+
+    /// [`Self::degvr_flux_tallies`] with `suffix` on each tally's name.
+    fn degvr_flux_tallies_named(
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        fields: &[crate::variance_reduction::WeightWindowGeneratorDeGVR],
+        suffix: &str,
+    ) -> Result<Vec<Arc<yamc_tallies::Tally>>, String> {
         use yamc_particle::ParticleType;
         use yamc_tallies::filter::Filter;
         use yamc_tallies::{EnergyFilter, FluxScore, MeshFilter, ParticleTypeFilter, Score, Tally};
@@ -1633,8 +1667,8 @@ impl Model {
             .map(|(&particle, generator)| {
                 let mut tally = Tally::new();
                 tally.name = Some(match particle {
-                    ParticleType::Neutron => "degvr_flux_neutron".to_string(),
-                    ParticleType::Photon => "degvr_flux_photon".to_string(),
+                    ParticleType::Neutron => format!("degvr_flux_neutron{suffix}"),
+                    ParticleType::Photon => format!("degvr_flux_photon{suffix}"),
                 });
                 tally.scores = vec![Score::Flux(FluxScore)];
                 let mut filters = vec![Filter::Mesh(MeshFilter::new(generator.mesh.clone()))];
@@ -1988,11 +2022,37 @@ impl Model {
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
-        fiducial.tallies = Self::degvr_flux_tallies(generator, &fine)?;
-        fiducial.convergence_targets.clone_from(&targets);
+        // With groups chosen from the flux the passes also score each particle's
+        // flux summed over energy, and a relative_error stop watches that
+        // alone: the fine groups' bins, two per decade, never all reach it,
+        // and a pass waiting for them ran to its time limit. The groups are
+        // then chosen from as many histories as one group needs.
+        let (pass_tallies, pass_targets) = if flux_groups_chosen {
+            let summed: Vec<_> = particles
+                .iter()
+                .map(|_| generator.with_energy_bins(None))
+                .collect();
+            let mut tallies = Self::degvr_flux_tallies(generator, &fine)?;
+            tallies.extend(Self::degvr_flux_tallies_named(
+                generator, &summed, "_summed",
+            )?);
+            let watched: Vec<ConvergenceTarget> = targets
+                .iter()
+                .flat_map(|target| {
+                    tallies[particles.len()..]
+                        .iter()
+                        .map(|t| target.clone().for_name(t.name.clone().unwrap_or_default()))
+                })
+                .collect();
+            (tallies, watched)
+        } else {
+            (Self::degvr_flux_tallies(generator, &fine)?, targets.clone())
+        };
+        fiducial.tallies = pass_tallies.clone();
+        fiducial.convergence_targets.clone_from(&pass_targets);
         fiducial.variance_reduction = Vec::new();
         fiducial.simulate_transport(settings)?;
-        let fiducial_pass = DeGVRPass::of(&fiducial)?;
+        let fiducial_pass = DeGVRPass::of(&fiducial)?.watching(particles.len());
         let mut fiducial_fields: Vec<Vec<f64>> = Vec::with_capacity(particles.len());
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
@@ -2004,8 +2064,13 @@ impl Model {
                     f.len()
                 ));
             }
+            // The asymptotic pass runs under one window per voxel, from the
+            // groups' flux summed: it has only to reach the mesh, and the
+            // windows of many fine groups each scaled to its own peak split
+            // and roulette particles at every change of group.
+            let single = fine[i].with_energy_bins(None);
             fiducial_windows.push(Self::scaled_for_a_pass(
-                fine[i].build_bounds(&f, particle),
+                single.build_bounds(&Self::sum_groups(&f, nv), particle),
                 &births,
             ));
             fiducial_fields.push(f);
@@ -2013,14 +2078,14 @@ impl Model {
 
         // Asymptotic pass: all densities / (N/2), applying every fiducial window.
         let mut asymptotic = self.scaled_density_copy(2.0 / n)?;
-        asymptotic.tallies = Self::degvr_flux_tallies(generator, &fine)?;
-        asymptotic.convergence_targets = targets.clone();
+        asymptotic.tallies = pass_tallies;
+        asymptotic.convergence_targets = pass_targets;
         asymptotic.variance_reduction = fiducial_windows
             .into_iter()
             .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
             .collect();
         asymptotic.simulate_transport(settings)?;
-        let asymptotic_pass = DeGVRPass::of(&asymptotic)?;
+        let asymptotic_pass = DeGVRPass::of(&asymptotic)?.watching(particles.len());
 
         // Extrapolate each field to the original density and build each window.
         // With an automatic grouping the groups are chosen here, on the
@@ -2045,34 +2110,68 @@ impl Model {
                     h.len()
                 ));
             }
-            let mut g = fine[i].extrapolate(&fiducial_fields[i], &h, n);
-            let mut g_error =
-                crate::variance_reduction::WeightWindowGeneratorDeGVR::extrapolation_relative_error(
-                    &g,
-                    &fiducial.tallies[i].get_rel_error(),
-                    &asymptotic.tallies[i].get_rel_error(),
-                    n,
-                );
-            let field = if flux_groups_chosen {
-                let bins = fine[i].energy_bins.clone().unwrap_or_default();
-                let relative_error: Vec<f64> = fiducial.tallies[i]
-                    .get_rel_error()
-                    .iter()
-                    .zip(asymptotic.tallies[i].get_rel_error())
-                    .map(|(&a, b)| a.max(b))
-                    .collect();
-                let merged = fine[i].merge_energy_groups(&bins, &g, &relative_error);
-                g_error = fine[i].collapse_relative_errors(&bins, &g, &g_error, &merged);
-                g = fine[i].collapse_groups(&bins, &g, &merged);
-                fine[i].with_energy_bins(Some(merged))
+            let rf = fiducial.tallies[i].get_rel_error();
+            let rh = asymptotic.tallies[i].get_rel_error();
+            let ng = fine[i].n_groups();
+            // The windows, their relative errors, and the field summed over
+            // energy that the windows of one group come from.
+            let (built, g_error, summed) = if ng == 1 {
+                // Each voxel's ratio smoothed with its neighbours' before the
+                // extrapolation raises it N - 1-fold.
+                let (g, e) = fine[i].extrapolate_smoothed(&fiducial_fields[i], &h, &rf, &rh, n);
+                (fine[i].build_bounds(&g, particle), e, g)
             } else {
-                fine[i].clone()
+                // Energy-dependent windows, aligned to the single-group ones
+                // (see `WeightWindowGeneratorDeGVR::aligned_field`).
+                let bins = fine[i].energy_bins.clone().unwrap_or_default();
+                let whole = [bins[0], bins[bins.len() - 1]];
+                let f_sum = fine[i].collapse_groups(&bins, &fiducial_fields[i], &whole);
+                let h_sum = fine[i].collapse_groups(&bins, &h, &whole);
+                let rf_sum =
+                    fine[i].collapse_relative_errors(&bins, &fiducial_fields[i], &rf, &whole);
+                let rh_sum = fine[i].collapse_relative_errors(&bins, &h, &rh, &whole);
+                // The single-group field, smoothed as one group's is.
+                let (single, single_error) =
+                    fine[i].extrapolate_smoothed(&f_sum, &h_sum, &rf_sum, &rh_sum, n);
+                let peak = single
+                    .iter()
+                    .copied()
+                    .filter(|x| x.is_finite())
+                    .fold(0.0_f64, f64::max);
+                let fine_field = fine[i].aligned_field(
+                    &fiducial_fields[i],
+                    &h,
+                    &rf,
+                    &rh,
+                    n,
+                    &single,
+                    &single_error,
+                );
+                let (field, aligned) = if flux_groups_chosen {
+                    let merged = fine[i].merge_energy_groups(&bins, &fine_field);
+                    let field = fine[i].with_energy_bins(Some(merged.clone()));
+                    let f_m = fine[i].collapse_groups(&bins, &fiducial_fields[i], &merged);
+                    let h_m = fine[i].collapse_groups(&bins, &h, &merged);
+                    let rf_m =
+                        fine[i].collapse_relative_errors(&bins, &fiducial_fields[i], &rf, &merged);
+                    let rh_m = fine[i].collapse_relative_errors(&bins, &h, &rh, &merged);
+                    let aligned =
+                        field.aligned_field(&f_m, &h_m, &rf_m, &rh_m, n, &single, &single_error);
+                    (field, aligned)
+                } else {
+                    (fine[i].clone(), fine_field)
+                };
+                (
+                    field.build_bounds_at_peak(&aligned.flux, peak, particle),
+                    aligned.relative_error,
+                    single,
+                )
             };
             if generator.importance {
                 let one = generator.with_energy_bins(None);
-                single_windows.push(one.build_bounds(&Self::sum_groups(&g, nv), particle));
+                single_windows.push(one.build_bounds(&summed, particle));
             }
-            let mut built = field.build_bounds(&g, particle);
+            let (mut built, mut g_error) = (built, g_error);
             source_scale.push(built.normalise_at_births(&births));
             // A bin without a window has no error to speak of.
             for (e, &l) in g_error.iter_mut().zip(&built.lower_bounds) {
@@ -5820,9 +5919,11 @@ pub struct LocalGeneration {
     pub importance: Option<DeGVRPass>,
 }
 
-/// How far from 1 a source scale must be before generation scales the
-/// windows its passes run under (see `Model::scaled_for_a_pass`).
-const PASS_SCALE_TOLERANCE: f64 = 1.0e-6;
+/// Steps per e-fold of the grid the windows a generation pass runs under are
+/// snapped to (see `Model::scaled_for_a_pass`): 2^20, so a window moves by at
+/// most 5e-7 of itself, and windows a few last bits apart (about 1e-16 of
+/// themselves) land on the same step but once in billions.
+const PASS_WINDOW_STEPS_PER_EFOLD: f64 = 1_048_576.0;
 
 /// What a coupled local generation carries from its ramp to its importance
 /// pass, for the report.
@@ -5865,6 +5966,16 @@ const NORMALISATION_BIRTHS: usize = 4096;
 const LOCAL_RAMP_STEP: f64 = 1.6;
 
 impl DeGVRPass {
+    /// For a pass that scored each of `n` fields twice, in fine groups and
+    /// summed over energy (an automatic grouping), the relative errors of the
+    /// summed tallies, which its stop rule watched.
+    fn watching(mut self, n: usize) -> Self {
+        if self.bin_relative_error.len() == 2 * n {
+            self.bin_relative_error = self.bin_relative_error.split_off(n);
+        }
+        self
+    }
+
     /// Read a pass off its model after the run; the model's tallies are the
     /// pass's flux tallies, one per generated particle field.
     fn of(pass: &Model) -> Result<Self, String> {

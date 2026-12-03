@@ -1109,7 +1109,11 @@ def _polyethylene_block(**generator_kwargs):
 def test_auto_energy_bins_merge_the_fine_groups():
     """The windows' groups are merged from two fine groups per decade: edges
     a subset of the fine ones with the same end points, and the generation
-    report lists the fine groups. The windows run in production."""
+    report lists the fine groups. Every group is aligned to the single-group
+    windows: thermal and epithermal neutrons, whose flux grows with density
+    in the generation passes rather than falls, take the single-group window,
+    and no group sits far from it, as groups each scaled to its own peak did.
+    The windows run in production."""
     model, gen = _polyethylene_block(energy_bins="auto", importance=False)
     windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
     fine = windows.generation["fine_energy_bins"]
@@ -1117,10 +1121,16 @@ def test_auto_energy_bins_merge_the_fine_groups():
     chosen = windows.energy_bins
     assert chosen[0] == pytest.approx(fine[0]) and chosen[-1] == pytest.approx(fine[-1])
     assert all(any(abs(c - f) <= 1e-9 * f for f in fine) for c in chosen)
-    # Thermal and fast neutrons need different windows here, and most
-    # neighbouring fine groups agree.
-    assert 2 <= len(chosen) - 1 < len(fine) - 1, chosen
+    assert 1 <= len(chosen) - 1 < len(fine) - 1, chosen
     assert len(windows.lower_bounds) == (len(chosen) - 1) * 16
+
+    one_model, one_gen = _polyethylene_block()
+    single = one_model.generate_weight_windows(one_gen, total_particles=20_000, seed=1)
+    for g in range(len(chosen) - 1):
+        for v in range(16):
+            a, b = windows.lower_bounds[g * 16 + v], single.lower_bounds[v]
+            if a > 0 and b > 0:
+                assert 1 / 5.0 < a / b < 5.0, (g, v, a, b)  # within the default ratio
 
     model.variance_reduction = [windows]
     results = model.simulate_transport(total_particles=2_000, seed=2)
@@ -1134,6 +1144,21 @@ def test_auto_energy_bins_keep_one_group_where_energy_does_not_matter():
     model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0, importance=False)
     windows = model.generate_weight_windows(gen, total_particles=20_000, seed=1)
     assert len(windows.energy_bins) == 2
+
+
+@requires_data
+def test_auto_energy_bins_stop_on_the_summed_flux():
+    """A relative_error stop watches each particle's flux summed over energy,
+    which converges as one group does: the fine groups' bins, two per decade,
+    never all reach the target, and passes waiting for them ran to their
+    budget."""
+    model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0, importance=False)
+    windows = model.generate_weight_windows(gen, relative_error=0.2, total_particles=200_000, seed=1)
+    g = windows.generation
+    for name in ("fiducial", "asymptotic"):
+        assert g[name]["stop_reason"] == "convergence_targets"
+        assert g[name]["bin_relative_error"] <= 0.2
+        assert g[name]["n_histories"] < 200_000
 
 
 @requires_data

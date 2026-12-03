@@ -1060,7 +1060,12 @@ impl PyTransportResults {
             .map_or(f64::INFINITY, |h| h as f64 * per_history);
         let d = PyDict::new(py);
         d.set_item("seconds", seconds)?;
-        d.set_item("remaining_seconds", (seconds - secs).max(0.0))?;
+        // From the histories still to run, so a target this run met leaves
+        // exactly none rather than the rounding of n * (secs / n) - secs.
+        let remaining = projection
+            .histories_needed
+            .map_or(f64::INFINITY, |h| h.saturating_sub(n) as f64 * per_history);
+        d.set_item("remaining_seconds", remaining)?;
         d.set_item("histories", projection.histories_needed)?;
         d.set_item("bin", projection.bin)?;
         d.set_item("relative_error", projection.relative_error)?;
