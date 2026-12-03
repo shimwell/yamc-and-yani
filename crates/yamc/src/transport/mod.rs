@@ -1888,7 +1888,7 @@ pub(crate) fn apply_weight_window<T: Tracker>(
         return;
     };
     let ww = weight_windows[index];
-    if !ww.checks.collision {
+    if !ww.checks_collisions() {
         return;
     }
     // The window's map, when the run keeps one, and the bin this particle is
@@ -1916,7 +1916,7 @@ pub(crate) fn next_crossing_check(
         .iter()
         .position(|w| w.particle == particle.particle_type)?;
     let ww = ctx.weight_windows[index];
-    if !ww.checks.at_crossings() {
+    if !ww.checks_for(crate::options::TrackingMode::Surface).at_crossings() {
         return None;
     }
     ww.next_crossing_check(
@@ -1951,7 +1951,7 @@ pub(crate) fn count_unchecked_crossings(
     };
     let ww = ctx.weight_windows[index];
     let limit = ww.max_split as f64;
-    if ww.checks.entry && ww.checks.crossing_factor <= limit {
+    if ww.checks_for(crate::options::TrackingMode::Surface).entry && ww.crossing_factor <= limit {
         // Entry checks act on every such crossing.
         return;
     }
@@ -1993,10 +1993,8 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
 ) {
     let ww = ctx.weight_windows[index];
     let map = ctx.ww_maps.and_then(|maps| maps.get(index));
-    for (enabled, bin) in [
-        (ww.checks.exit, check.left),
-        (ww.checks.entry, check.entered),
-    ] {
+    let checks = ww.checks_for(crate::options::TrackingMode::Surface);
+    for (enabled, bin) in [(checks.exit, check.left), (checks.entry, check.entered)] {
         let Some(bin) = bin.filter(|_| enabled) else {
             continue;
         };
@@ -3541,7 +3539,8 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 0.01,
-            checks: Default::default(),
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
         };
         let windows = [&ww];
         let cell = make_cell(1);

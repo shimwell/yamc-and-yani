@@ -4,9 +4,10 @@
     python tools/vr_suite/run.py generate CASE [...]        # windows, saved under OUT/windows
     python tools/vr_suite/run.py run CASE ARM --histories N --seeds 1 2 3 4
 
-An arm is ``analog``, or ``ww`` with the case's saved windows, optionally
-followed by ``:option=value`` settings passed to the windows (for example
-``ww:checks=entry``) once the transport supports them. Each run appends one
+An arm is ``analog``, or ``ww`` with the case's saved windows and their
+default checks, optionally followed by ``:option=value`` settings passed to
+the windows (for example ``ww:checks=collision`` for collision checks only, or
+``ww:checks=collision+exit,crossing_factor=10``). Each run appends one
 JSON line to ``OUT/results.jsonl`` with the detector's mean, relative error,
 transport time and figure of merit per transport second, so arms compare at
 equal seeds and windows.
