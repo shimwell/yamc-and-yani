@@ -1147,15 +1147,19 @@ def _rod_with_a_void_gap(far_tally=False, **ww):
 
 
 def test_window_checks_settings():
-    """checks= takes collision, entry and exit; crossing_factor must be at
-    least 1; both are settable and saved with the windows."""
+    """checks= takes collision, entry and exit, or None for the tracking's
+    default; crossing_factor must be at least 1; both are settable and saved
+    with the windows."""
     w = yamc.WeightWindowBounds(mesh=_mesh(), lower_bounds=[0.1] * 8)
-    assert w.checks == ["collision"] and w.crossing_factor == 1.0
+    assert w.checks is None and w.crossing_factor == 3.0
+    assert yamc.WeightWindowBounds.from_arrow(w.to_arrow()).checks is None
     w.checks = ["entry", "collision"]
     assert w.checks == ["collision", "entry"]
     w.crossing_factor = 4.0
     loaded = yamc.WeightWindowBounds.from_arrow(w.to_arrow())
     assert loaded.checks == ["collision", "entry"] and loaded.crossing_factor == 4.0
+    loaded.checks = None
+    assert loaded.checks is None
     with pytest.raises(ValueError, match="collision"):
         w.checks = ["sideways"]
     with pytest.raises(ValueError, match="at least one"):
@@ -1170,7 +1174,7 @@ def test_window_checks_settings():
 def test_crossing_checks_split_across_a_void_and_stay_unbiased():
     """Across a void gap, only checks at voxel crossings can split: they do,
     and the flux beyond the gap agrees with collision-only windows."""
-    plain, _ = _rod_with_a_void_gap(ratio=5.0)
+    plain, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision"])
     entry, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "entry"])
     exit_, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "exit"])
     n = 4000
@@ -1213,11 +1217,26 @@ def test_crossing_checks_need_surface_tracking():
 
 
 @requires_data
+@pytest.mark.parametrize("tracking", ["surface", "woodcock", "hybrid"])
+def test_default_checks_follow_the_tracking(tracking):
+    """Unset checks check at collisions and entry under surface tracking, and
+    at collisions only under delta tracking, which runs rather than refuses."""
+    model, _ = _rod_with_a_void_gap(ratio=5.0)
+    model.tracking_mode = tracking
+    stats = model.simulate_transport(total_particles=2000, seed=3).weight_window_stats
+    assert stats["checks"] > 0
+    if tracking == "surface":
+        assert stats["crossing_checks"] > 0
+    else:
+        assert stats["crossing_checks"] == 0
+
+
+@requires_data
 def test_local_windows_serve_their_target():
     """Windows generated for a target cell: the report describes the corridor
     and the density ramp, the windows outside the corridor sit higher than
-    global ones, and the target's flux agrees with collision-only global
-    windows within the statistics."""
+    global ones, and the target's flux agrees with global windows within the
+    statistics."""
     model, _ = _rod_with_a_void_gap(far_tally=True)
     far = [c for c in model.geometry.cells if c.name == "far"][0]
     mesh = yamc.RegularRectangularMesh(

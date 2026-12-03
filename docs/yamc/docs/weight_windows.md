@@ -1,5 +1,8 @@
 # Weight windows
 
+!!! example "See it in use"
+    Used in: [How much faster is variance reduction behind a shield?](examples/variance_reduction.md).
+
 Weight windows are a variance-reduction technique for deep-penetration and
 streaming problems: places where an analog simulation almost never sends a
 particle, so the tally there is dominated by a handful of lucky histories (or
@@ -292,35 +295,66 @@ windows.to_vtkhdf("windows.vtkhdf")
 
 ## Where windows are checked
 
-By default a window is checked at collisions. A particle that crosses several
-voxels in one flight, down a duct, across a void or through thin material,
-reaches the last of them with the weight of its last collision, however far
-the windows fell on the way, and nothing beyond is sampled the way the windows
-intend. ``checks`` adds checks as particles cross window voxel faces:
+A window is checked at collisions and, under surface tracking (the default
+``tracking_mode``), as a particle enters a window voxel more than
+``crossing_factor`` (default 3) times outside it. Checked at collisions only,
+a particle that crosses several voxels in one flight, down a duct, across a
+void or through thin material, reaches the last of them with the weight of its
+last collision, however far the windows fell on the way, and nothing beyond is
+sampled the way the windows intend. At a face the flight stops, the window
+acts, and the rest of the flight is sampled afresh: flights are memoryless, so
+the tallies stay unbiased. ``weight_window_stats["crossing_checks"]`` counts
+the checks made at faces.
+
+``checks`` and ``crossing_factor`` change where and how often:
 
 <!-- doctest: skip -->
 ```python
-windows.checks = ["collision", "entry"]  # also as a particle enters a voxel
+windows.checks = ["collision"]  # at collisions only
+windows.checks = ["collision", "exit"]  # at collisions and as a particle leaves a voxel
 windows.crossing_factor = 1.0  # act at a face whenever the weight is outside the window
+windows.checks = None  # back to the default
 ```
 
 ``"entry"`` checks a particle against the window of the voxel it enters,
 ``"exit"`` against the window of the voxel it leaves, and ``"collision"`` at
-collisions, in any combination. At a face the flight stops, the window acts,
-and the rest of the flight is sampled afresh: flights are memoryless, so the
-tallies stay unbiased. Stopping flights costs time, so ``crossing_factor``
-(default 1) acts at a face only when the weight is that many times outside the
-window, leaving smaller corrections to the next collision.
-``weight_window_stats["crossing_checks"]`` counts the checks made at faces.
-Crossing checks need ``tracking_mode="surface"``, the default; delta tracking
-has no flight from face to face to stop at, so a model using it is refused.
+collisions, in any combination. Stopping flights costs time, so
+``crossing_factor`` acts at a face only when the weight is that many times
+outside the window and leaves smaller corrections to the next collision.
+Delta tracking (``tracking_mode="woodcock"`` or ``"hybrid"``) has no flight
+from face to face to stop at: there, unset checks check at collisions only,
+and checks set to include ``"entry"`` or ``"exit"`` are refused.
 
-A run with ``weight_window_maps=True`` and collision checks only counts, per
-voxel, ``unchecked_heavy_crossings``: faces a particle crossed more than
-``max_split`` times above the window with no check there.
-``results.diagnose()`` reports them, and a tally whose bins look under-sampled
-(``tally_undersampled``), which is how a duct's heavy, rare contributions
-show.
+The default comes from the benchmark suite in ``tools/vr_suite``: concrete
+shields, solid and with straight, offset and dogleg ducts, for 14.1 MeV
+neutrons, 1.25 MeV photons and a coupled run, with DeGVR windows on 10 to 40
+cm voxels. Figures of merit per CPU second, over 8 seeds, against collision
+checks only:
+
+| Checks | Geometric mean over the cases | Worst case | Best case |
+|---|---|---|---|
+| collision, entry at factor 3 (default) | 1.9x | 0.7x (neutron dogleg) | 15x (photon shield) |
+| collision, entry at factor 1 | 1.6x | 0.3x (neutron dogleg) | 19x (photon shield) |
+| collision, entry at factor 10 | 1.6x | 1.0x (straight duct) | 6x (photon shield) |
+| collision, exit at factor 1 | 1.7x | 0.7x (neutron dogleg) | 10x (photon shield) |
+| collision, exit at factor 10 | 1.3x | 0.7x (coupled, offset duct) | 3x (photon dogleg) |
+
+Photons gain most: they fly furthest between collisions, so collision checks
+lag the windows furthest, and in the solid photon shield collision checks
+alone under-sampled the detector (its runs read low, with errors that did not
+cover the difference). Neutrons in a solid shield gain 1.2x to 1.6x. Where a
+duct carries neutrons around a bend, entry checks split the particles
+streaming down the first leg, most of which never turn the corner, and cost
+more than they save: compare ``results.time_to_error`` with
+``checks=["collision"]`` or a larger ``crossing_factor`` on a short run there.
+
+A run with ``weight_window_maps=True`` counts, per voxel,
+``unchecked_heavy_crossings``: faces a particle crossed more than
+``max_split`` times above the window with no check there (checks at
+collisions only, under delta tracking or by choice, or a ``crossing_factor``
+above ``max_split``). ``results.diagnose()`` reports them, and a tally whose
+bins look under-sampled (``tally_undersampled``), which is how a duct's
+heavy, rare contributions show.
 
 ## Checks before a run
 
@@ -461,7 +495,7 @@ run, come first, then those from what the windows did:
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
 | ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, windows checked between collisions |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
-| ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | ``checks=["collision", "entry"]`` |
+| ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
 | ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |
 
 ``arrive_too_heavy``, ``arrive_too_light`` and ``unchecked_heavy_crossings``
@@ -487,6 +521,15 @@ Windows change only the variance and the cost, never the mean. A run with window
 | ``weight_floor_roulettes`` above zero | ``weight_floor`` above some windows | lower ``weight_floor`` |
 | ``particles`` per history far above analog with no gain at depth | windows splitting where the tally does not need it | windows built for this tally's region |
 | ``coverage`` fraction below 1 | the window mesh stops short of the geometry, so particles outside it run analog | a window mesh over the whole geometry |
+
+**What none of this sees.** Every diagnostic counts what particles did. A
+path no particle took in the run, a duct the windows rouletted everything away
+from, leaves nothing to count: the maps are empty there, the tally's
+statistical checks pass on the contributions that were sampled, and the answer
+reads low with a small error. When the answer matters, compare runs with
+different windows (another mesh, another generation, or analog on a smaller
+version of the problem): windows that agree are evidence, one run's clean
+diagnostics are not.
 
 **Is it worth it?** ``results.time_to_error(tally, 0.05, bins=...)`` projects
 the transport time for the chosen bins (for example the voxels of the region

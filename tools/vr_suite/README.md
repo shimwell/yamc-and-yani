@@ -9,8 +9,8 @@ them:
 python run.py smoke                                   # every case, briefly, analog
 python run.py generate g_offset                       # DeGVR windows, saved once
 python run.py run g_offset analog --histories 250000000 --seeds 101 102 103 104
-python run.py run g_offset ww --histories 100000 --seeds 2 3 4 5
-python run.py run g_offset "ww:checks=collision+entry" --histories 100000 --seeds 2 3 4 5
+python run.py run g_offset ww --histories 100000 --seeds 2 3 4 5      # default checks
+python run.py run g_offset "ww:checks=collision" --histories 100000 --seeds 2 3 4 5
 ```
 
 Every arm of a case uses the same saved windows and seeds, so arms differ only

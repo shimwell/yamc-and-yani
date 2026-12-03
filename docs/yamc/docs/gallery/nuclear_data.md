@@ -1,4 +1,6 @@
-# Nuclear data
+# Nuclear data gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Nuclear data](../nuclear_data.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 Before building a model it pays to look at the data it will run on: which
 nuclides breed tritium, at what energies, and how far a neutron gets in a
@@ -155,4 +157,4 @@ fig.savefig("mean_free_path.png", dpi=100)
 
 To transport with an evaluation that is not in a published library, convert
 the ENDF file to Arrow on your own machine: see
-[From an ENDF file to a transport simulation](endf_to_transport.md).
+[From an ENDF file to a transport simulation](../examples/endf_to_transport.md).

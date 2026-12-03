@@ -840,7 +840,11 @@ fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
                     passed.len(),
                     ww.max_split
                 ))
-                .suggest("Check the windows as particles cross voxels: checks=[\"collision\", \"entry\"].")
+                .suggest(
+                    "Check the windows as particles enter voxels, under surface tracking: leave \
+                     checks unset (collision and entry) or include \"entry\", with a \
+                     crossing_factor no larger than max_split.",
+                )
                 .value("bins", passed.len() as f64)
                 .value("crossings", total as f64)
                 .value("bins_with_more_crossings_than_checks", unseen as f64)
@@ -943,7 +947,8 @@ mod tests {
             survival_factor: 3.0,
             max_split: 10,
             weight_floor: 1e-38,
-            checks: Default::default(),
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
         }
     }
 

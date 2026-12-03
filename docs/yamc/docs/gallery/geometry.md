@@ -1,4 +1,6 @@
-# Geometry
+# Geometry gallery
+
+*A gallery of one feature, each picture with the code that draws it. [Geometry](../geometry.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
 
 Fusion geometry built the ways yamc offers: CSG from surfaces, surfaces from a
 formula, layers that follow a plasma's shape, and CAD meshed for transport.

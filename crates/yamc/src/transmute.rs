@@ -201,13 +201,16 @@ impl StepTallies {
     }
 
     /// `tally`'s per-bin means and standard deviations over the steps that
-    /// ran transport, in step order, each with its step's source rate applied.
+    /// ran transport, in step order, per source particle: a transport result
+    /// is per source particle until it is scaled, so a tritium production
+    /// tally gives the TBR. [`Self::get`] applies the steps' source rates;
+    /// `rates` holds them.
     pub fn evolution(&self, tally: &Arc<Tally>) -> Result<Evolution, String> {
-        (0..self.steps.len())
-            .filter_map(|step| self.get(step).transpose())
-            .map(|results| {
-                let results = results?;
-                let r = results
+        self.steps
+            .iter()
+            .flatten()
+            .map(|&run| {
+                let r = self.runs[run]
                     .get_by_tally(tally)
                     .ok_or_else(|| "tally is not one of the model's tallies".to_string())?;
                 Ok((r.scaled(&r.mean), r.scaled(&r.standard_deviation)))

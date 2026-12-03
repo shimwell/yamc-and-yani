@@ -1,16 +1,21 @@
 """Summarise the suite's results.jsonl: per case and arm, the pooled mean
-against the analog reference, and the figure of merit against collision-only
-windows.
+against the analog reference, and the figure of merit against a baseline arm
+(collision-only checks by default); then, per arm, the geometric mean of that
+gain over the cases and the worst case.
 
-    python report.py [results.jsonl]
+    python report.py [results.jsonl ...] [--baseline ARM]
+
+A bare ``ww`` arm runs the windows' default checks. Results from before
+collision and entry became the default recorded collision-only checks as
+``ww``: pass ``--baseline ww`` for those.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
-import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -39,7 +44,11 @@ def pooled(runs):
 
 def main() -> None:
     default = Path(os.environ.get("VR_SUITE_OUT", Path(__file__).resolve().parent / "out")) / "results.jsonl"
-    paths = [Path(p) for p in sys.argv[1:]] or [default]
+    ap = argparse.ArgumentParser()
+    ap.add_argument("results", nargs="*", type=Path)
+    ap.add_argument("--baseline", default="ww:checks=collision", help="the arm gains are against")
+    a = ap.parse_args()
+    paths = a.results or [default]
     rows = [json.loads(line) for path in paths for line in path.read_text().splitlines() if line.strip()]
     # Analog references: the long runs of refs.sh (run.py, seeds above 100).
     refs = defaultdict(list)
@@ -54,7 +63,8 @@ def main() -> None:
     for r in timed:
         by[r["case"], r["arm"]].append(r)
     cases = sorted({c for c, _ in by})
-    print("| case | arm | seeds | mean vs reference | bias / sigma | FOM vs collision-only | FOM vs analog | runs flagged undersampled |")
+    gains = defaultdict(dict)
+    print(f"| case | arm | seeds | mean vs reference | bias / sigma | FOM vs {a.baseline} | FOM vs analog | runs flagged undersampled |")
     print("|---|---|---|---|---|---|---|---|")
     for case in cases:
         ref_runs = refs.get(case) or (refs.get("n_solid_v10") if case.startswith("n_solid") else None)
@@ -62,7 +72,7 @@ def main() -> None:
         def mean_fom(arm):
             runs = by.get((case, arm), [])
             return sum(r["fom"] for r in runs) / len(runs) if runs else None
-        base, analog = mean_fom("ww"), mean_fom("analog")
+        base, analog = mean_fom(a.baseline), mean_fom("analog")
         for (c, arm), runs in sorted(by.items()):
             if c != case:
                 continue
@@ -74,8 +84,17 @@ def main() -> None:
             else:
                 vs, z = "n/a", "n/a"
             gain = f"{fom / base:.2f}" if base else "n/a"
+            if base and fom > 0:
+                gains[arm][case] = fom / base
             vs_analog = f"{fom / analog:.2f}" if analog else "n/a"
             print(f"| {case} | {arm} | {len(runs)} | {vs} | {z} | {gain} | {vs_analog} | {flagged}/{len(runs)} |")
+    print()
+    print(f"| arm | cases | geometric mean FOM vs {a.baseline} | worst | best |")
+    print("|---|---|---|---|---|")
+    for arm, g in sorted(gains.items(), key=lambda kv: -sum(map(math.log, kv[1].values())) / len(kv[1])):
+        geo = math.exp(sum(map(math.log, g.values())) / len(g))
+        worst, best = min(g, key=g.get), max(g, key=g.get)
+        print(f"| {arm} | {len(g)} | {geo:.2f} | {g[worst]:.2f} ({worst}) | {g[best]:.2f} ({best}) |")
 
 
 if __name__ == "__main__":

@@ -2430,11 +2430,16 @@ impl Model {
                     ww.validate()?;
                     // Delta tracking has no flight from face to face to stop
                     // at, and the hybrid mode delta-tracks the dense cells.
-                    if ww.checks.at_crossings() && self.tracking_mode != TrackingMode::Surface {
+                    // Unset checks check there at collisions only; checks set
+                    // to act at crossings cannot be honoured, so refuse them.
+                    if ww.checks.is_some_and(|c| c.at_crossings())
+                        && self.tracking_mode != TrackingMode::Surface
+                    {
                         return Err(format!(
-                            "weight windows checked at voxel crossings (entry or exit) need \
+                            "weight windows set to check at voxel crossings (entry or exit) need \
                              tracking_mode='surface', but the model uses '{}': check them at \
-                             collisions only, or use surface tracking.",
+                             collisions only (checks=[\"collision\"]), leave checks unset (delta \
+                             tracking then checks at collisions only), or use surface tracking.",
                             format!("{:?}", self.tracking_mode).to_lowercase()
                         ));
                     }
