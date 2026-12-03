@@ -1118,6 +1118,21 @@ def test_auto_energy_bins_keep_one_group_where_energy_does_not_matter():
 
 
 @requires_data
+def test_auto_energy_bins_stop_on_the_summed_flux():
+    """A relative_error stop watches each particle's flux summed over energy,
+    which converges as one group does: the fine groups' bins, two per decade,
+    never all reach the target, and passes waiting for them ran to their
+    budget."""
+    model, gen = _degvr_rod_model(energy_bins="auto", density_reduction=4.0)
+    windows = model.generate_weight_windows(gen, relative_error=0.2, total_particles=200_000, seed=1)
+    g = windows.generation
+    for name in ("fiducial", "asymptotic"):
+        assert g[name]["stop_reason"] == "convergence_targets"
+        assert g[name]["bin_relative_error"] <= 0.2
+        assert g[name]["n_histories"] < 200_000
+
+
+@requires_data
 def test_given_energy_bins_report_no_fine_groups():
     model, gen = _degvr_rod_model(energy_bins=[1e-5, 1e5, 2e7], density_reduction=4.0)
     windows = model.generate_weight_windows(gen, total_particles=2_000, seed=1)
