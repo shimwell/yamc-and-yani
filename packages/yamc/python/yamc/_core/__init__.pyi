@@ -9217,7 +9217,8 @@ class WeightWindowGeneratorDeGVR:
             bin's window is the inverse of its importance. With
             ``energy_bins="auto"`` the groups are chosen from the importances:
             those of one group per decade or two, merged where they agree.
-            The extra pass runs at most as long as the two before it.
+            The extra pass runs at most as long as the two before it took,
+            for each energy group.
     """
     @property
     def importance(self) -> builtins.bool:
