@@ -971,6 +971,30 @@ impl Model {
         crate::ww_diagnose::check_windows(&windows, &births)
     }
 
+    /// `windows` for a generation pass to run under, scaled to the source
+    /// births like the windows generation returns, unless the scaling would
+    /// change them by no more than rounding.
+    ///
+    /// Windows scaled to a flux peak that is far from where the source is
+    /// born (a plasma: a factor of 3e5 at a quarter of a tokamak's density,
+    /// 1e24 at full density) split every source particle to the history's
+    /// split budget, and a pass under them crawls. A point source at the peak
+    /// gives a factor of 1 to within rounding, and there the windows stay as
+    /// they are: rescaled, the source voxel's lower bound sat within rounding
+    /// of 1/3, where split copies of a source particle land, and a last-bit
+    /// difference between a serial and an MPI flux sum decided their
+    /// roulette.
+    fn scaled_for_a_pass(
+        windows: crate::variance_reduction::WeightWindowBounds,
+        births: &[yamc_particle::particle::Particle],
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        let mut scaled = windows.clone();
+        match scaled.normalise_at_births(births) {
+            Some(f) if (f - 1.0).abs() > PASS_SCALE_TOLERANCE => scaled,
+            _ => windows,
+        }
+    }
+
     /// Source particles that generated windows are scaled to (see
     /// [`crate::variance_reduction::WeightWindowBounds::normalise_at_births`]),
     /// sampled on a stream of their own so the generation passes' histories
@@ -1703,7 +1727,10 @@ impl Model {
                     f.len()
                 ));
             }
-            fiducial_windows.push(fine[i].build_bounds(&f, particle));
+            fiducial_windows.push(Self::scaled_for_a_pass(
+                fine[i].build_bounds(&f, particle),
+                &births,
+            ));
             fiducial_fields.push(f);
         }
 
@@ -1920,7 +1947,8 @@ impl Model {
             } else {
                 fields[0].clone()
             };
-            let (flux, error, pass) = run_pass(densities[k], Some(masked(&predicted)), None)?;
+            let windows = Self::scaled_for_a_pass(masked(&predicted), &births);
+            let (flux, error, pass) = run_pass(densities[k], Some(windows), None)?;
             fields.push(flux);
             last_error = error;
             ramp.push((densities[k], pass));
@@ -5206,6 +5234,10 @@ pub struct LocalGeneration {
     pub corridor_voxels: usize,
     pub scored_voxels: usize,
 }
+
+/// How far from 1 a source scale must be before generation scales the
+/// windows its passes run under (see `Model::scaled_for_a_pass`).
+const PASS_SCALE_TOLERANCE: f64 = 1.0e-6;
 
 /// Source particles sampled to scale generated windows to the source: enough
 /// that the geometric mean of their windows is good to about 1% however
