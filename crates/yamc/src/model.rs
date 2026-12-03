@@ -2132,10 +2132,19 @@ impl Model {
         // Neutrons: the inverse importance where it is known, matched on a log
         // average to the corridor's windows where both are, which keep the
         // rest.
-        let known = |imp: f64, entries: u64| imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES;
+        let (scored_n, scored_p) = tally.scored.split_at(n_bins);
+        let known = |imp: f64, entries: u64, scored: u64| {
+            imp > 0.0 && entries >= IMPORTANCE_MIN_ENTRIES && scored >= IMPORTANCE_MIN_SCORED
+        };
+        let within = |w: f64, reference: f64| {
+            w.clamp(
+                reference / IMPORTANCE_MAX_SHIFT,
+                reference * IMPORTANCE_MAX_SHIFT,
+            )
+        };
         let (mut sum, mut count) = (0.0, 0usize);
         for b in 0..n_bins {
-            if known(imp_n[b], entries_n[b]) && neutron.lower_bounds[b] > 0.0 {
+            if known(imp_n[b], entries_n[b], scored_n[b]) && neutron.lower_bounds[b] > 0.0 {
                 sum += (neutron.lower_bounds[b] * imp_n[b]).ln();
                 count += 1;
             }
@@ -2147,26 +2156,29 @@ impl Model {
         }
         let k = (sum / count as f64).exp();
         let ratio = generator.ratio;
+        // The corridor's windows are the reference: importance refines them,
+        // by at most IMPORTANCE_MAX_SHIFT either way.
         for b in 0..n_bins {
-            if known(imp_n[b], entries_n[b]) {
-                neutron.lower_bounds[b] = k / imp_n[b];
-                neutron.upper_bounds[b] = ratio * k / imp_n[b];
+            let reference = neutron.lower_bounds[b];
+            if known(imp_n[b], entries_n[b], scored_n[b]) && reference > 0.0 {
+                let lower = within(k / imp_n[b], reference);
+                neutron.lower_bounds[b] = lower;
+                neutron.upper_bounds[b] = ratio * lower;
             }
         }
         // Photons: the same constant, so a photon carries the contribution a
-        // neutron at its birth did; the highest photon window where too few
-        // photons went, and none where none did.
-        let highest = (0..n_bins)
-            .filter(|&b| known(imp_p[b], entries_p[b]))
-            .map(|b| k / imp_p[b])
-            .fold(0.0_f64, f64::max);
+        // neutron at its birth did. A photon starts with the weight of the
+        // neutron that made it, so the neutron's window in the same bin is
+        // the reference: where too few photons went or scored, and the bound
+        // on how far importance may move the window elsewhere.
         for b in 0..n_bins {
-            let lower = if known(imp_p[b], entries_p[b]) {
-                k / imp_p[b]
-            } else if entries_p[b] > 0 && highest > 0.0 {
-                highest
-            } else {
+            let reference = neutron.lower_bounds[b];
+            let lower = if reference < 0.0 {
                 -1.0
+            } else if known(imp_p[b], entries_p[b], scored_p[b]) && reference > 0.0 {
+                within(k / imp_p[b], reference)
+            } else {
+                reference
             };
             photon.lower_bounds[b] = lower;
             photon.upper_bounds[b] = if lower >= 0.0 { ratio * lower } else { -1.0 };
@@ -5496,10 +5508,21 @@ struct CoupledReport {
     last_error: Vec<f64>,
 }
 
-/// Window bins entered fewer times than this in the importance pass keep the
-/// corridor's flux-based window (neutrons) or the deepest window (photons):
-/// a ratio of few entries says little.
+/// Window bins entered fewer times than this in the importance pass, or
+/// whose entries went on to score fewer times than
+/// [`IMPORTANCE_MIN_SCORED`], keep their reference window (see
+/// `Model::coupled_importance_windows`): a ratio of few entries or few scores
+/// is mostly noise.
 const IMPORTANCE_MIN_ENTRIES: u64 = 20;
+
+/// See [`IMPORTANCE_MIN_ENTRIES`].
+const IMPORTANCE_MIN_SCORED: u64 = 10;
+
+/// The furthest an importance window may move from its reference window,
+/// either way. At full tokamak depth a pass of 2e5 histories credited some
+/// bins with one or two scores, and unbounded windows from them spanned 1e-43
+/// to 6e3: a few histories split without end and nothing reached the target.
+const IMPORTANCE_MAX_SHIFT: f64 = 100.0;
 
 /// Source particles sampled to scale generated windows to the source: enough
 /// that the geometric mean of their windows is good to about 1% however

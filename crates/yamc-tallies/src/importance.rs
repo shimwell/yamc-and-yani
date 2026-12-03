@@ -114,6 +114,9 @@ pub struct ImportanceTally {
     pub score: [Vec<f64>; SLOTS],
     /// Entries of each bin, to tell an estimate from few entries.
     pub entries: Vec<u64>,
+    /// Entries of each bin that went on to score: an importance credited by
+    /// a few scores is mostly noise however many entries it had.
+    pub scored: Vec<u64>,
 }
 
 impl ImportanceTally {
@@ -123,6 +126,7 @@ impl ImportanceTally {
             weight: vec![0.0; n_bins],
             score: std::array::from_fn(|_| vec![0.0; n_bins]),
             entries: vec![0; n_bins],
+            scored: vec![0; n_bins],
         }
     }
 
@@ -134,6 +138,9 @@ impl ImportanceTally {
                 s[bin] += v;
             }
             self.entries[bin] += 1;
+            if score.iter().any(|&v| v != 0.0) {
+                self.scored[bin] += 1;
+            }
         }
     }
 
@@ -148,6 +155,9 @@ impl ImportanceTally {
             }
         }
         for (a, b) in self.entries.iter_mut().zip(&other.entries) {
+            *a += b;
+        }
+        for (a, b) in self.scored.iter_mut().zip(&other.scored) {
             *a += b;
         }
     }
@@ -279,6 +289,8 @@ mod tests {
         assert_eq!(tally.score[1], vec![4.0, 4.0, 0.0, 4.0]);
         assert_eq!(tally.weight, vec![1.0, 1.0, 1.0, 1.0]);
         assert_eq!(tally.entries, vec![1, 1, 1, 2]);
+        // Of bin 3's two entries, only one half went on to score.
+        assert_eq!(tally.scored, vec![1, 1, 1, 1]);
         assert_eq!(tally.importance([1.0, 1.0]), vec![5.0, 5.0, 1.0, 4.0]);
         assert_eq!(tally.importance([1.0, 0.5]), vec![3.0, 3.0, 1.0, 2.0]);
         // The ledger starts the next history empty.

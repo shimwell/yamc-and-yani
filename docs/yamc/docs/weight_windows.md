@@ -283,8 +283,12 @@ what the pass measured for it, so both reach about the same relative error.
 The windows are the inverse of the importance, on one scale for both
 particles (matched to the corridor's neutron windows, then to the source): a
 particle anywhere, neutron or photon, then carries about the same expected
-contribution to the target. Bins entered fewer than 20 times keep the
-corridor's neutron window, or take the highest photon window.
+contribution to the target. Importance refines rather than replaces: a
+neutron window moves at most 100-fold from the corridor's, and a photon
+window at most 100-fold from the neutron window in the same bin (a photon
+starts with the weight of the neutron that made it). A bin entered fewer than
+20 times, or whose entries went on to score fewer than 10 times, keeps that
+reference window: an importance credited by a few scores is mostly noise.
 
 IMPORTANCE_RESULTS
 
