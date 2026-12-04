@@ -1,6 +1,8 @@
 # Installation
 
-YAMC can be installed and used on Linux, Windows and MacOS.
+YAMC can be installed and used on Linux, Windows and MacOS. PyPI has wheels for Linux on
+x86_64 and ARM (aarch64), Windows on x64 and macOS on Apple silicon. Anywhere else, build it
+from source (see [Install the development version](#install-the-development-version)).
 
 To try it first with nothing installed,
 [yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)
