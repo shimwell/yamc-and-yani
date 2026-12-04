@@ -302,9 +302,9 @@ from a library that has them while sourcing ``reactions`` and/or ``branching``
 from TENDL: a complete library, or UKAEA's ``ukdd-2012``, ``ukdd-2020`` and
 ``ukfy-4.2``, which publish decay data or fission yields and nothing else (see
 [UKAEA decay data and UKFY fission yields](nuclear_data_libraries.md#ukaea-decay-data-and-ukfy-fission-yields)). TENDL publishes no photoatomic data, so for coupled neutron/photon
-transport set ``photon_cross_section_data`` to a library that does. The next
-TENDL release adds
-[photonuclear evaluated data](nuclear_data_libraries.md#photonuclear-data-in-the-next-tendl-release),
+transport set ``photon_cross_section_data`` to a library that does. TENDL also
+publishes
+[photonuclear evaluated data](nuclear_data_libraries.md#tendl-photonuclear-data),
 which does not replace photoatomic transport data. Pointing a transmutation part
 at a library that does not provide it still fails immediately.
 
