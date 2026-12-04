@@ -1616,7 +1616,7 @@ fn build_tallies_pack(
         let n_ids_pushed = match v.tally.get_parent_nuclide_filter() {
             Some(pnf) => {
                 let ids = pnf.resolved_ids();
-                for id in ids {
+                for id in &ids {
                     parent_ids.push(id.get() as u32);
                 }
                 ids.len() as u32
