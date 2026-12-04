@@ -6585,7 +6585,8 @@ pub struct LocalGeneration {
 /// suite, meshes of 250,000 voxels (10 cm in a labyrinth, 1.7 cm around a
 /// tungsten shield) ran their importance passes at 7,000 to 10,000 particles
 /// a history, resolved few voxels' importances in 15 minutes, and gave windows
-/// no better than analog; 50,000 voxels or fewer gave 100x to 500x.
+/// no better than analog; around the tungsten shield, 41,000 to 48,000 voxels
+/// gave about 400 to 500 times analog's figure of merit.
 pub const DEFAULT_WINDOW_MESH_MAX_VOXELS: usize = 50_000;
 
 /// Voxels of the probe mesh
@@ -6658,9 +6659,12 @@ fn near_cubes(extent: [f64; 3], voxels: usize) -> [usize; 3] {
 /// window and an importance resting on at least
 /// [`IMPORTANCE_MERGE_MIN_SCORED`] scores, weighs by the geometric mean of
 /// their scores. Its step between the two, in e-folds, is first shortened
-/// by its noise, `sqrt(1/n_a + 1/n_b)` for `n` scores each: a probe's noise
-/// alone would otherwise read as a gradient of an e-fold or so per voxel on
-/// every axis. Zero along an axis no response crossed.
+/// by its noise, at least `sqrt(1/n_a + 1/n_b)` for `n` scores each, so a
+/// step within that reads as no gradient. (Split copies make a bin's scores
+/// correlated, so its importance is noisier than that: a probe too short to
+/// resolve its importances overstates their gradients, and the mesh comes
+/// out finer than it needs, within the voxel limit.) Zero along an axis no
+/// response crossed.
 fn importance_gradients(
     mesh: &yamc_tallies::RegularRectangularMesh,
     windows: &[crate::variance_reduction::WeightWindowBounds],
