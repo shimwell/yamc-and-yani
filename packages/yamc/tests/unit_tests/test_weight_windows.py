@@ -840,6 +840,47 @@ def _unbiased_where_reliable(ma, ea, mw, ew, n_slices, label, tol=0.25, n_sigma_
 
 
 @requires_photon_data
+def test_photon_windows_act_on_photons_at_birth():
+    """A photon made in the run is checked against its window where it is
+    born, before it moves. Born a thousandfold below its window, a photon is
+    rouletted there, so few are ever transported; born inside it, every one
+    is. The roulette keeps the photons' weight on average."""
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=10.0, boundary="vacuum")
+    rod = yamc.Cell(region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([14.1e6], [1.0]))
+    # One voxel, so no crossing check stands in for the one at birth.
+    mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 10], shape=[1, 1, 1])
+    tally = yamc.Tally(scores=["flux"], cells=rod, particle="photon", name="photons")
+
+    def run(lower, upper):
+        photons = yamc.WeightWindowBounds(
+            mesh=mesh, lower_bounds=[lower], upper_bounds=[upper], particle="photon"
+        )
+        model = yamc.Model(
+            geometry=yamc.Geometry([rod]), source=src, tallies=[tally],
+            transport_secondary_photons=True, variance_reduction=[photons],
+        )
+        return model.simulate_transport(total_particles=4000, seed=1)
+
+    inside = run(1e-9, 1e9)
+    below = run(1e3, 5e3)
+    histories = inside.weight_window_stats["histories"]
+    born = inside.weight_window_stats["particles"] - histories
+    assert born > histories  # several photons per neutron
+    assert inside.weight_window_stats["roulette_kills"] == 0
+    # Each survives its first roulette at one in max_split (10), at birth.
+    transported = below.weight_window_stats["particles"] - histories
+    assert transported < 0.2 * born, (transported, born)
+    a, b = inside["photons"], below["photons"]
+    sigma = math.hypot(a.standard_deviation[0], b.standard_deviation[0])
+    assert abs(a.mean[0] - b.mean[0]) < 4 * sigma, (a.mean[0], b.mean[0], sigma)
+
+
+@requires_photon_data
 def test_coupled_neutron_photon_weight_windows_one_call():
     """One coupled DeGVR generation on a 14 MeV neutron source with secondary
     photons returns TWO windows (neutron + photon) from a single call. Applied

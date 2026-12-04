@@ -345,6 +345,23 @@ impl ParticleBank {
         &mut self.stack[start..]
     }
 
+    /// Drop the particles banked since the bank held `start` of them that are
+    /// no longer alive (a weight window rouletted them at birth, say), with
+    /// their seeds, keeping the rest in order.
+    pub fn drop_dead_since(&mut self, start: usize) {
+        let start = start.min(self.stack.len());
+        let mut kept = start;
+        for i in start..self.stack.len() {
+            if self.stack[i].alive {
+                self.stack.swap(kept, i);
+                self.seeds.swap(kept, i);
+                kept += 1;
+            }
+        }
+        self.stack.truncate(kept);
+        self.seeds.truncate(kept);
+    }
+
     /// Clear all particles from the bank and reset the per-history split and
     /// fission-progeny counts and the secondary-seed bookkeeping. The run's
     /// weight-window counts are kept.
