@@ -1530,6 +1530,7 @@ impl Model {
             s
         };
         let mut credited = Vec::new();
+        let mut unreached = Vec::new();
         let mut pass_settings = budget(1.0);
         if let Some(fresh) = self.fresh_tallies() {
             // A quarter of the budget measures each tally bin's mean under
@@ -1570,17 +1571,28 @@ impl Model {
                 .iter()
                 .any(|c| c.as_ref().is_some_and(|(_, w)| w.iter().any(|&x| x > 0.0)))
             {
-                credited = self
-                    .tallies
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| t.name.clone().unwrap_or_else(|| format!("tally {i}")))
-                    .collect();
+                // A tally the first pass never scored has no weights, so
+                // nothing it would score is credited: the windows do not aim
+                // at it.
+                for ((i, t), c) in self.tallies.iter().enumerate().zip(&credit) {
+                    let name = t.name.clone().unwrap_or_else(|| format!("tally {i}"));
+                    if c.as_ref().is_some_and(|(_, w)| w.iter().any(|&x| x > 0.0)) {
+                        credited.push(name);
+                    } else {
+                        unreached.push(name);
+                    }
+                }
                 pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
                 pass.convergence_targets = Vec::new();
                 pass_settings = budget(1.0 - IMPORTANCE_TALLY_MEAN_SHARE);
             } else {
                 // No tally scored at all: fall back on the flux.
+                unreached = self
+                    .tallies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.name.clone().unwrap_or_else(|| format!("tally {i}")))
+                    .collect();
                 credit = single
                     .iter()
                     .enumerate()
@@ -1666,6 +1678,7 @@ impl Model {
         };
 
         let mut out = Vec::with_capacity(particles.len());
+        let mut known_share = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let (field, offset) = bins
                 .field(particle)
@@ -1721,12 +1734,25 @@ impl Model {
                 out
             });
             let mut lower = vec![-1.0; merged.len() * nv];
+            let (mut from_importance, mut windowed) = (0usize, 0usize);
             for (m, &(a, z)) in merged.iter().enumerate() {
                 for v in 0..nv {
                     let fine: Vec<usize> = (a..z).map(|g| offset + g * nv + v).collect();
-                    lower[m * nv + v] = window(&fine, i, offset);
+                    let l = window(&fine, i, offset);
+                    if l > 0.0 {
+                        windowed += 1;
+                        if known(combined(&fine)) {
+                            from_importance += 1;
+                        }
+                    }
+                    lower[m * nv + v] = l;
                 }
             }
+            known_share.push(if windowed > 0 {
+                from_importance as f64 / windowed as f64
+            } else {
+                0.0
+            });
             let upper = lower
                 .iter()
                 .map(|&l| if l >= 0.0 { generator.ratio * l } else { -1.0 })
@@ -1759,6 +1785,8 @@ impl Model {
             scale,
             pass: report,
             credited,
+            unreached,
+            known_share,
         })
     }
 
@@ -2361,6 +2389,8 @@ impl Model {
         }
         let mut importance_pass = None;
         let mut importance_tallies = Vec::new();
+        let mut importance_unreached = Vec::new();
+        let mut importance_known_share = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
             // is estimated in: every group's bins need about the statistics
@@ -2388,6 +2418,8 @@ impl Model {
                 scale,
                 pass,
                 credited,
+                unreached,
+                known_share,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -2398,6 +2430,8 @@ impl Model {
                 cap,
             )?;
             importance_tallies = credited;
+            importance_unreached = unreached;
+            importance_known_share = known_share;
             window_relative_error = imp_windows
                 .iter()
                 .map(|w| vec![f64::NAN; w.lower_bounds.len()])
@@ -2413,6 +2447,8 @@ impl Model {
             asymptotic: asymptotic_pass,
             importance: importance_pass,
             importance_tallies,
+            importance_unreached,
+            importance_known_share,
             fine_energy_bins: if flux_groups_chosen {
                 fine.into_iter().map(|f| f.energy_bins).collect()
             } else if generator.auto_energy_groups {
@@ -2638,6 +2674,8 @@ impl Model {
             fine_energy_bins: Vec::new(),
             importance: None,
             importance_tallies: Vec::new(),
+            importance_unreached: Vec::new(),
+            importance_known_share: Vec::new(),
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             local: Some(LocalGeneration {
@@ -2828,6 +2866,8 @@ impl Model {
             fine_energy_bins: Vec::new(),
             importance: None,
             importance_tallies: Vec::new(),
+            importance_unreached: Vec::new(),
+            importance_known_share: Vec::new(),
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
@@ -6099,6 +6139,15 @@ pub struct DeGVRReport {
     /// scored).
     #[serde(default)]
     pub importance_tallies: Vec<String>,
+    /// The model's tallies the importance pass never scored, by name: their
+    /// scores were never credited, so the windows do not aim at them.
+    #[serde(default)]
+    pub importance_unreached: Vec<String>,
+    /// Per particle, the share of its window bins whose window came from an
+    /// importance; the rest kept their flux-based windows. Empty without an
+    /// importance pass.
+    #[serde(default)]
+    pub importance_known_share: Vec<f64>,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
@@ -6159,6 +6208,11 @@ struct ImportanceWindows {
     scale: Option<f64>,
     pass: DeGVRPass,
     credited: Vec<String>,
+    /// The model's tallies the pass never scored, so did not credit.
+    unreached: Vec<String>,
+    /// Per particle, the share of its window bins whose window came from an
+    /// importance rather than falling back on the flux-based window.
+    known_share: Vec<f64>,
 }
 
 /// The share of an importance pass's budget spent first measuring the mean of
