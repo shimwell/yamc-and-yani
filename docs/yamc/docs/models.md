@@ -125,7 +125,7 @@ All three give the same answer within statistics; they differ only in speed.
 
 ### Survival biasing (implicit capture)
 
-``variance_reduction`` takes a list of technique objects; an empty list (the default) is fully analog transport. Techniques compose in the same list (currently survival biasing, below, and [weight windows](weight_windows.md)), and the list order carries no meaning.
+``variance_reduction`` takes a technique object or a list of them; an empty list (the default) is fully analog transport. One object is taken as a list of one, so the windows ``generate_weight_windows`` returns, one or a list, go straight in. Techniques compose in the same list (currently survival biasing, below, and [weight windows](weight_windows.md)), and the list order carries no meaning.
 
 ``yamc.SurvivalBiasing`` enables the first technique, implicit capture: instead of killing the particle when absorption is sampled (analog capture), every collision multiplies the particle weight by the scattering probability ``Σ_s / Σ_t`` and the particle always scatters. Histories are never cut short by capture, so they keep contributing track length to deep tallies. Low-weight particles are culled by weight-cutoff Russian roulette: below ``weight_cutoff`` a particle survives with probability ``weight / weight_survive`` (continuing at ``weight_survive``) or is killed, which conserves weight in expectation. The parameters and defaults match the standard ``survival_biasing`` setting.
 

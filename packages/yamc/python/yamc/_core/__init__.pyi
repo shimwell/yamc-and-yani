@@ -3257,12 +3257,15 @@ class Model:
             ``"woodcock"`` prints a one-line notice to stderr (at every
             ``verbose`` setting) and proceeds with surface tracking, whose
             flux is an unbiased estimate of the same quantity.
-        variance_reduction: List of variance-reduction technique objects
-            applied during transport; an empty list or ``None`` (default)
-            is fully analog. Currently accepts ``yamc.SurvivalBiasing``
-            (at most one entry) and ``yamc.WeightWindowBounds``; source
-            biasing joins this list in a future release. Techniques compose
-            and the list order carries no meaning.
+        variance_reduction: Variance-reduction technique objects applied
+            during transport, one or a list of them; an empty list or
+            ``None`` (default) is fully analog. Currently accepts
+            ``yamc.SurvivalBiasing`` (at most one entry) and
+            ``yamc.WeightWindowBounds`` (at most one per particle), so what
+            ``generate_weight_windows`` returns, one window or a list, can be
+            passed straight on. Source biasing joins these in a future
+            release. Techniques compose and the list order carries no
+            meaning.
     
     Examples:
         >>> import yamc
@@ -3397,7 +3400,7 @@ class Model:
         mutating entries in place.
         """
     @variance_reduction.setter
-    def variance_reduction(self, value: typing.Sequence[typing.Any]) -> None: ...
+    def variance_reduction(self, value: SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None) -> None: ...
     @property
     def tallies(self) -> builtins.list[Tally]:
         r"""
@@ -3421,7 +3424,7 @@ class Model:
         Returns:
             List of LostParticle objects
         """
-    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: typing.Optional[typing.Sequence[Tally]] = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
+    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: typing.Optional[typing.Sequence[Tally]] = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
         r"""
         Create a new Model.
         """
@@ -3581,7 +3584,7 @@ class Model:
         Raises:
             ValueError: If either source is unset, naming it.
         """
-    def generate_weight_windows(self, generator: WeightWindowGeneratorDeGVR, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', relative_error: typing.Optional[builtins.float] = 0.1) -> typing.Any:
+    def generate_weight_windows(self, generator: typing.Optional[WeightWindowGeneratorDeGVR] = None, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', relative_error: typing.Optional[builtins.float] = 0.1) -> typing.Any:
         r"""
         Generate weight windows with the DeGVR method (density-extrapolation).
         
@@ -3602,7 +3605,9 @@ class Model:
         
         Args:
             generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
-                energy groups, particle, and DeGVR parameters.
+                energy groups, particle, and DeGVR parameters, or ``None``
+                (default) for ``WeightWindowGeneratorDeGVR()``, which chooses
+                all of them from the model.
             total_particles: Histories per generation pass, or ``None``
                 (default) for no particle cap. Must be positive when given.
             seed: Base RNG seed (default 1).
@@ -3633,9 +3638,9 @@ class Model:
             returns a single ``WeightWindowBounds``; a **list** ``particle``
             returns a ``list`` in that order (even a one-element list), e.g. a
             coupled ``["neutron", "photon"]`` generation returns ``[neutron_ww,
-            photon_ww]``. Add a single window to a Model as
-            ``variance_reduction=[ww]``; pass a returned list straight through as
-            ``variance_reduction=windows``.
+            photon_ww]``; particles chosen from the model return one window for
+            one particle and a list for two. Either way, pass what comes back
+            straight on: ``model.variance_reduction = windows``.
         """
     def check_weight_windows(self) -> builtins.list[dict]:
         r"""

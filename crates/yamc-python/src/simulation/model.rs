@@ -229,12 +229,15 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///         ``"woodcock"`` prints a one-line notice to stderr (at every
 ///         ``verbose`` setting) and proceeds with surface tracking, whose
 ///         flux is an unbiased estimate of the same quantity.
-///     variance_reduction: List of variance-reduction technique objects
-///         applied during transport; an empty list or ``None`` (default)
-///         is fully analog. Currently accepts ``yamc.SurvivalBiasing``
-///         (at most one entry) and ``yamc.WeightWindowBounds``; source
-///         biasing joins this list in a future release. Techniques compose
-///         and the list order carries no meaning.
+///     variance_reduction: Variance-reduction technique objects applied
+///         during transport, one or a list of them; an empty list or
+///         ``None`` (default) is fully analog. Currently accepts
+///         ``yamc.SurvivalBiasing`` (at most one entry) and
+///         ``yamc.WeightWindowBounds`` (at most one per particle), so what
+///         ``generate_weight_windows`` returns, one window or a list, can be
+///         passed straight on. Source biasing joins these in a future
+///         release. Techniques compose and the list order carries no
+///         meaning.
 ///
 /// Examples:
 ///     >>> import yamc
@@ -284,9 +287,9 @@ impl PyModel {
         verbose: Option<Vec<String>>,
         tracking_mode: &str,
         #[gen_stub(override_type(
-            type_repr = "typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
         ))]
-        variance_reduction: Option<Vec<Bound<'_, pyo3::PyAny>>>,
+        variance_reduction: Option<Bound<'_, pyo3::PyAny>>,
         gpu_fission_bank: bool,
     ) -> PyResult<Self> {
         // Validate: use_decay_photons requires transport_secondary_photons
@@ -299,9 +302,8 @@ impl PyModel {
         // Parse + validate the variance-reduction list (entry types,
         // multiplicity, weight parameters) so a misconfigured model fails
         // at construction rather than at simulate_transport.
-        let variance_reduction = crate::variance_reduction::parse_variance_reduction(
-            variance_reduction.unwrap_or_default(),
-        )?;
+        let variance_reduction =
+            crate::variance_reduction::parse_variance_reduction(variance_reduction.as_ref())?;
 
         // Resolve the verbose flag list early so the user gets a sensible
         // error before any expensive geometry conversion. `None` uses the
@@ -884,8 +886,15 @@ impl PyModel {
     }
 
     #[setter(variance_reduction)]
-    pub fn set_variance_reduction(&mut self, value: Vec<Bound<'_, pyo3::PyAny>>) -> PyResult<()> {
-        self.inner.variance_reduction = crate::variance_reduction::parse_variance_reduction(value)?;
+    pub fn set_variance_reduction(
+        &mut self,
+        #[gen_stub(override_type(
+            type_repr = "SurvivalBiasing | WeightWindowBounds | typing.Sequence[SurvivalBiasing | WeightWindowBounds] | None"
+        ))]
+        value: Option<Bound<'_, pyo3::PyAny>>,
+    ) -> PyResult<()> {
+        self.inner.variance_reduction =
+            crate::variance_reduction::parse_variance_reduction(value.as_ref())?;
         Ok(())
     }
 
@@ -908,7 +917,9 @@ impl PyModel {
     ///
     /// Args:
     ///     generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
-    ///         energy groups, particle, and DeGVR parameters.
+    ///         energy groups, particle, and DeGVR parameters, or ``None``
+    ///         (default) for ``WeightWindowGeneratorDeGVR()``, which chooses
+    ///         all of them from the model.
     ///     total_particles: Histories per generation pass, or ``None``
     ///         (default) for no particle cap. Must be positive when given.
     ///     seed: Base RNG seed (default 1).
@@ -939,15 +950,15 @@ impl PyModel {
     ///     returns a single ``WeightWindowBounds``; a **list** ``particle``
     ///     returns a ``list`` in that order (even a one-element list), e.g. a
     ///     coupled ``["neutron", "photon"]`` generation returns ``[neutron_ww,
-    ///     photon_ww]``. Add a single window to a Model as
-    ///     ``variance_reduction=[ww]``; pass a returned list straight through as
-    ///     ``variance_reduction=windows``.
-    #[pyo3(signature = (generator, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR)))]
+    ///     photon_ww]``; particles chosen from the model return one window for
+    ///     one particle and a list for two. Either way, pass what comes back
+    ///     straight on: ``model.variance_reduction = windows``.
+    #[pyo3(signature = (generator=None, total_particles=None, seed=1, threads=None, max_runtime=None, compute="cpu", relative_error=Some(yamc::variance_reduction::DEGVR_RELATIVE_ERROR)))]
     #[allow(clippy::too_many_arguments)]
     pub fn generate_weight_windows<'py>(
         &self,
         py: Python<'py>,
-        generator: crate::variance_reduction::PyWeightWindowGeneratorDeGVR,
+        generator: Option<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>,
         total_particles: Option<usize>,
         seed: u64,
         threads: Option<usize>,
@@ -1000,6 +1011,16 @@ impl PyModel {
             data_uncertainty: None,
             convergence: Default::default(),
             weight_window_maps: false,
+        };
+        // No generator: ``WeightWindowGeneratorDeGVR()``, which chooses
+        // everything from the model (built through Python, so its defaults
+        // are the constructor's own).
+        let generator = match generator {
+            Some(g) => g,
+            None => py
+                .get_type::<crate::variance_reduction::PyWeightWindowGeneratorDeGVR>()
+                .call0()?
+                .extract()?,
         };
         let result = py.detach(|| {
             let mut chosen = generator.inner.clone();
