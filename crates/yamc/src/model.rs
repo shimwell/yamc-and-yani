@@ -1544,7 +1544,7 @@ impl Model {
                 .tallies
                 .iter()
                 .map(|t| {
-                    let mean = t.get_mean();
+                    let mean = summed_over_emitters(t, t.get_mean());
                     // A bin the first pass left unscored counts as the
                     // tally's least-scored one.
                     let floor = mean
@@ -6468,9 +6468,61 @@ fn convergence_eta(
 
 // ----------------------------- Tests -----------------------------
 
+/// A tally's bin means with each replaced by the sum over its emitters (the
+/// parent-nuclide axis of a D1S tally), so that the emitters scored in one
+/// place share one importance credit. They are parts of one dose: credited
+/// each by its own mean, the rarest emitters, which add least to the dose,
+/// would take the windows. A tally without emitter bins is returned as is.
+fn summed_over_emitters(tally: &yamc_tallies::Tally, mean: Vec<f64>) -> Vec<f64> {
+    let emitters = tally.num_parent_nuclide_bins();
+    let inner = tally.num_energy_bins() * tally.num_mesh_bins();
+    if emitters <= 1 || inner == 0 || !mean.len().is_multiple_of(emitters * inner) {
+        return mean;
+    }
+    let mut summed = vec![0.0; mean.len()];
+    for outer in 0..mean.len() / (emitters * inner) {
+        for i in 0..inner {
+            let at = |k: usize| (outer * emitters + k) * inner + i;
+            let total: f64 = (0..emitters)
+                .map(|k| mean[at(k)])
+                .filter(|m| m.is_finite())
+                .sum();
+            for k in 0..emitters {
+                summed[at(k)] = total;
+            }
+        }
+    }
+    summed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emitters_of_one_bin_share_their_summed_mean() {
+        use yamc_tallies::filter::Filter;
+        use yamc_tallies::{EnergyFilter, ParentNuclideFilter};
+        let mut tally = yamc_tallies::Tally::new();
+        tally.scores = vec![yamc_tallies::score::Score::Flux(
+            yamc_tallies::score::FluxScore,
+        )];
+        tally.filters = vec![
+            Filter::Energy(EnergyFilter::new(vec![0.0, 1e6, 20e6])),
+            Filter::ParentNuclide(ParentNuclideFilter::new(
+                ["Co58", "Mn56", "Cr51"].map(String::from).to_vec(),
+            )),
+        ];
+        // Emitter-major: emitter k, energy bin e at k * 2 + e. An unscored
+        // bin adds nothing.
+        let mean = vec![1.0, 2.0, 3.0, f64::NAN, 5.0, 6.0];
+        assert_eq!(
+            summed_over_emitters(&tally, mean),
+            vec![9.0, 8.0, 9.0, 8.0, 9.0, 8.0]
+        );
+        tally.filters.pop();
+        assert_eq!(summed_over_emitters(&tally, vec![1.0, 2.0]), vec![1.0, 2.0]);
+    }
     use crate::geometry::cell::Cell;
 
     #[test]
