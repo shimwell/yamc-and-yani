@@ -633,6 +633,102 @@ impl WeightWindowBounds {
         ))
     }
 
+    /// Bring every window far from the median of its neighbours back
+    /// towards it, and return how many were lowered and how many raised.
+    /// A window more than `ratio` above the median is lowered to the median
+    /// times `ratio`; one more than `ratio` cubed below it is raised to the
+    /// median over `ratio` cubed. The neighbours are the windowed voxels
+    /// sharing a face with it in the same energy group, and a voxel with
+    /// fewer than three of them is left alone. The upper bound keeps its
+    /// ratio to the lower.
+    ///
+    /// A window far above all its neighbours is an importance far below
+    /// theirs, which a single voxel of a smooth importance does not have: it
+    /// is almost always a bin credited a few small scores by chance. Such a
+    /// window roulettes the particles entering it to a weight that the
+    /// windows around it then cannot split back down, so those few survivors
+    /// score heavily and rarely wherever they go.
+    ///
+    /// Troughs are given more room. A window well below its neighbours is
+    /// often real (a duct one voxel wide is more important than the shield
+    /// around it), and it costs splitting rather than heavy scores. A window
+    /// `ratio` cubed below them is not: it is a flux-based window where a
+    /// single light particle crossed during generation, and a particle
+    /// entering it splits until its history's copy budget is spent.
+    pub fn clamp_isolated_windows(&mut self, ratio: f64) -> (usize, usize) {
+        const MIN_NEIGHBOURS: usize = 3;
+        const SWEEPS: usize = 3;
+        const TROUGH_POWER: f64 = 3.0;
+        let [nx, ny, nz] = self.mesh.shape();
+        let nv = self.num_voxels();
+        let above = ratio.ln();
+        let below = TROUGH_POWER * above;
+        let mut lowered = vec![false; self.lower_bounds.len()];
+        let mut raised = vec![false; self.lower_bounds.len()];
+        let mut around = Vec::with_capacity(6);
+        for _ in 0..SWEEPS {
+            let logs: Vec<f64> = self
+                .lower_bounds
+                .iter()
+                .map(|&l| if l > 0.0 { l.ln() } else { f64::NAN })
+                .collect();
+            let mut changed = false;
+            for g in 0..self.n_groups() {
+                let base = g * nv;
+                let at = |x: usize, y: usize, z: usize| logs[base + x + nx * (y + ny * z)];
+                for iz in 0..nz {
+                    for iy in 0..ny {
+                        for ix in 0..nx {
+                            let b = base + ix + nx * (iy + ny * iz);
+                            if logs[b].is_nan() {
+                                continue;
+                            }
+                            around.clear();
+                            let faces = [
+                                (ix > 0).then(|| at(ix - 1, iy, iz)),
+                                (ix + 1 < nx).then(|| at(ix + 1, iy, iz)),
+                                (iy > 0).then(|| at(ix, iy - 1, iz)),
+                                (iy + 1 < ny).then(|| at(ix, iy + 1, iz)),
+                                (iz > 0).then(|| at(ix, iy, iz - 1)),
+                                (iz + 1 < nz).then(|| at(ix, iy, iz + 1)),
+                            ];
+                            around.extend(faces.into_iter().flatten().filter(|n| !n.is_nan()));
+                            if around.len() < MIN_NEIGHBOURS {
+                                continue;
+                            }
+                            around.sort_by(f64::total_cmp);
+                            let m = around.len();
+                            let median = if m % 2 == 1 {
+                                around[m / 2]
+                            } else {
+                                0.5 * (around[m / 2 - 1] + around[m / 2])
+                            };
+                            let target = if logs[b] > median + above * (1.0 + 1e-12) {
+                                lowered[b] = true;
+                                median + above
+                            } else if logs[b] < median - below * (1.0 + 1e-12) {
+                                raised[b] = true;
+                                median - below
+                            } else {
+                                continue;
+                            };
+                            let new = target.exp();
+                            let r = self.upper_bounds[b] / self.lower_bounds[b];
+                            self.lower_bounds[b] = new;
+                            self.upper_bounds[b] = new * r;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let count = |v: &[bool]| v.iter().filter(|&&x| x).count();
+        (count(&lowered), count(&raised))
+    }
+
     /// Scale every window by one factor so the source particles among
     /// `births` (those of this window's particle that fall in a window) start
     /// at their window's survival weight on average: the geometric mean over
@@ -1772,6 +1868,45 @@ mod tests {
         assert!(flat.validate().unwrap_err().contains("above"));
         let sentinel = wwb(vec![-1.0, 0.0, 0.1, 0.1], vec![-1.0, 0.5, 0.5, 0.5], None);
         assert!(sentinel.validate().is_ok());
+    }
+
+    #[test]
+    fn clamp_isolated_windows_lowers_peaks_and_raises_deep_troughs() {
+        // A 3x3x3 block of windows at 1 with a peak at 1e4 in the centre, a
+        // deep trough at 1e-4 in the middle of one face and a shallow one at
+        // 1e-2 in the middle of the opposite face. With a ratio of 10 the
+        // peak comes down to 10 and the deep trough rises to 1e-3 (each
+        // keeping its upper-to-lower ratio of 5), the shallow trough stays,
+        // and a sentinel voxel is left out.
+        let mesh = RegularRectangularMesh::try_new([0.0; 3], [3.0; 3], [3, 3, 3]).unwrap();
+        let mut lower = vec![1.0; 27];
+        let centre = 1 + 3 * (1 + 3);
+        let deep = 1 + 3; // (1, 1, 0)
+        let shallow = 1 + 3 * (1 + 3 * 2); // (1, 1, 2)
+        lower[centre] = 1e4;
+        lower[deep] = 1e-4;
+        lower[shallow] = 1e-2;
+        lower[0] = -1.0;
+        let upper: Vec<f64> = lower
+            .iter()
+            .map(|&l| if l > 0.0 { 5.0 * l } else { -1.0 })
+            .collect();
+        let mut w = WeightWindowBounds {
+            mesh,
+            lower_bounds: lower,
+            upper_bounds: upper,
+            ..wwb(vec![], vec![], None)
+        };
+        assert_eq!(w.clamp_isolated_windows(10.0), (1, 1));
+        assert!((w.lower_bounds[centre] - 10.0).abs() < 1e-9);
+        assert!((w.upper_bounds[centre] - 50.0).abs() < 1e-9);
+        assert!((w.lower_bounds[deep] - 1e-3).abs() < 1e-15);
+        assert!((w.upper_bounds[deep] - 5e-3).abs() < 1e-15);
+        assert_eq!(w.lower_bounds[shallow], 1e-2);
+        assert_eq!(w.lower_bounds[0], -1.0);
+        assert!(w.validate().is_ok());
+        // Windows within those limits of their neighbours are not touched.
+        assert_eq!(w.clamp_isolated_windows(10.0), (0, 0));
     }
 
     #[test]

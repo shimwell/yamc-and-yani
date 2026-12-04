@@ -330,6 +330,23 @@ neutron's importance counts the photons it will make, and both particles'
 windows share one scale. The extra pass runs at most as long as the two
 before it took, for each energy group.
 
+A window more than ``max_split`` above the median of its neighbours (the
+windowed voxels sharing a face with it, in its group) is lowered to that, and
+one more than ``max_split`` cubed below it is raised to that:
+``generation["importance"]["peaks_lowered"]`` and ``["troughs_raised"]``
+count them. A single voxel far less important than everything around it is
+almost always a bin credited a few small scores by chance, and its window
+would roulette the particles entering it to weights the windows around it
+cannot split back down: rare, heavy scores wherever those survivors go. A
+window far below its neighbours is often real (a duct one voxel wide really
+is more important than the shield around it), so troughs get more room. A
+window a thousand times (``max_split`` cubed) below them is a flux-based
+window where a single light particle crossed during generation, and a
+particle entering it splits until its history's copy budget is spent. Behind
+a 40 cm steel slab the two limits made the automatic windows for the one-day
+shutdown dose 10x better (from a quarter of analog's figure of merit to 2.5
+times it), and they are neutral on the suite's shields and ducts.
+
 The pass runs under windows of the importance's groups, not one group's, so
 that each group reaches as deep as its own flux. In an iron shield, windows of
 one group follow the total flux, which neutrons below 1 MeV carry through

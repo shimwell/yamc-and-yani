@@ -349,9 +349,13 @@ impl PyWeightWindowBounds {
     ///   names of the model's tallies it credited (empty when it credited the
     ///   flux in the window mesh: a model without tallies, or none of whose
     ///   tallies scored), ``unreached_tallies``, the model's tallies it never
-    ///   scored and so did not credit, and ``known_share``, the share of this
+    ///   scored and so did not credit, ``known_share``, the share of this
     ///   particle's window bins whose window came from an importance (the
-    ///   rest kept their flux-based windows); ``None`` otherwise.
+    ///   rest kept their flux-based windows), ``peaks_lowered``, how many of
+    ///   its windows sat more than ``max_split`` above the median of their
+    ///   neighbours and were lowered to that, and ``troughs_raised``, how
+    ///   many sat more than ``max_split`` cubed below it and were raised to
+    ///   that; ``None`` otherwise.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
     ///   passes scored this particle in (two per decade), or with
     ///   ``importance=True`` the groups its importance was estimated in (one
@@ -446,6 +450,14 @@ impl PyWeightWindowBounds {
                 pd.set_item(
                     "known_share",
                     g.report.importance_known_share.get(g.field).copied(),
+                )?;
+                pd.set_item(
+                    "peaks_lowered",
+                    g.report.importance_peaks_lowered.get(g.field).copied(),
+                )?;
+                pd.set_item(
+                    "troughs_raised",
+                    g.report.importance_troughs_raised.get(g.field).copied(),
                 )?;
                 Ok(pd)
             })
