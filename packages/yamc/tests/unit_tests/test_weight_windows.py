@@ -580,6 +580,28 @@ def _degvr_rod_model(**generator_kwargs):
     return model, gen
 
 
+@requires_data
+def test_generation_chooses_a_mesh_when_given_none():
+    """Without a mesh the generator covers the geometry's bounding box, in
+    about a mean free path per voxel within the default's voxel limits, and
+    the windows it makes keep the analog flux."""
+    model, _ = _degvr_rod_model()
+    gen = yamc.WeightWindowGeneratorDeGVR(particle="neutron", density_reduction=4.0)
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    mesh = windows.mesh
+    assert mesh.lower_left == pytest.approx([-3.0, -3.0, 0.0])
+    assert mesh.upper_right == pytest.approx([3.0, 3.0, 50.0])
+    nx, ny, nz = mesh.shape
+    assert 1_000 <= nx * ny * nz <= 250_000
+    analog = model.simulate_transport(total_particles=40_000, seed=2)["flux"]
+    model.variance_reduction = [windows]
+    windowed = model.simulate_transport(total_particles=4000, seed=3)["flux"]
+    for voxel in (5, 9):
+        a, ae = analog.mean[voxel], analog.standard_deviation[voxel]
+        b, be = windowed.mean[voxel], windowed.standard_deviation[voxel]
+        assert abs(a - b) < 4.0 * math.hypot(ae, be), (voxel, a, ae, b, be)
+
+
 def test_generate_weight_windows_requires_stop_condition():
     # Each generation pass needs a stop condition; convergence turned off and
     # neither total_particles nor max_runtime -> rejected before any transport.

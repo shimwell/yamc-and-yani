@@ -996,8 +996,15 @@ impl PyModel {
             weight_window_maps: false,
         };
         let result = py.detach(|| {
-            self.inner
-                .generate_weight_windows(&generator.inner, &settings, relative_error)
+            if generator.mesh_auto {
+                let mut chosen = generator.inner.clone();
+                chosen.mesh = self.inner.default_window_mesh(&chosen)?;
+                self.inner
+                    .generate_weight_windows(&chosen, &settings, relative_error)
+            } else {
+                self.inner
+                    .generate_weight_windows(&generator.inner, &settings, relative_error)
+            }
         });
         let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         // Each window carries the report, and which particle field it is.

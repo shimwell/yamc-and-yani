@@ -1950,6 +1950,89 @@ impl Model {
         })
     }
 
+    /// The window mesh generation uses when a generator gives none: the
+    /// geometry's bounding box in voxels about one mean free path wide, at
+    /// the source energy, in its most attenuating material.
+    ///
+    /// A window can only fall as fast as particles can be split to follow
+    /// it, about a factor of `max_split` per check, and the flux in a shield
+    /// falls about e-fold per mean free path: voxels much wider leave the
+    /// windows too coarse to follow it, much narrower spend the generation's
+    /// histories on bins it cannot resolve. For 14 MeV neutrons in concrete
+    /// that is about 10 cm. The voxel count is kept between
+    /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and
+    /// [`DEFAULT_WINDOW_MESH_MAX_VOXELS`] by coarsening or refining every
+    /// axis alike; each axis then has a whole number of voxels, so they are
+    /// cubes only to within that rounding. The mean free path is the largest
+    /// macroscopic total cross section of any material in the geometry at
+    /// the representative source energy, for each particle generated (photons
+    /// at the generator's photon energy, or a typical secondary photon's).
+    pub fn default_window_mesh(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> Result<yamc_tallies::RegularRectangularMesh, String> {
+        use yamc_particle::ParticleType;
+        let bb = self.geometry.bounding_box();
+        let extent: Vec<f64> = (0..3)
+            .map(|a| bb.upper_right[a] - bb.lower_left[a])
+            .collect();
+        if !extent.iter().all(|e| e.is_finite() && *e > 0.0) {
+            return Err(
+                "the geometry has no finite bounding box, so no window mesh can be chosen \
+                 for it: give WeightWindowGeneratorDeGVR a mesh"
+                    .to_string(),
+            );
+        }
+        let (_, src_e, src_ptype) = self.representative_source()?;
+        let wants_photon = generator.particles.contains(&ParticleType::Photon);
+        let mut probe = self.clone();
+        probe.transport_secondary_photons = wants_photon;
+        probe.variance_reduction = Vec::new();
+        probe.prepare_transport_data(&[1], false, false)?;
+        let mut sigma_max = 0.0_f64;
+        for &particle in &generator.particles {
+            let photon = particle == ParticleType::Photon;
+            let energy = if photon {
+                generator
+                    .photon_energy
+                    .unwrap_or(if src_ptype == ParticleType::Photon {
+                        src_e
+                    } else {
+                        crate::variance_reduction::DEGVR_PHOTON_REP_ENERGY_EV
+                    })
+            } else {
+                src_e
+            };
+            for cell in probe.geometry.cells() {
+                if let Some(m) = probe.geometry.material_for(cell) {
+                    let sigma = if photon {
+                        m.calculate_photon_xs(energy).total
+                    } else {
+                        m.lookup_xs_by_mt(1, energy)
+                    };
+                    if sigma.is_finite() {
+                        sigma_max = sigma_max.max(sigma);
+                    }
+                }
+            }
+        }
+        let volume: f64 = extent.iter().product();
+        let voxels_at = |h: f64| volume / (h * h * h);
+        let mut h = if sigma_max > 0.0 {
+            1.0 / sigma_max
+        } else {
+            (volume / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64).cbrt()
+        };
+        if voxels_at(h) > DEFAULT_WINDOW_MESH_MAX_VOXELS as f64 {
+            h = (volume / DEFAULT_WINDOW_MESH_MAX_VOXELS as f64).cbrt();
+        }
+        if voxels_at(h) < DEFAULT_WINDOW_MESH_MIN_VOXELS as f64 {
+            h = (volume / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64).cbrt();
+        }
+        let shape = [0, 1, 2].map(|a| ((extent[a] / h).round() as usize).max(1));
+        yamc_tallies::RegularRectangularMesh::try_new(bb.lower_left, bb.upper_right, shape)
+    }
+
     /// Generate weight windows with the DeGVR method (density-extrapolation).
     ///
     /// Runs two reduced-density fixed-source passes internally: a low-density
@@ -5967,6 +6050,16 @@ pub struct LocalGeneration {
     #[serde(default)]
     pub importance: Option<DeGVRPass>,
 }
+
+/// Most voxels a default window mesh has (see
+/// `Model::default_window_mesh`): beyond this its voxels are made wider than
+/// a mean free path. A 3 m concrete bioshield's tokamak hall, 42 m across,
+/// then has voxels about 60 cm wide.
+pub const DEFAULT_WINDOW_MESH_MAX_VOXELS: usize = 250_000;
+
+/// Fewest voxels a default window mesh has: a thin or transparent geometry
+/// still gets windows that vary across it.
+pub const DEFAULT_WINDOW_MESH_MIN_VOXELS: usize = 1_000;
 
 /// Steps per e-fold of the grid the windows a generation pass runs under are
 /// snapped to (see `Model::scaled_for_a_pass`): 2^20, so a window moves by at

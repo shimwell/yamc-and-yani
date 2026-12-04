@@ -662,7 +662,12 @@ impl PyWeightWindowBounds {
 /// clean production run.
 ///
 /// Args:
-///     mesh: RegularRectangularMesh the windows are generated on.
+///     mesh: RegularRectangularMesh the windows are generated on. None
+///         (default): chosen at generation from the model: the geometry's
+///         bounding box in voxels about one mean free path wide, at the
+///         source energy, in its most attenuating material (about 10 cm for
+///         14 MeV neutrons in concrete), with between 1,000 and 250,000
+///         voxels. The windows' ``mesh`` is the one chosen.
 ///     energy_bins: Energy group edges in eV, ascending. None = single group.
 ///         Groups' windows are aligned to the single-group windows: each group
 ///         takes its own extrapolated flux's shape only where that flux
@@ -735,16 +740,22 @@ pub struct PyWeightWindowGeneratorDeGVR {
     /// one, while a string request yields a scalar). Not part of the serialized
     /// Rust config; a Python-ergonomics flag only.
     pub particle_is_list: bool,
+    /// Whether `mesh` was left out, so `generate_weight_windows` chooses it
+    /// from the model (`Model::default_window_mesh`); `inner.mesh` is a
+    /// placeholder until then.
+    pub mesh_auto: bool,
 }
 
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
+    #[pyo3(signature = (mesh=None, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
+        #[gen_stub(override_type(type_repr = "RegularRectangularMesh | None"))] mesh: Option<
+            &Bound<'_, PyAny>,
+        >,
         #[gen_stub(override_type(
             type_repr = "typing.Sequence[builtins.float] | typing.Literal['auto'] | None",
             imports = ("builtins", "typing")
@@ -787,10 +798,15 @@ impl PyWeightWindowGeneratorDeGVR {
                 false,
             ),
         };
+        let mesh_auto = mesh.is_none();
         let inner = WeightWindowGeneratorDeGVR {
-            mesh: rectangular_mesh(mesh, "WeightWindowGeneratorDeGVR")?
-                .internal
-                .clone(),
+            mesh: match mesh {
+                Some(m) => rectangular_mesh(m, "WeightWindowGeneratorDeGVR")?
+                    .internal
+                    .clone(),
+                // Replaced by the model's default at generation.
+                None => yamc_tallies::RegularRectangularMesh::new([0.0; 3], [1.0; 3], [1, 1, 1]),
+            },
             energy_bins,
             particles,
             photon_energy,
@@ -811,6 +827,7 @@ impl PyWeightWindowGeneratorDeGVR {
         Ok(Self {
             inner,
             particle_is_list,
+            mesh_auto,
         })
     }
 
