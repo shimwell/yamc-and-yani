@@ -87,11 +87,11 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
                                   max_runtime=t_gen + results.elapsed)
 ```
 
-``WeightWindowGeneratorDeGVR`` parameters (all optional except ``mesh``):
+``WeightWindowGeneratorDeGVR`` parameters, all optional:
 
 | parameter | default | meaning |
 |---|---|---|
-| ``mesh`` | -- | the regular mesh the windows are defined on |
+| ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one from the model: the geometry's bounding box, in voxels about one mean free path wide at the source energy in its most attenuating material (about 10 cm for 14 MeV neutrons in concrete), with 1,000 to 250,000 voxels |
 | ``particle`` | ``"neutron"`` | particle type the windows act on |
 | ``energy_bins`` | ``None`` | energy group edges (eV); ``None`` is a single group; ``"auto"`` chooses the groups during generation (below) |
 | ``density_reduction`` | ``None`` (auto) | reduced-density factor ``N`` for the extrapolation; ``None`` computes it from a particle-free optical-depth ray-trace (source to deepest voxel), ``N = max(5, tau / 7)`` (continuous). Pass a float (``>= 2``) to override. |
