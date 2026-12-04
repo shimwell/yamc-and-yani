@@ -1651,11 +1651,21 @@ impl Model {
             }
         }
         if count == 0 {
-            return Err(
-                "the importance pass resolved no window bin: generate longer, or with a \
-                 smaller relative_error"
-                    .to_string(),
-            );
+            // Nothing resolved (a short generation, or targets no particle
+            // reached): keep the flux-based windows, as one group's
+            // generation would have given, and say so (`known_share` 0;
+            // `windows.diagnose()` notes it).
+            return Ok(ImportanceWindows {
+                windows: grouped.to_vec(),
+                scale: None,
+                pass: report,
+                credited,
+                unreached,
+                known_share: vec![0.0; particles.len()],
+                peaks_lowered: vec![0; particles.len()],
+                troughs_raised: vec![0; particles.len()],
+                unresolved_raised: vec![0; particles.len()],
+            });
         }
         let k = (sum / count as f64).exp();
         // `fine` are bins of particle `i`'s importance field, which starts at
@@ -2234,6 +2244,34 @@ impl Model {
         yamc_tallies::RegularRectangularMesh::try_new(bb.lower_left, bb.upper_right, shape)
     }
 
+    /// The importance pass's share of a generation's time, in units of the
+    /// fiducial and asymptotic passes' time together: one for each group the
+    /// importance is estimated in, as every group's bins need about the
+    /// statistics one group's do.
+    fn importance_groups(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+    ) -> usize {
+        use crate::variance_reduction::WeightWindowGeneratorDeGVR;
+        generator
+            .particles
+            .iter()
+            .map(|&p| {
+                if generator.auto_energy_groups {
+                    WeightWindowGeneratorDeGVR::with_kept_edges(
+                        WeightWindowGeneratorDeGVR::importance_energy_bins(p),
+                        &self.tally_energy_edges(p),
+                    )
+                    .len()
+                        - 1
+                } else {
+                    generator.n_groups()
+                }
+            })
+            .max()
+            .unwrap_or(1)
+    }
+
     /// Generate weight windows with the DeGVR method (density-extrapolation).
     ///
     /// Runs two reduced-density fixed-source passes internally: a low-density
@@ -2255,7 +2293,8 @@ impl Model {
     /// to seed each field. The photon field captures secondary photons (and, in a
     /// D1S run, decay photons) transported alongside the neutrons.
     ///
-    /// Each pass stops at the first of `settings`' budgets or, with
+    /// Each pass stops at the first of `settings.total_particles` (histories
+    /// per pass), its share of `settings.max_runtime` or, with
     /// `relative_error`, once 95% of the scored window-mesh bins of every
     /// requested field reach that relative error (a
     /// [`yamc_tallies::ConvergenceMetric::BinRelativeError`] target). One
@@ -2263,6 +2302,10 @@ impl Model {
     /// pass gets there sooner under the fiducial windows. The model's own
     /// convergence targets watch its own tallies, which the passes replace, so
     /// they do not apply here.
+    ///
+    /// `settings.max_runtime` bounds the whole generation, not each pass (see
+    /// [`GenerationClock`]): the passes share it in the proportions they take
+    /// when nothing binds, and what one pass leaves goes to those after it.
     pub fn generate_weight_windows(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -2277,6 +2320,7 @@ impl Model {
     > {
         use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
         use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
+        let clock = GenerationClock::start(settings.max_runtime);
         generator.validate()?;
         if let Some(r) = relative_error.filter(|r| !(*r > 0.0 && r.is_finite())) {
             return Err(format!(
@@ -2288,8 +2332,8 @@ impl Model {
             && relative_error.is_none()
         {
             return Err(
-                "generate_weight_windows needs a per-pass stop condition: set \
-                        relative_error, total_particles and/or max_runtime"
+                "generate_weight_windows needs a stop condition: set relative_error, \
+                 total_particles and/or max_runtime"
                     .to_string(),
             );
         }
@@ -2313,6 +2357,7 @@ impl Model {
             return self.generate_local_weight_windows(
                 generator,
                 settings,
+                &clock,
                 &targets,
                 n,
                 optical_depth,
@@ -2321,6 +2366,15 @@ impl Model {
         let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
         let births = self.normalisation_births();
+        // The importance pass takes as long as the two passes before it for
+        // each of its groups, so of a time budget the fiducial and asymptotic
+        // passes get a share each and the importance pass the groups' shares.
+        let importance_groups = if generator.importance {
+            self.importance_groups(generator)
+        } else {
+            0
+        };
+        let importance_shares = 2.0 * importance_groups as f64;
         // The groups each particle's fiducial flux is scored in: the given
         // ones, or with an automatic grouping that particle's fine groups.
         // Windows from importances choose their groups in the importance
@@ -2386,7 +2440,7 @@ impl Model {
         fiducial.tallies = pass_tallies.clone();
         fiducial.convergence_targets.clone_from(&pass_targets);
         fiducial.variance_reduction = Vec::new();
-        fiducial.simulate_transport(settings)?;
+        fiducial.simulate_transport(&clock.pass(settings, 1.0, 2.0 + importance_shares))?;
         let fiducial_pass = DeGVRPass::of(&fiducial)?.watching(particles.len());
         let mut fiducial_fields: Vec<Vec<f64>> = Vec::with_capacity(particles.len());
         let mut fiducial_windows: Vec<WeightWindowBounds> = Vec::with_capacity(particles.len());
@@ -2419,7 +2473,7 @@ impl Model {
             .into_iter()
             .map(|w| VarianceReduction::WeightWindowBounds(Box::new(w)))
             .collect();
-        asymptotic.simulate_transport(settings)?;
+        asymptotic.simulate_transport(&clock.pass(settings, 1.0, 1.0 + importance_shares))?;
         let asymptotic_pass = DeGVRPass::of(&asymptotic)?.watching(particles.len());
 
         // Extrapolate each field to the original density and build each window.
@@ -2530,26 +2584,12 @@ impl Model {
         let mut importance_unresolved_raised = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
-            // is estimated in: every group's bins need about the statistics
-            // one group's do.
-            let groups = particles
-                .iter()
-                .map(|&p| {
-                    if generator.auto_energy_groups {
-                        crate::variance_reduction::WeightWindowGeneratorDeGVR::with_kept_edges(
-                            crate::variance_reduction::WeightWindowGeneratorDeGVR::importance_energy_bins(p),
-                            &self.tally_energy_edges(p),
-                        )
-                        .len()
-                            - 1
-                    } else {
-                        generator.n_groups()
-                    }
-                })
-                .max()
-                .unwrap_or(1);
-            let cap =
-                (fiducial_pass.transport_secs + asymptotic_pass.transport_secs) * groups as f64;
+            // is estimated in, within what is left of a time budget.
+            let mut cap = (fiducial_pass.transport_secs + asymptotic_pass.transport_secs)
+                * importance_groups as f64;
+            if let Some(left) = clock.left() {
+                cap = cap.min(left);
+            }
             let ImportanceWindows {
                 windows: imp_windows,
                 scale,
@@ -2569,18 +2609,23 @@ impl Model {
                 &births,
                 cap,
             )?;
+            // With no importance resolved the flux-based windows stand, with
+            // their errors and source scale.
+            let fell_back = known_share.iter().all(|&s| s == 0.0);
             importance_tallies = credited;
             importance_unreached = unreached;
             importance_known_share = known_share;
             importance_peaks_lowered = peaks_lowered;
             importance_troughs_raised = troughs_raised;
             importance_unresolved_raised = unresolved_raised;
-            window_relative_error = imp_windows
-                .iter()
-                .map(|w| vec![f64::NAN; w.lower_bounds.len()])
-                .collect();
-            source_scale = vec![scale; imp_windows.len()];
-            windows = imp_windows;
+            if !fell_back {
+                window_relative_error = imp_windows
+                    .iter()
+                    .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                    .collect();
+                source_scale = vec![scale; imp_windows.len()];
+                windows = imp_windows;
+            }
             importance_pass = Some(pass);
         }
         let report = DeGVRReport {
@@ -2639,10 +2684,12 @@ impl Model {
     ///    one-step log-log extrapolation, so no window rests on a long
     ///    extrapolation.
     /// 3. The windows are the full-density flux, masked.
+    #[allow(clippy::too_many_arguments)]
     fn generate_local_weight_windows(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         settings: &TransportSettings,
+        clock: &GenerationClock,
         targets: &[yamc_tallies::ConvergenceTarget],
         n: f64,
         optical_depth: Option<f64>,
@@ -2679,11 +2726,25 @@ impl Model {
         let reverse_sources = self.target_sources(generator)?;
         let births = self.normalisation_births();
 
+        // The two analog passes, the ramp's, and for a coupled run the
+        // importance pass, each with an equal share of a time budget.
+        let ramp_steps = {
+            let (mut d, mut k) = (1.0 / n, 0usize);
+            while d < 1.0 {
+                d = (d * LOCAL_RAMP_STEP).min(1.0);
+                k += 1;
+            }
+            k
+        };
+        let passes = (2 + ramp_steps + usize::from(coupled)) as f64;
+        let passes_run = std::cell::Cell::new(0.0_f64);
         let one_field = std::slice::from_ref(generator);
         let run_pass = |density: f64,
                         windows: Option<crate::variance_reduction::WeightWindowBounds>,
                         sources: Option<&Vec<yamc_source::source::ParticleSource>>|
          -> Result<(Vec<f64>, Vec<f64>, DeGVRPass), String> {
+            let share = clock.pass(settings, 1.0, passes - passes_run.get());
+            passes_run.set(passes_run.get() + 1.0);
             let mut pass = self.scaled_density_copy(density)?;
             pass.tallies = Self::degvr_flux_tallies(generator, one_field)?;
             pass.convergence_targets = targets.to_vec();
@@ -2694,7 +2755,7 @@ impl Model {
             if let Some(s) = sources {
                 pass.sources = s.clone();
             }
-            pass.simulate_transport(settings)?;
+            pass.simulate_transport(&share)?;
             let report = DeGVRPass::of(&pass)?;
             let mean = pass.tallies[0].get_mean();
             if mean.len() != ng * nv {
@@ -2779,7 +2840,7 @@ impl Model {
                 .ok_or("the local ramp ran no pass")?;
             return self.coupled_importance_windows(
                 generator,
-                settings,
+                &clock.pass(settings, 1.0, 1.0),
                 targets,
                 windows,
                 &births,
@@ -6453,6 +6514,46 @@ const NORMALISATION_BIRTHS: usize = 4096;
 /// How much the density rises per step of the local generation's ramp.
 const LOCAL_RAMP_STEP: f64 = 1.6;
 
+/// A weight-window generation's time budget, `max_runtime`, shared out
+/// among its passes as they start. Each pass gets its part of what is left:
+/// a pass that converges early leaves its time to the passes after it, and
+/// one that overruns (`max_runtime` is checked between chunks) takes it from
+/// them, so the generation as a whole keeps to the budget.
+struct GenerationClock {
+    start: std::time::Instant,
+    budget: Option<f64>,
+}
+
+impl GenerationClock {
+    fn start(budget: Option<f64>) -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            budget,
+        }
+    }
+
+    /// Seconds of the budget left, or `None` without one.
+    fn left(&self) -> Option<f64> {
+        self.budget
+            .map(|b| (b - self.start.elapsed().as_secs_f64()).max(0.0))
+    }
+
+    /// `settings` for a pass that takes `share` of the `shares_left` still
+    /// to run, its own included.
+    fn pass(
+        &self,
+        settings: &TransportSettings,
+        share: f64,
+        shares_left: f64,
+    ) -> TransportSettings {
+        let mut s = settings.clone();
+        s.max_runtime = self
+            .left()
+            .map(|left| left * share / shares_left.max(share));
+        s
+    }
+}
+
 impl DeGVRPass {
     /// For a pass that scored each of `n` fields twice, in fine groups and
     /// summed over energy (an automatic grouping), the relative errors of the
@@ -6701,6 +6802,38 @@ mod tests {
         assert!(runtime_budget_exhausted(Some(5.0), 5.001));
         // Degenerate zero budget: exhausted at the first checkpoint.
         assert!(runtime_budget_exhausted(Some(0.0), 0.0));
+    }
+
+    #[test]
+    fn generation_clock_shares_out_what_is_left() {
+        let settings = TransportSettings {
+            total_particles: Some(7),
+            max_runtime: Some(1.0),
+            ..Default::default()
+        };
+        // No budget: no pass gets a time limit, and the other settings stand.
+        let unbounded = GenerationClock::start(None);
+        assert_eq!(unbounded.left(), None);
+        let s = unbounded.pass(&settings, 1.0, 4.0);
+        assert_eq!(s.max_runtime, None);
+        assert_eq!(s.total_particles, Some(7));
+        // A budget: a pass gets its share of what is left, and the last
+        // pass all of it.
+        let clock = GenerationClock {
+            start: std::time::Instant::now(),
+            budget: Some(1000.0),
+        };
+        let first = clock.pass(&settings, 1.0, 4.0).max_runtime.unwrap();
+        assert!((249.0..=250.0).contains(&first), "{first}");
+        let last = clock.pass(&settings, 1.0, 1.0).max_runtime.unwrap();
+        assert!((999.0..=1000.0).contains(&last), "{last}");
+        // Spent: nothing left, never negative.
+        let spent = GenerationClock {
+            start: std::time::Instant::now() - std::time::Duration::from_secs(5),
+            budget: Some(1.0),
+        };
+        assert_eq!(spent.left(), Some(0.0));
+        assert_eq!(spent.pass(&settings, 1.0, 2.0).max_runtime, Some(0.0));
     }
 
     use crate::geo::{BoundaryType, Surface};

@@ -531,13 +531,26 @@ pub fn check_generation(
         if let Some(&share) = report.importance_known_share.get(field)
             && share < IMPORTANCE_SPARSE_SHARE
         {
+            // None at all: the windows are the flux-based ones.
+            let severity = if share == 0.0 {
+                Severity::Warning
+            } else {
+                Severity::Info
+            };
             out.push(
-                Finding::new("importance_sparse", Severity::Info, Some(p))
-                    .message(format!(
-                        "only {:.0}% of the {k} window bins have an importance resting on \
-                         enough entries; the rest keep their flux-based windows.",
-                        100.0 * share
-                    ))
+                Finding::new("importance_sparse", severity, Some(p))
+                    .message(if share == 0.0 {
+                        format!(
+                            "the importance pass resolved no {k} window bin, so these are \
+                             the flux-based windows."
+                        )
+                    } else {
+                        format!(
+                            "only {:.0}% of the {k} window bins have an importance resting on \
+                             enough entries; the rest keep their flux-based windows.",
+                            100.0 * share
+                        )
+                    })
                     .suggest(
                         "Fine where particles that matter seldom go. If the targets sit there, \
                          generate longer so the importance pass reaches them.",

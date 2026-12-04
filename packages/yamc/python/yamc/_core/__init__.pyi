@@ -3585,17 +3585,20 @@ class Model:
         r"""
         Generate weight windows with the DeGVR method (density-extrapolation).
         
-        Runs two reduced-density fixed-source passes internally and returns the
-        resulting ``WeightWindowBounds`` for a clean production run (add it to a
-        Model's ``variance_reduction`` list). The current model is not mutated.
+        Runs two reduced-density fixed-source passes internally, and with
+        windows from importances (the default) a full-density importance pass
+        after them, and returns the resulting ``WeightWindowBounds`` for a
+        clean production run (add it to a Model's ``variance_reduction``
+        list). The current model is not mutated.
         
         Each generation pass runs until the first of its stop conditions trips:
         the window mesh is converged (``relative_error``, on by default), a
-        particle budget (``total_particles``), or a wall-time budget
-        (``max_runtime``). So by default no budget has to be guessed: each pass
-        stops once it has enough histories for the windows and no later. A
-        time budget lets a weight-window generation cost be compared
-        apples-to-apples against an equally time-bounded analog run.
+        particle budget (``total_particles``), or its share of the
+        generation's wall-time budget (``max_runtime``). So by default no
+        budget has to be guessed: each pass stops once it has enough histories
+        for the windows and no later. A time budget bounds the whole
+        generation, so its cost can be compared apples-to-apples against an
+        equally time-bounded analog run.
         
         Args:
             generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
@@ -3604,10 +3607,13 @@ class Model:
                 (default) for no particle cap. Must be positive when given.
             seed: Base RNG seed (default 1).
             threads: CPU worker threads (default: all cores).
-            max_runtime: Optional wall-time budget PER PASS. A float (seconds)
-                or a ``(value, unit)`` tuple with unit ``'s'``, ``'min'``,
-                ``'h'``, ``'d'``, or ``'a'`` for a year (annum),
-                e.g. ``(5, 'min')``.
+            max_runtime: Optional wall-time budget for the whole generation.
+                A float (seconds) or a ``(value, unit)`` tuple with unit
+                ``'s'``, ``'min'``, ``'h'``, ``'d'``, or ``'a'`` for a year
+                (annum), e.g. ``(5, 'min')``. The passes share it in the
+                proportions they take when nothing binds (the importance pass
+                as long as the two before it for each of its energy groups),
+                and time a pass leaves goes to the passes after it.
             relative_error: Per-pass convergence target (default 0.1): a pass
                 stops once 95% of the window-mesh voxels that have scored, in
                 every energy group and particle field, reach this relative
@@ -9210,8 +9216,10 @@ class WeightWindowGeneratorDeGVR:
             between 1,000 and 250,000 voxels. Photons made in the run follow
             the neutrons that make them, so a coupled generation's voxels are
             the neutrons'. The windows' ``mesh`` is the one chosen.
-        energy_bins: Energy group edges in eV, ascending. None = single group.
-            Groups' windows are aligned to the single-group windows: each group
+        energy_bins: ``"auto"`` (default), energy group edges in eV,
+            ascending, or None for a single group of flux-based windows,
+            quicker to generate. Groups' windows are aligned to the
+            single-group windows: each group
             takes its own extrapolated flux's shape only where that flux
             attenuates with density (not where collisions build it up, as for
             slowed-down neutrons), scaled to agree with the single-group
@@ -9303,7 +9311,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = "auto", particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:

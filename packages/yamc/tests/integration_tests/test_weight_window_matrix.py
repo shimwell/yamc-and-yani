@@ -201,7 +201,7 @@ def test_generation_per_particle(particle, source, coupled):
         coupled=coupled,
     )
     generated = model.generate_weight_windows(
-        yamc.WeightWindowGeneratorDeGVR(mesh=rect_mesh(), particle=particle),
+        yamc.WeightWindowGeneratorDeGVR(mesh=rect_mesh(), particle=particle, energy_bins=None),
         total_particles=GEN_N,
         seed=1,
     )

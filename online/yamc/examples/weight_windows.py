@@ -32,8 +32,9 @@ analog_map = yamc.Tally(mesh=grid, particle="photon", scores=["flux"], name="ana
 analog = yamc.Model(geometry=geometry, tallies=[analog_flux, analog_map], source=source)
 
 # DeGVR builds the windows from two quick runs at reduced density, where
-# photons do reach the back, on the same layers.
-generator = yamc.WeightWindowGeneratorDeGVR(mesh=layers, particle="photon")
+# photons do reach the back, on the same layers: one group of windows from
+# the flux, the quickest to generate in a browser.
+generator = yamc.WeightWindowGeneratorDeGVR(mesh=layers, particle="photon", energy_bins=None)
 windows = analog.generate_weight_windows(generator, total_particles=10_000, seed=1)
 
 biased_flux = yamc.Tally(mesh=layers, particle="photon", scores=["flux"], name="weight windows")

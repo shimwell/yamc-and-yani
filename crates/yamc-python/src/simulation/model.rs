@@ -891,17 +891,20 @@ impl PyModel {
 
     /// Generate weight windows with the DeGVR method (density-extrapolation).
     ///
-    /// Runs two reduced-density fixed-source passes internally and returns the
-    /// resulting ``WeightWindowBounds`` for a clean production run (add it to a
-    /// Model's ``variance_reduction`` list). The current model is not mutated.
+    /// Runs two reduced-density fixed-source passes internally, and with
+    /// windows from importances (the default) a full-density importance pass
+    /// after them, and returns the resulting ``WeightWindowBounds`` for a
+    /// clean production run (add it to a Model's ``variance_reduction``
+    /// list). The current model is not mutated.
     ///
     /// Each generation pass runs until the first of its stop conditions trips:
     /// the window mesh is converged (``relative_error``, on by default), a
-    /// particle budget (``total_particles``), or a wall-time budget
-    /// (``max_runtime``). So by default no budget has to be guessed: each pass
-    /// stops once it has enough histories for the windows and no later. A
-    /// time budget lets a weight-window generation cost be compared
-    /// apples-to-apples against an equally time-bounded analog run.
+    /// particle budget (``total_particles``), or its share of the
+    /// generation's wall-time budget (``max_runtime``). So by default no
+    /// budget has to be guessed: each pass stops once it has enough histories
+    /// for the windows and no later. A time budget bounds the whole
+    /// generation, so its cost can be compared apples-to-apples against an
+    /// equally time-bounded analog run.
     ///
     /// Args:
     ///     generator: A ``WeightWindowGeneratorDeGVR`` configuring the mesh,
@@ -910,10 +913,13 @@ impl PyModel {
     ///         (default) for no particle cap. Must be positive when given.
     ///     seed: Base RNG seed (default 1).
     ///     threads: CPU worker threads (default: all cores).
-    ///     max_runtime: Optional wall-time budget PER PASS. A float (seconds)
-    ///         or a ``(value, unit)`` tuple with unit ``'s'``, ``'min'``,
-    ///         ``'h'``, ``'d'``, or ``'a'`` for a year (annum),
-    ///         e.g. ``(5, 'min')``.
+    ///     max_runtime: Optional wall-time budget for the whole generation.
+    ///         A float (seconds) or a ``(value, unit)`` tuple with unit
+    ///         ``'s'``, ``'min'``, ``'h'``, ``'d'``, or ``'a'`` for a year
+    ///         (annum), e.g. ``(5, 'min')``. The passes share it in the
+    ///         proportions they take when nothing binds (the importance pass
+    ///         as long as the two before it for each of its energy groups),
+    ///         and time a pass leaves goes to the passes after it.
     ///     relative_error: Per-pass convergence target (default 0.1): a pass
     ///         stops once 95% of the window-mesh voxels that have scored, in
     ///         every energy group and particle field, reach this relative
@@ -968,7 +974,7 @@ impl PyModel {
                 "total_particles must be positive (use None for no particle cap)",
             ));
         }
-        // Parse the optional per-pass wall-time budget (float seconds or a
+        // Parse the optional wall-time budget (float seconds or a
         // (value, unit) tuple), while the GIL is held, before py.detach.
         let max_runtime_secs = match max_runtime {
             Some(obj) => Some(crate::distribution::parse_duration(obj.bind(py))?),
@@ -977,7 +983,7 @@ impl PyModel {
         // Each pass needs at least one stop condition, else it never ends.
         if total_particles.is_none() && max_runtime_secs.is_none() && relative_error.is_none() {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "generate_weight_windows needs a per-pass stop condition: set relative_error, \
+                "generate_weight_windows needs a stop condition: set relative_error, \
                  total_particles and/or max_runtime.",
             ));
         }

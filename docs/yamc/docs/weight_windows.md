@@ -21,11 +21,36 @@ for survival biasing.
 ## Generating windows automatically (DeGVR)
 
 The usual workflow is to generate the windows from a cheap pre-pass rather
-than write bounds by hand. ``model.generate_weight_windows`` runs the
-density-extrapolation method (DeGVR): two short transport passes at reduced
-material density, then a per-(voxel, group) extrapolation to full density. It
-returns a [``WeightWindowBounds``](#applying-windows-directly) you pass into a
-production run.
+than write bounds by hand. With no arguments the generator chooses everything
+from the model:
+
+<!-- doctest: skip -->
+```python
+windows = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR())
+model.variance_reduction = windows if isinstance(windows, list) else [windows]
+```
+
+- **The mesh:** the geometry's bounding box, in voxels about a mean free path
+  wide.
+- **The particles:** those the sources emit, and photons too when the model
+  transports secondary photons and a tally scores them.
+- **The energy groups and windows:** windows from forward importances aimed at
+  the model's own tallies, every bin of every tally to the same relative
+  error (see [windows from forward importance](#windows-from-forward-importance)).
+  A detector cell's tally gives windows aimed at the detector, a mesh tally
+  windows for the mesh, and several tallies windows for all of them at once.
+
+Over the benchmark suite in ``tools/vr_suite`` these defaults gave roughly 10x
+one group of flux-based windows, and 200x to 1000x analog on its deep cases
+(water, tungsten, an ISPRA-Fe-sized iron block). Generation takes longer than
+one group of flux-based windows: seconds to minutes. ``energy_bins=None`` asks
+for that one group, which is quicker to generate.
+
+Underneath, ``model.generate_weight_windows`` runs the density-extrapolation
+method (DeGVR): two short transport passes at reduced material density, then a
+per-(voxel, group) extrapolation to full density, and the importance pass
+after them. It returns a [``WeightWindowBounds``](#applying-windows-directly)
+per particle to pass into a production run.
 
 <!-- doctest: skip -->
 ```python
@@ -51,7 +76,12 @@ results = prod.simulate_transport(total_particles=2_000_000)
 ```
 
 Each pass stops at the first of three conditions: the window mesh converged
-(``relative_error``, default 0.1), ``total_particles`` or ``max_runtime``. The
+(``relative_error``, default 0.1), ``total_particles`` (histories per pass)
+or its share of ``max_runtime``. ``max_runtime`` is a budget for the whole
+generation, not for each pass: the passes share it in the proportions they
+take when nothing binds (with windows from importances, the importance pass
+takes as long as the two before it for each of its energy groups), and the
+time a pass leaves by converging early goes to the passes after it. The
 mesh counts as converged once 95% of the voxels that have scored, in every
 energy group and particle field, have a relative error at or below
 ``relative_error``. A voxel reached for the first time has an error near 1, so
@@ -93,7 +123,7 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
 |---|---|---|
 | ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one from the model: the geometry's bounding box, in voxels about one mean free path of the source particle wide at the source energy in its most attenuating material (about 10 cm for 14 MeV neutrons in concrete), with 1,000 to 250,000 voxels; photons made in the run follow the neutrons that make them, so a coupled generation's voxels are the neutrons' |
 | ``particle`` | ``None`` | particle type the windows act on, or a list for a coupled generation; ``None`` chooses from the model: the sources' particles, and photons too when the model transports secondary photons and a tally scores them (one window comes back for one particle, a list for both) |
-| ``energy_bins`` | ``None`` | energy group edges (eV); ``None`` is a single group; ``"auto"`` chooses the groups during generation (below) |
+| ``energy_bins`` | ``"auto"`` | ``"auto"`` chooses the groups during generation, and with it the windows come from importances aimed at the model's tallies (below); energy group edges (eV) give the groups; ``None`` is a single group of flux-based windows, quicker to generate |
 | ``density_reduction`` | ``None`` (auto) | reduced-density factor ``N`` for the extrapolation; ``None`` computes it from a particle-free optical-depth ray-trace (source to deepest voxel), ``N = max(5, tau / 7)`` (continuous). Pass a float (``>= 2``) to override. |
 | ``ratio`` | ``5`` | upper/lower bound ratio (window width) |
 | ``survival_factor`` | ``3`` | sets the roulette survival weight |
