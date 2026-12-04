@@ -1342,7 +1342,7 @@ jobs:
           # `#[gen_stub(override_type(...))]` override survived: with the bare
           # `typing.Any` pyo3-stub-gen infers, these three lines go quiet.
           echo "$out" | grep -q 'Argument "mesh" to "WeightWindowBounds".*expected "RegularRectangularMesh".*\[arg-type\]' || { echo "::error::missing expected WeightWindowBounds mesh [arg-type] error" >&2; exit 1; }
-          echo "$out" | grep -q 'Argument "mesh" to "WeightWindowGeneratorDeGVR".*expected "RegularRectangularMesh".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR mesh [arg-type] error" >&2; exit 1; }
+          echo "$out" | grep -q 'Argument "mesh" to "WeightWindowGeneratorDeGVR".*expected "RegularRectangularMesh[^"]*".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR mesh [arg-type] error" >&2; exit 1; }
           echo "$out" | grep -q 'Argument "particle" to "WeightWindowGeneratorDeGVR".*\[arg-type\]' || { echo "::error::missing expected WeightWindowGeneratorDeGVR particle [arg-type] error" >&2; exit 1; }
           echo "Stubs correctly rejected the negative cases."
 
