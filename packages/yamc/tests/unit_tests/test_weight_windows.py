@@ -211,7 +211,7 @@ def test_degvr_generation_unbiased_and_reduces_deep_variance():
 
     # Explicit large N -> steep windows -> heavy splitting (this test's point);
     # the auto default would pick a small N for this shallow rod.
-    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", density_reduction=32.0)
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", density_reduction=32.0, energy_bins=None)
     wwb = model.generate_weight_windows(gen, total_particles=200_000, seed=1)
     assert len(wwb.lower_bounds) == 10
     assert wwb.lower_bounds[0] > 0.0
@@ -259,7 +259,7 @@ def test_degvr_auto_density_reduction():
     model = yamc.Model(geometry=geom, source=src, tallies=[tally])
 
     # auto by default
-    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron")
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", energy_bins=None)
     assert gen.density_reduction is None
 
     # the auto ray-trace returns N (floored at 5) and a positive optical depth
@@ -275,7 +275,7 @@ def test_degvr_auto_density_reduction():
 
     # an explicit value overrides the auto estimate
     gen_ovr = yamc.WeightWindowGeneratorDeGVR(
-        mesh=mesh, particle="neutron", density_reduction=16.0
+        mesh=mesh, particle="neutron", density_reduction=16.0, energy_bins=None
     )
     assert gen_ovr.density_reduction == 16.0
 
@@ -610,7 +610,9 @@ def test_check_weight_windows():
 
 
 def _degvr_rod_model(**generator_kwargs):
-    """Small Al27 rod + a DeGVR generator, shared by the stop-condition tests."""
+    """Small Al27 rod + a DeGVR generator, shared by the stop-condition tests:
+    one group of flux-based windows unless ``energy_bins`` is given."""
+    generator_kwargs.setdefault("energy_bins", None)
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-3, -3, 0], upper_right=[3, 3, 50], shape=[1, 1, 10]
     )
@@ -915,7 +917,7 @@ def test_photon_source_weight_window_reduces_deep_variance():
         geometry=geom, source=src, tallies=[tally], transport_secondary_photons=True
     )
     wwb = gen_model.generate_weight_windows(
-        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon"),
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
         total_particles=200_000,
         seed=1,
     )
@@ -1057,7 +1059,7 @@ def test_coupled_neutron_photon_weight_windows_one_call():
         )
 
     # One call, list particle -> a list of two windows in [neutron, photon] order.
-    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle=["neutron", "photon"])
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle=["neutron", "photon"], energy_bins=None)
     assert gen.particle == ["neutron", "photon"]
     # The auto N and its tau come from the deepest species, in either order.
     swapped = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle=["photon", "neutron"])
@@ -1076,7 +1078,7 @@ def test_coupled_neutron_photon_weight_windows_one_call():
     # A single-string particle still returns ONE bounds (no regression); a
     # single-element LIST returns a one-element list and round-trips as a list.
     single = model().generate_weight_windows(
-        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon"),
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
         total_particles=20_000,
         seed=1,
     )
@@ -1234,7 +1236,7 @@ def test_decay_photon_weight_window_reduces_deep_variance():
 
         # One photon window from a D1S generation (auto density reduction).
         wwb = model().generate_weight_windows(
-            yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon"),
+            yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
             total_particles=200_000,
             seed=1,
         )
@@ -1299,6 +1301,7 @@ def _polyethylene_block(tallies=(), **generator_kwargs):
     """14 MeV neutrons into a thick polyethylene block, where the fast flux
     falls far faster than the thermal flux builds up: windows that depend on
     energy. ``tallies`` are built for the block's cell."""
+    generator_kwargs.setdefault("energy_bins", None)
     c12, h1 = _ROOT / "tests" / "C12.arrow", _ROOT / "tests" / "H1.arrow"
     if not (c12.exists() and h1.exists()):
         pytest.skip("C12/H1 fixtures missing")
@@ -1467,7 +1470,7 @@ def test_importance_windows_report_their_pass_and_keep_the_flux():
     assert windows.energy_bins is None
     rod_mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 50], shape=[1, 1, 10])
     flux_windows = model.generate_weight_windows(
-        yamc.WeightWindowGeneratorDeGVR(mesh=rod_mesh, particle="neutron", density_reduction=4.0),
+        yamc.WeightWindowGeneratorDeGVR(mesh=rod_mesh, particle="neutron", density_reduction=4.0, energy_bins=None),
         total_particles=4000,
         seed=1,
     )
@@ -1554,6 +1557,27 @@ def test_importance_windows_for_a_fast_tally_keep_its_mean():
         a, ae = analog.mean[b], analog.standard_deviation[b]
         w, we = windowed.mean[b], windowed.standard_deviation[b]
         assert abs(a - w) < 4.0 * math.hypot(ae, we), (b, a, ae, w, we)
+
+
+def test_the_default_generator_is_automatic():
+    """With no arguments the generator chooses everything at generation: the
+    mesh, the particles, and energy groups with windows from importances
+    aimed at the model's tallies."""
+    gen = yamc.WeightWindowGeneratorDeGVR()
+    assert gen.importance is True
+    assert gen.particle is None
+    assert yamc.WeightWindowGeneratorDeGVR(energy_bins=None).importance is False
+
+
+@requires_data
+def test_importance_windows_fall_back_on_the_flux_when_nothing_resolves():
+    """A generation too short for the importance pass to resolve any bin
+    keeps the flux-based windows and says so, rather than failing."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, energy_bins="auto")
+    windows = model.generate_weight_windows(gen, total_particles=10, seed=1)
+    assert windows.generation["importance"]["known_share"] == 0.0
+    sparse = [f for f in windows.diagnose() if f["code"] == "importance_sparse"]
+    assert sparse and sparse[0]["severity"] == "warning"
 
 
 @requires_data

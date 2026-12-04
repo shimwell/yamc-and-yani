@@ -703,8 +703,10 @@ impl PyWeightWindowBounds {
 ///         between 1,000 and 250,000 voxels. Photons made in the run follow
 ///         the neutrons that make them, so a coupled generation's voxels are
 ///         the neutrons'. The windows' ``mesh`` is the one chosen.
-///     energy_bins: Energy group edges in eV, ascending. None = single group.
-///         Groups' windows are aligned to the single-group windows: each group
+///     energy_bins: ``"auto"`` (default), energy group edges in eV,
+///         ascending, or None for a single group of flux-based windows,
+///         quicker to generate. Groups' windows are aligned to the
+///         single-group windows: each group
 ///         takes its own extrapolated flux's shape only where that flux
 ///         attenuates with density (not where collisions build it up, as for
 ///         slowed-down neutrons), scaled to agree with the single-group
@@ -798,7 +800,7 @@ pub struct PyWeightWindowGeneratorDeGVR {
 #[pymethods]
 impl PyWeightWindowGeneratorDeGVR {
     #[new]
-    #[pyo3(signature = (mesh=None, energy_bins=None, particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
+    #[pyo3(signature = (mesh=None, energy_bins=Some(EnergyBinsArg::Text("auto".to_string())), particle=None, density_reduction=None, ratio=5.0, survival_factor=3.0, max_split=10, weight_floor=1e-38, photon_energy=None, targets=None, importance=None))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh | None"))] mesh: Option<
@@ -808,7 +810,7 @@ impl PyWeightWindowGeneratorDeGVR {
             type_repr = "typing.Sequence[builtins.float] | typing.Literal['auto'] | None",
             imports = ("builtins", "typing")
         ))]
-        energy_bins: Option<Bound<'_, PyAny>>,
+        energy_bins: Option<EnergyBinsArg>,
         #[gen_stub(override_type(
             type_repr = "typing.Optional[builtins.str | typing.Sequence[builtins.str]]",
             imports = ("builtins", "typing")
@@ -837,16 +839,17 @@ impl PyWeightWindowGeneratorDeGVR {
             .collect::<PyResult<_>>()?;
         let (energy_bins, auto_energy_groups) = match energy_bins {
             None => (None, false),
-            Some(b) if b.extract::<String>().is_ok_and(|s| s == "auto") => (None, true),
-            Some(b) => (
-                Some(b.extract::<Vec<f64>>().map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "energy_bins must be a list of group edges in eV, 'auto' or None",
-                    )
-                })?),
-                false,
-            ),
+            Some(EnergyBinsArg::Text(s)) if s == "auto" => (None, true),
+            Some(EnergyBinsArg::Text(s)) => {
+                return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                    "energy_bins must be a list of group edges in eV, 'auto' or None, not {s:?}"
+                )));
+            }
+            Some(EnergyBinsArg::Edges(b)) => (Some(b), false),
         };
+        // Local windows (`targets`) do not choose energy groups yet: with
+        // them, "auto" is one group of the local method.
+        let auto_energy_groups = auto_energy_groups && targets.is_empty();
         let mesh_auto = mesh.is_none();
         let inner = WeightWindowGeneratorDeGVR {
             mesh: match mesh {
@@ -966,6 +969,15 @@ fn particle_type_name(p: ParticleType) -> &'static str {
         ParticleType::Neutron => "neutron",
         ParticleType::Photon => "photon",
     }
+}
+
+/// `WeightWindowGeneratorDeGVR`'s `energy_bins`: group edges, or a word
+/// (only `"auto"` is accepted). A Rust type of its own so the argument's
+/// default, `"auto"`, can differ from an explicit `None`, one group.
+#[derive(FromPyObject, IntoPyObject, Clone)]
+pub enum EnergyBinsArg {
+    Edges(Vec<f64>),
+    Text(String),
 }
 
 /// Parse the DeGVR generator's `particle` argument into the resolved particle

@@ -276,12 +276,27 @@ class Package:
         return self.core / "__init__.pyi"
 
 
+# Argument defaults pyo3-stub-gen writes as the Rust expression they are,
+# with the Python value each stands for. A default of a Rust type of its own
+# (one that lets the default differ from an explicit None) has no Python form
+# the generator knows.
+RUST_DEFAULTS: dict[str, str] = {
+    'Some(EnergyBinsArg :: Text("auto".to_string()))': '"auto"',
+}
+
+
 def regenerate(pkg: Package) -> None:
     subprocess.run(
         ["cargo", "run", "--quiet", "-p", pkg.crate, "--bin", "stub_gen",
          "--features", pkg.features],
         cwd=ROOT, check=True,
     )
+    src = pkg.init.read_text()
+    fixed = src
+    for rust, python in RUST_DEFAULTS.items():
+        fixed = fixed.replace(rust, python)
+    if fixed != src:
+        pkg.init.write_text(fixed)
 
 
 def relocate_submodules(pkg: Package) -> None:

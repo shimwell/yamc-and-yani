@@ -9210,8 +9210,10 @@ class WeightWindowGeneratorDeGVR:
             between 1,000 and 250,000 voxels. Photons made in the run follow
             the neutrons that make them, so a coupled generation's voxels are
             the neutrons'. The windows' ``mesh`` is the one chosen.
-        energy_bins: Energy group edges in eV, ascending. None = single group.
-            Groups' windows are aligned to the single-group windows: each group
+        energy_bins: ``"auto"`` (default), energy group edges in eV,
+            ascending, or None for a single group of flux-based windows,
+            quicker to generate. Groups' windows are aligned to the
+            single-group windows: each group
             takes its own extrapolated flux's shape only where that flux
             attenuates with density (not where collisions build it up, as for
             slowed-down neutrons), scaled to agree with the single-group
@@ -9301,7 +9303,7 @@ class WeightWindowGeneratorDeGVR:
         ``list[str]`` in request order (a list request always reads back as a
         list, even of one).
         """
-    def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = None, particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
+    def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = "auto", particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:

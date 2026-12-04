@@ -1651,11 +1651,21 @@ impl Model {
             }
         }
         if count == 0 {
-            return Err(
-                "the importance pass resolved no window bin: generate longer, or with a \
-                 smaller relative_error"
-                    .to_string(),
-            );
+            // Nothing resolved (a short generation, or targets no particle
+            // reached): keep the flux-based windows, as one group's
+            // generation would have given, and say so (`known_share` 0;
+            // `windows.diagnose()` notes it).
+            return Ok(ImportanceWindows {
+                windows: grouped.to_vec(),
+                scale: None,
+                pass: report,
+                credited,
+                unreached,
+                known_share: vec![0.0; particles.len()],
+                peaks_lowered: vec![0; particles.len()],
+                troughs_raised: vec![0; particles.len()],
+                unresolved_raised: vec![0; particles.len()],
+            });
         }
         let k = (sum / count as f64).exp();
         // `fine` are bins of particle `i`'s importance field, which starts at
@@ -2569,18 +2579,23 @@ impl Model {
                 &births,
                 cap,
             )?;
+            // With no importance resolved the flux-based windows stand, with
+            // their errors and source scale.
+            let fell_back = known_share.iter().all(|&s| s == 0.0);
             importance_tallies = credited;
             importance_unreached = unreached;
             importance_known_share = known_share;
             importance_peaks_lowered = peaks_lowered;
             importance_troughs_raised = troughs_raised;
             importance_unresolved_raised = unresolved_raised;
-            window_relative_error = imp_windows
-                .iter()
-                .map(|w| vec![f64::NAN; w.lower_bounds.len()])
-                .collect();
-            source_scale = vec![scale; imp_windows.len()];
-            windows = imp_windows;
+            if !fell_back {
+                window_relative_error = imp_windows
+                    .iter()
+                    .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                    .collect();
+                source_scale = vec![scale; imp_windows.len()];
+                windows = imp_windows;
+            }
             importance_pass = Some(pass);
         }
         let report = DeGVRReport {
