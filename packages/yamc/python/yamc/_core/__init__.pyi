@@ -8786,9 +8786,9 @@ class TransportResults:
         ``tally_undersampled`` for each tally whose scored bins show signs of
         under-sampling (a variance of the variance above 0.10, or a large-score
         tail slope below 3): a few large scores carry them, and their means can
-        sit well below the truth however small their errors look. An empty list
-        for a run without windows, and for combined, reloaded or
-        transmutation-step results.
+        sit well below the truth however small their errors look. A run
+        without windows gets only these, suggesting windows. An empty list for
+        combined, reloaded or transmutation-step results.
         """
     def combine(self, *others: typing.Any) -> TransportResults:
         r"""

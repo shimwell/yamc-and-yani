@@ -563,8 +563,12 @@ pub const MIN_TALLY_HISTORIES: u64 = 100;
 /// tail falling slower than [`UNDERSAMPLED_TAIL_SLOPE`]. A few large scores
 /// carry such bins, so their means can sit well below the truth however
 /// small their errors look: with weight windows, usually because particles
-/// reach them too heavy and too rarely.
-pub fn check_tallies(results: &yamc_tallies::transport_results::TransportResults) -> Vec<Finding> {
+/// reach them too heavy and too rarely; without (`windows` false), because
+/// too few reach them at all, which windows are for.
+pub fn check_tallies(
+    results: &yamc_tallies::transport_results::TransportResults,
+    windows: bool,
+) -> Vec<Finding> {
     let mut out = Vec::new();
     for (i, r) in results.iter().enumerate() {
         if r.n_histories < MIN_TALLY_HISTORIES {
@@ -605,20 +609,30 @@ pub fn check_tallies(results: &yamc_tallies::transport_results::TransportResults
                 UNDERSAMPLED_TAIL_SLOPE
             ));
         }
-        let mut f = Finding::new("tally_undersampled", Severity::Warning, None)
-            .message(format!(
-                "tally {label:?}: {}. A few large scores carry it, so its mean can sit well \
-                 below the truth however small its error looks. With weight windows this \
-                 usually means particles reach it too heavy and too rarely.",
-                parts.join(", and ")
-            ))
-            .suggest(
+        let (why, suggest) = if windows {
+            (
+                "With weight windows this usually means particles reach it too heavy and too \
+                 rarely.",
                 "See where particles arrive heavy (unchecked_heavy_crossings, arrive_too_heavy, \
                  from a run with weight_window_maps=True) and check the windows at voxel \
                  crossings there (entry checks are the default under surface tracking; a lower \
                  crossing_factor, or exit checks too, act sooner); run longer; and do not trust \
                  these bins until the checks pass.",
             )
+        } else {
+            (
+                "Too few particles reach it: weight windows send more there.",
+                "Generate weight windows (model.generate_weight_windows) and run again with \
+                 them; or run longer; and do not trust these bins until the checks pass.",
+            )
+        };
+        let mut f = Finding::new("tally_undersampled", Severity::Warning, None)
+            .message(format!(
+                "tally {label:?}: {}. A few large scores carry it, so its mean can sit well \
+                 below the truth however small its error looks. {why}",
+                parts.join(", and ")
+            ))
+            .suggest(suggest)
             .value("bins", bad.len() as f64)
             .value("worst_variance_of_variance", worst)
             .value("tail_slope", slope)
