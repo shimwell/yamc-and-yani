@@ -1765,6 +1765,17 @@ impl Model {
                 ..single[i].clone()
             });
         }
+        // Windows far above all their neighbours, from bins credited a few
+        // small scores by chance, lowered to one maximal split above them,
+        // and windows orders of magnitude below them, where a light particle
+        // crossed an unresolved bin, raised.
+        let (peaks_lowered, troughs_raised): (Vec<usize>, Vec<usize>) = out
+            .iter_mut()
+            .map(|w| {
+                let ratio = w.max_split as f64;
+                w.clamp_isolated_windows(ratio)
+            })
+            .unzip();
         // Every particle scaled to the source together.
         let scale = out[0].normalise_at_births(births);
         if let Some(f) = scale {
@@ -1787,6 +1798,8 @@ impl Model {
             credited,
             unreached,
             known_share,
+            peaks_lowered,
+            troughs_raised,
         })
     }
 
@@ -2391,6 +2404,8 @@ impl Model {
         let mut importance_tallies = Vec::new();
         let mut importance_unreached = Vec::new();
         let mut importance_known_share = Vec::new();
+        let mut importance_peaks_lowered = Vec::new();
+        let mut importance_troughs_raised = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
             // is estimated in: every group's bins need about the statistics
@@ -2420,6 +2435,8 @@ impl Model {
                 credited,
                 unreached,
                 known_share,
+                peaks_lowered,
+                troughs_raised,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -2432,6 +2449,8 @@ impl Model {
             importance_tallies = credited;
             importance_unreached = unreached;
             importance_known_share = known_share;
+            importance_peaks_lowered = peaks_lowered;
+            importance_troughs_raised = troughs_raised;
             window_relative_error = imp_windows
                 .iter()
                 .map(|w| vec![f64::NAN; w.lower_bounds.len()])
@@ -2449,6 +2468,8 @@ impl Model {
             importance_tallies,
             importance_unreached,
             importance_known_share,
+            importance_peaks_lowered,
+            importance_troughs_raised,
             fine_energy_bins: if flux_groups_chosen {
                 fine.into_iter().map(|f| f.energy_bins).collect()
             } else if generator.auto_energy_groups {
@@ -2676,6 +2697,8 @@ impl Model {
             importance_tallies: Vec::new(),
             importance_unreached: Vec::new(),
             importance_known_share: Vec::new(),
+            importance_peaks_lowered: Vec::new(),
+            importance_troughs_raised: Vec::new(),
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             local: Some(LocalGeneration {
@@ -2868,6 +2891,8 @@ impl Model {
             importance_tallies: Vec::new(),
             importance_unreached: Vec::new(),
             importance_known_share: Vec::new(),
+            importance_peaks_lowered: Vec::new(),
+            importance_troughs_raised: Vec::new(),
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
@@ -6148,6 +6173,17 @@ pub struct DeGVRReport {
     /// importance pass.
     #[serde(default)]
     pub importance_known_share: Vec<f64>,
+    /// Per particle, how many of its windows were lowered as isolated peaks:
+    /// more than `max_split` above the median of their neighbours (see
+    /// [`crate::variance_reduction::WeightWindowBounds::clamp_isolated_windows`]).
+    /// Empty without an importance pass.
+    #[serde(default)]
+    pub importance_peaks_lowered: Vec<usize>,
+    /// Per particle, how many of its windows were raised as isolated
+    /// troughs: more than `max_split` cubed below the median of their
+    /// neighbours. Empty without an importance pass.
+    #[serde(default)]
+    pub importance_troughs_raised: Vec<usize>,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
@@ -6213,6 +6249,10 @@ struct ImportanceWindows {
     /// Per particle, the share of its window bins whose window came from an
     /// importance rather than falling back on the flux-based window.
     known_share: Vec<f64>,
+    /// Per particle, the windows lowered as isolated peaks and raised as
+    /// isolated troughs (see `WeightWindowBounds::clamp_isolated_windows`).
+    peaks_lowered: Vec<usize>,
+    troughs_raised: Vec<usize>,
 }
 
 /// The share of an importance pass's budget spent first measuring the mean of

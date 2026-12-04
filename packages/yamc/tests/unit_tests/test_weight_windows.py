@@ -1407,6 +1407,10 @@ def test_importance_windows_say_which_tallies_they_could_not_reach():
     assert imp["tallies"] == ["flux"]
     assert imp["unreached_tallies"] == ["above_source"]
     assert 0.0 < imp["known_share"] <= 1.0
+    # A rod of single voxels: none has the three neighbours a window is
+    # judged against, so none is moved.
+    assert imp["peaks_lowered"] == 0
+    assert imp["troughs_raised"] == 0
     codes = [f["code"] for f in windows.diagnose()]
     assert "importance_unreached" in codes
 
