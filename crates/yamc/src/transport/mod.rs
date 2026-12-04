@@ -2422,6 +2422,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
             // IMPORTANT: This must happen BEFORE the reaction match to use
             // the neutron's pre-scatter weight. Correct ordering:
             // sample_secondary_photons() → absorption() → scatter()
+            let photons_from = particle_bank.len();
             if transport_secondary_photons {
                 // With replica weights a photon starts from its neutron's
                 // ratios before this collision, times its own reaction's
@@ -2497,6 +2498,35 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             );
                         }
                     }
+                }
+            }
+
+            // Photons are born with their neutron's weight, which the photon
+            // windows may put far outside their band where they are born: play
+            // the photon window on each at birth, as at a collision, rather
+            // than let it fly, too heavy or too light, until its first check.
+            // Split copies are banked after them, inside the window. A photon
+            // rouletted here never starts a track, so the neutron's track,
+            // the one being recorded, must not get its termination.
+            let born = particle_bank.len();
+            if born > photons_from && !ctx.weight_windows.is_empty() {
+                let mut rouletted = false;
+                for i in photons_from..born {
+                    let mut photon = particle_bank.banked_since_mut(i)[0].clone();
+                    apply_weight_window(
+                        ctx.weight_windows,
+                        ctx.ww_maps,
+                        &mut photon,
+                        cell,
+                        rng,
+                        particle_bank,
+                        &mut crate::track::NoOpTracker,
+                    );
+                    rouletted |= !photon.alive;
+                    particle_bank.banked_since_mut(i)[0] = photon;
+                }
+                if rouletted {
+                    particle_bank.drop_dead_since(photons_from);
                 }
             }
 

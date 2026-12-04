@@ -519,6 +519,18 @@ acts, and the rest of the flight is sampled afresh: flights are memoryless, so
 the tallies stay unbiased. ``weight_window_stats["crossing_checks"]`` counts
 the checks made at faces.
 
+A photon made in the run (a secondary photon from a neutron collision, or a
+D1S decay photon) is also checked where it is born, as at a collision, when its
+window checks at collisions. It starts with its neutron's weight, which the
+photon windows there may put far outside their band: checked at birth, it is
+split or rouletted before its first flight rather than after it. On the
+coupled steel-water shield of ``tools/vr_suite`` this raised the photon
+detector's figure of merit from 7.3 to 10.5 per CPU second, and the neutron
+detector's from 30 to 39, as fewer photons are transported (6 seeds each, the
+means unchanged). Behind the coupled offset duct, where a few heavy photons
+streaming down the duct dominate the photon detector's error, it made no
+clear difference.
+
 ``checks`` and ``crossing_factor`` change where and how often:
 
 <!-- doctest: skip -->
@@ -835,7 +847,8 @@ results = prod.simulate_transport(total_particles=200_000)
 Photons produced inside the run (secondary photons from neutron collisions with
 ``transport_secondary_photons=True``, and D1S decay photons with
 ``use_decay_photons=True``) travel the same photon transport path, so a
-``particle="photon"`` window acts on them at their collisions too.
+``particle="photon"`` window acts on them where they are born and at their
+collisions.
 
 To generate a neutron window and a photon window for a coupled
 neutron-gamma problem in a single call, pass a list of particle types.
