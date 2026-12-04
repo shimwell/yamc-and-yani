@@ -314,6 +314,10 @@ credited to the bins on the scoring track's ledger:
   set of tallies, here with their own cells or mesh, energy bins and dose
   responses, and no deterministic solver. A detector cell's tally gives
   windows aimed at the detector; a mesh tally, windows for the whole mesh.
+  A D1S tally's emitter bins (``parent_nuclides``) are parts of one dose, so
+  the emitters scored in one place share one weight, the inverse of their
+  summed mean: weighted each by its own, the rarest emitters, which add least
+  to the dose, would take the windows.
   ``generation["importance"]["tallies"]`` names the tallies credited.
 - **Otherwise, the flux in every voxel of the window mesh**, weighted by the
   inverse of that voxel's flux as the windows estimate it: every voxel to the
