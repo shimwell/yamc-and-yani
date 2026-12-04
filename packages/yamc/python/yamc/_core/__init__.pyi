@@ -9253,7 +9253,9 @@ class WeightWindowGeneratorDeGVR:
             to the window bins the scoring track and its ancestors entered (a
             photon's ancestors being the neutrons that made it), each score
             weighted by the inverse of its bin's mean, so every bin of every
-            tally counts for the same relative error. A model without tallies
+            tally counts for the same relative error (a D1S tally's emitters
+            in one bin count as one, weighted by their summed mean, as parts
+            of one dose). A model without tallies
             gets windows for the flux in every voxel of the mesh instead. Each
             bin's window is the inverse of its importance. With
             ``energy_bins="auto"`` the groups are chosen from the importances:
