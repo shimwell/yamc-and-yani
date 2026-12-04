@@ -8783,6 +8783,8 @@ class TransportResults:
         ``mesh_short_of_geometry``, and, from a run with
         ``weight_window_maps=True``, ``arrive_too_heavy``, ``arrive_too_light``
         and ``unchecked_heavy_crossings``, which say where. Last,
+        ``tally_unscored`` for each tally a run with windows never scored
+        (windows that roulette particles away on the way to it), and
         ``tally_undersampled`` for each tally whose scored bins show signs of
         under-sampling (a variance of the variance above 0.10, or a large-score
         tail slope below 3): a few large scores carry them, and their means can

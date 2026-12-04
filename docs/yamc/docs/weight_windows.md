@@ -778,6 +778,7 @@ run, come first, then those from what the windows did:
 | ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, a lower ``crossing_factor`` or exit checks too |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
 | ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
+| ``tally_unscored`` | a tally scored nothing in a run with windows | check the windows on the way to it against the source weight, and the generation report; compare a short run without windows |
 | ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |
 
 ``arrive_too_heavy``, ``arrive_too_light`` and ``unchecked_heavy_crossings``
