@@ -31,8 +31,11 @@ windows = model.generate_weight_windows()
 model.variance_reduction = windows
 ```
 
-- **The mesh:** the geometry's bounding box, in voxels about a mean free path
-  wide.
+- **The mesh:** the geometry's bounding box, in voxels as wide along each
+  axis as the importance allows: a short probe generation measures how fast
+  the importance changes along each axis where the response flows, and each
+  axis gets voxels about one e-fold of it wide (see
+  [the window mesh](#the-window-mesh)).
 - **The particles:** those the sources emit, and photons too when the model
   transports secondary photons and a tally scores them.
 - **The energy groups and windows:** windows from forward importances aimed at
@@ -123,7 +126,7 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
 
 | parameter | default | meaning |
 |---|---|---|
-| ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one from the model: the geometry's bounding box, in voxels about one mean free path of the source particle wide at the source energy in its most attenuating material (about 10 cm for 14 MeV neutrons in concrete), with 1,000 to 250,000 voxels; photons made in the run follow the neutrons that make them, so a coupled generation's voxels are the neutrons' |
+| ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one over the geometry's bounding box (see [the window mesh](#the-window-mesh)) |
 | ``particle`` | ``None`` | particle type the windows act on, or a list for a coupled generation; ``None`` chooses from the model: the sources' particles, and photons too when the model transports secondary photons and a tally scores them (one window comes back for one particle, a list for both) |
 | ``energy_bins`` | ``"auto"`` | ``"auto"`` chooses the groups during generation, and with it the windows come from importances aimed at the model's tallies (below); energy group edges (eV) give the groups; ``None`` is a single group of flux-based windows, quicker to generate |
 | ``density_reduction`` | ``None`` (auto) | reduced-density factor ``N`` for the extrapolation; ``None`` computes it from a particle-free optical-depth ray-trace (source to deepest voxel), ``N = max(5, tau / 7)`` (continuous). Pass a float (``>= 2``) to override. |
@@ -131,6 +134,41 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
 | ``survival_factor`` | ``3`` | sets the roulette survival weight |
 | ``max_split`` | ``10`` | most copies one split may create |
 | ``weight_floor`` | ``1e-38`` | absolute weight below which a particle plays roulette, the floor being its survivor weight |
+
+### The window mesh
+
+With no ``mesh`` the generation chooses one over the geometry's bounding box.
+How fine it should be is a trade. A window can only fall as fast as particles
+can be split to follow it, so voxels much wider than the importance changes
+across leave the windows too coarse to follow it. But the passes that generate
+windows split particles to fill every voxel alike, so a history's particles,
+and the time it takes, grow with the voxels: within a budget each voxel then
+gets fewer histories, and too many voxels leave most of their importances
+unresolved. On the benchmark suite, meshes of 250,000 voxels (1.7 cm cubes
+around a tungsten shield, 10 cm in a labyrinth) ran their importance passes at
+7,000 to 10,000 particles a history and gave windows no better than analog.
+
+So the generation measures where the importance changes before choosing. A
+probe generation runs first on about 8,000 cubes, with a fifth of
+``max_runtime``. Its importance pass credits each voxel with the score that
+passed through it, the flux times the importance there: where the response
+flows. Along each axis, every pair of neighbouring voxels' windows differ by
+some e-folds per cm; weighed by the score through the pair, the gradient below
+which 95% of the response crossed sets that axis's voxel width to an e-fold of
+importance, as a mean free path is for the flux in a shield. A slab shield
+gets voxels thin through it and wide across it, a duct narrow voxels across it
+and long ones along it, where splitting a particle streaming down the duct at
+every voxel would only make correlated copies. No axis's voxels are more than
+8 times wider than another's, and the widths are then scaled alike to between
+1,000 and 50,000 voxels. The windows are generated on that mesh in the time
+left, and ``windows.generation["mesh"]`` records the probe and the gradients.
+
+Without windows from importances (``energy_bins=None``, or ``targets``), and
+when the probe resolves no importance, the voxels are instead cubes about one
+mean free path of the source particle wide, at the source energy, in its most
+attenuating material (about 10 cm for 14 MeV neutrons in concrete), within the
+same limits; photons made in the run follow the neutrons that make them, so a
+coupled generation's cubes are the neutrons'.
 
 Whether windows should depend on energy, and where the group edges should go,
 depends on the source, materials and geometry, so it is hard to pick before a
