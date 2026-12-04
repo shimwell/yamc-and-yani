@@ -9218,10 +9218,15 @@ class WeightWindowGeneratorDeGVR:
             are merged. The windows returned carry the chosen groups as their
             ``energy_bins`` (each particle its own), and ``generation`` lists
             the fine groups they were chosen from.
-        particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
+        particle: ``"neutron"`` or ``"photon"``, or a list such as
             ``["neutron", "photon"]`` to generate a window per particle from a
             single coupled generation. A single string returns one
             ``WeightWindowBounds``; a list returns a list, in the given order.
+            None (default): chosen at generation from the model, the particles
+            its sources emit, and photons too when it transports secondary
+            photons and a tally scores them (one with a photon filter or none),
+            neutrons first. One particle returns one ``WeightWindowBounds``;
+            both return a list.
         density_reduction: Factor N; the fiducial pass uses ``density / N`` and
             the asymptotic pass ``density / (N / 2)``. None (default) = auto:
             N is computed from a particle-free optical-depth ray-trace of the

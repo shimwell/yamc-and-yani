@@ -650,6 +650,38 @@ def test_generation_chooses_a_mesh_when_given_none():
         assert abs(a - b) < 4.0 * math.hypot(ae, be), (voxel, a, ae, b, be)
 
 
+@requires_photon_data
+def test_generation_chooses_the_particles_from_the_model():
+    """Without a particle the generator makes windows for what the model
+    needs: one neutron window for a neutron-only model, and a neutron and a
+    photon window, as a list, for a model that transports secondary photons
+    and scores them."""
+    mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 40], shape=[1, 1, 8])
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
+    rod = yamc.Cell(region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([14.1e6], [1.0]))
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, density_reduction=4.0)
+    assert gen.particle is None
+
+    neutrons = yamc.Model(
+        geometry=yamc.Geometry([rod]), source=src,
+        tallies=[yamc.Tally(scores=["flux"], cells=rod, particle="neutron", name="n")],
+    )
+    one = neutrons.generate_weight_windows(gen, total_particles=2000, seed=1)
+    assert one.particle == "neutron"
+
+    coupled = yamc.Model(
+        geometry=yamc.Geometry([rod]), source=src, transport_secondary_photons=True,
+        tallies=[yamc.Tally(scores=["flux"], cells=rod, particle=p, name=p) for p in ("neutron", "photon")],
+    )
+    both = coupled.generate_weight_windows(gen, total_particles=2000, seed=1)
+    assert [w.particle for w in both] == ["neutron", "photon"]
+
+
 def test_generate_weight_windows_requires_stop_condition():
     # Each generation pass needs a stop condition; convergence turned off and
     # neither total_particles nor max_runtime -> rejected before any transport.

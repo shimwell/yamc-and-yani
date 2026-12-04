@@ -996,17 +996,19 @@ impl PyModel {
             weight_window_maps: false,
         };
         let result = py.detach(|| {
-            if generator.mesh_auto {
-                let mut chosen = generator.inner.clone();
-                chosen.mesh = self.inner.default_window_mesh(&chosen)?;
-                self.inner
-                    .generate_weight_windows(&chosen, &settings, relative_error)
-            } else {
-                self.inner
-                    .generate_weight_windows(&generator.inner, &settings, relative_error)
+            let mut chosen = generator.inner.clone();
+            if generator.particle_auto {
+                chosen.particles = self.inner.default_window_particles();
+                chosen.validate()?;
             }
+            if generator.mesh_auto {
+                chosen.mesh = self.inner.default_window_mesh(&chosen)?;
+            }
+            self.inner
+                .generate_weight_windows(&chosen, &settings, relative_error)
         });
         let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+        let n_windows = windows.len();
         // Each window carries the report, and which particle field it is.
         let mut windows = windows.into_iter().enumerate().map(|(field, inner)| {
             crate::variance_reduction::PyWeightWindowBounds {
@@ -1021,7 +1023,14 @@ impl PyModel {
         // request yields one WeightWindowBounds; a list request yields a list in
         // request order (even of one). `particle_is_list` records that intent so
         // `["photon"]` round-trips as a one-element list, not a bare bounds.
-        if !generator.particle_is_list {
+        // A request for one particle returns one window; with the particles
+        // left to the model, so does a model that needs only one.
+        let one = if generator.particle_auto {
+            n_windows == 1
+        } else {
+            !generator.particle_is_list
+        };
+        if one {
             let single = windows.next().unwrap();
             Ok(single.into_pyobject(py)?.into_any())
         } else {

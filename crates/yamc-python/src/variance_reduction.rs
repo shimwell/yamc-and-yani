@@ -707,10 +707,15 @@ impl PyWeightWindowBounds {
 ///         are merged. The windows returned carry the chosen groups as their
 ///         ``energy_bins`` (each particle its own), and ``generation`` lists
 ///         the fine groups they were chosen from.
-///     particle: ``"neutron"`` (default) or ``"photon"``, or a list such as
+///     particle: ``"neutron"`` or ``"photon"``, or a list such as
 ///         ``["neutron", "photon"]`` to generate a window per particle from a
 ///         single coupled generation. A single string returns one
 ///         ``WeightWindowBounds``; a list returns a list, in the given order.
+///         None (default): chosen at generation from the model, the particles
+///         its sources emit, and photons too when it transports secondary
+///         photons and a tally scores them (one with a photon filter or none),
+///         neutrons first. One particle returns one ``WeightWindowBounds``;
+///         both return a list.
 ///     density_reduction: Factor N; the fiducial pass uses ``density / N`` and
 ///         the asymptotic pass ``density / (N / 2)``. None (default) = auto:
 ///         N is computed from a particle-free optical-depth ray-trace of the
@@ -775,6 +780,10 @@ pub struct PyWeightWindowGeneratorDeGVR {
     /// from the model (`Model::default_window_mesh`); `inner.mesh` is a
     /// placeholder until then.
     pub mesh_auto: bool,
+    /// Whether `particle` was left out, so `generate_weight_windows` chooses
+    /// the particles from the model (`Model::default_window_particles`) and
+    /// returns a list; `inner.particles` is a placeholder until then.
+    pub particle_auto: bool,
 }
 
 #[gen_stub_pymethods]
@@ -807,6 +816,7 @@ impl PyWeightWindowGeneratorDeGVR {
         targets: Option<Vec<pyo3::PyRef<'_, crate::geometry::PyCell>>>,
         importance: Option<bool>,
     ) -> PyResult<Self> {
+        let particle_auto = particle.is_none();
         let (particles, particle_is_list) = parse_particles(particle)?;
         let targets: Vec<u32> = targets
             .unwrap_or_default()
@@ -859,6 +869,7 @@ impl PyWeightWindowGeneratorDeGVR {
             inner,
             particle_is_list,
             mesh_auto,
+            particle_auto,
         })
     }
 
@@ -887,6 +898,9 @@ impl PyWeightWindowGeneratorDeGVR {
     /// list, even of one).
     #[getter]
     pub fn particle<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if self.particle_auto {
+            return Ok(py.None().into_bound(py));
+        }
         let names: Vec<String> = self
             .inner
             .particles
