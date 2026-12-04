@@ -83,6 +83,17 @@ def main() -> None:
                     "vov": (r.variance_of_variance or [None])[0],
                     # Over the case's global mesh tally, if it has one; its
                     # figure of merit, per CPU second, is ``fomg``.
+                    # Each detector's figure of merit, for cases with more
+                    # than one target: windows for several tallies are
+                    # judged by the one they serve worst.
+                    "fom_tallies": {
+                        name: (
+                            1.0 / (results[name].relative_error[0] ** 2 * cpu)
+                            if results[name].relative_error[0] > 0
+                            else 0.0
+                        )
+                        for name in case.extra.get("detector_tallies", [case.tally])
+                    },
                     "global": glob,
                     "fomg": 1.0 / (glob["mean_re2"] * cpu) if glob else None,
                     # Every tally's first bin, for cases scoring more than

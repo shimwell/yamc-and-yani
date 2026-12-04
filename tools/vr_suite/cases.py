@@ -88,6 +88,9 @@ def _shield_case(
     voxel,
     energy,
     coupled=False,
+    material=None,
+    layers=None,
+    second_detector=False,
     description="",
 ):
     """A shield ``thickness`` cm thick between a point source 20 cm in front
@@ -96,11 +99,33 @@ def _shield_case(
     ``duct`` is ``None``, ``"straight"`` (on the source axis), ``"offset"``
     (parallel to it, ``OFFSET`` cm away, so no line of sight) or ``"dogleg"``
     (on axis for the first half, then ``OFFSET`` cm away).
+
+    The shield is ordinary concrete, or the PNNL ``material`` named, or (with
+    no duct) ``layers``: a list of ``(material name, thickness)`` from the
+    source side, repeated until ``thickness`` is filled. With
+    ``second_detector`` a second 20 cm cube, ``detector2``, sits behind the
+    shield at x = -30 cm, where no duct leads: two targets, one easy to reach
+    and one hard, for windows serving several tallies at once.
     """
     L = thickness
     z_lo, z_hi = -40.0, L + 40.0
     r = DUCT_RADIUS
-    concrete = _concrete()
+    concrete = (
+        _concrete() if material is None else yamc.materials.pnnl.material(material, name="shield")
+    )
+    slabs = []
+    if layers:
+        built = {}
+        z = 0.0
+        k = 0
+        while z < L - 1e-9:
+            mat_name, dz = layers[k % len(layers)]
+            if mat_name not in built:
+                built[mat_name] = yamc.materials.pnnl.material(mat_name, name=mat_name.split(",")[0].lower())
+            top = min(z + dz, L)
+            slabs.append((z, top, built[mat_name]))
+            z = top
+            k += 1
 
     if duct is None:
         duct_region = None
@@ -121,6 +146,7 @@ def _shield_case(
         raise ValueError(duct)
 
     detector = _box(det_x - 10.0, det_x + 10.0, -10.0, 10.0, L + 10.0, L + 30.0)
+    detector2 = _box(-40.0, -20.0, -10.0, 10.0, L + 10.0, L + 30.0) if second_detector else None
 
     def make_model(windows):
         # Every cell is bounded by the vacuum box, so a particle leaving through
@@ -135,19 +161,33 @@ def _shield_case(
         )
         slab = outer & _slab(0.0, L)
         shield = slab if duct_region is None else slab & ~duct_region
-        cells = [
-            yamc.Cell(region=shield, material=concrete, name="shield"),
-            yamc.Cell(region=detector, name="detector"),
-            yamc.Cell(region=outer & ~_slab(0.0, L) & ~detector, name="void"),
-        ]
+        void = outer & ~_slab(0.0, L) & ~detector
+        if detector2 is not None:
+            void = void & ~detector2
+        if slabs:
+            shield_cells = [
+                yamc.Cell(region=outer & _slab(z0, z1), material=m, name=f"layer_{i}")
+                for i, (z0, z1, m) in enumerate(slabs)
+            ]
+        else:
+            shield_cells = [yamc.Cell(region=shield, material=concrete, name="shield")]
+        det_cell = yamc.Cell(region=detector, name="detector")
+        cells = [*shield_cells, det_cell, yamc.Cell(region=void, name="void")]
         if duct_region is not None:
             cells.append(yamc.Cell(region=duct_region, name="duct"))
+        det2_cell = None
+        if detector2 is not None:
+            det2_cell = yamc.Cell(region=detector2, name="detector2")
+            cells.append(det2_cell)
         geometry = yamc.Geometry(cells)
-        det_cell = cells[1]
         tallies = [
             yamc.Tally(scores=["flux"], cells=det_cell, particle=p, name=f"detector_{p}")
             for p in (["neutron", "photon"] if coupled else [particle])
         ]
+        if det2_cell is not None:
+            tallies.append(
+                yamc.Tally(scores=["flux"], cells=det2_cell, particle=particle, name=f"detector2_{particle}")
+            )
         if particle == "photon":
             source = yamc.PhotonSource(
                 position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([energy], [1.0])
@@ -182,7 +222,13 @@ def _shield_case(
         particles=particles,
         description=description,
         detector_particle="photon" if coupled else particle,
-        extra={"thickness": L, "duct": duct, "voxel": voxel},
+        extra={
+            "thickness": L,
+            "duct": duct,
+            "voxel": voxel,
+            "target_cells": ["detector", "detector2"] if second_detector else ["detector"],
+            "detector_tallies": [tally, f"detector2_{particle}"] if second_detector else [tally],
+        },
     )
 
 
@@ -322,6 +368,21 @@ def _registry():
         "g_dogleg": dict(thickness=90.0, duct="dogleg", voxel=10.0, **g),
         # Coupled: a 14.1 MeV neutron source, prompt photons at the detector.
         "c_offset": dict(thickness=150.0, duct="offset", voxel=10.0, coupled=True, **n),
+        # Other materials: hydrogenous (neutrons thermalise), high-Z (photons
+        # attenuate fast and make pairs), and a fusion-like layered shield of
+        # steel and water with its capture photons.
+        "n_water": dict(thickness=100.0, duct=None, voxel=10.0, material="Water, Liquid", **n),
+        "g_tungsten": dict(thickness=10.0, duct=None, voxel=2.5, material="Tungsten", **g),
+        "c_steel_water": dict(
+            thickness=80.0,
+            duct=None,
+            voxel=10.0,
+            coupled=True,
+            layers=[("Steel, Stainless 316", 10.0), ("Water, Liquid", 10.0)],
+            **n,
+        ),
+        # Two targets: one behind the offset duct, one behind solid concrete.
+        "n_two_detectors": dict(thickness=150.0, duct="offset", voxel=10.0, second_detector=True, **n),
     }
 
 

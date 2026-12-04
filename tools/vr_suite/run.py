@@ -63,27 +63,37 @@ def generate(
             windows.to_arrow(str(_windows_path(case_name, windows.particle, tag)))
         print(f"{case_name}: coupled local windows in {time.perf_counter() - t0:.1f} s")
         return
-    for particle in case.particles:
+    # A coupled case's global windows come from one coupled generation: its
+    # passes see both particles, and windows from importances count the
+    # photons a neutron makes. Generated a particle at a time, the photon
+    # windows knew nothing of the neutrons (3x worse on c_steel_water).
+    # Local windows serve the particle the source emits.
+    if local:
+        requests = [case.particles[0]]
+    elif len(case.particles) > 1:
+        requests = [list(case.particles)]
+    else:
+        requests = list(case.particles)
+    for particle in requests:
         t0 = time.perf_counter()
-        if local and particle != case.particles[0]:
-            continue  # local windows serve the particle the source emits
         generator = yamc.WeightWindowGeneratorDeGVR(
             mesh=case.window_mesh,
             particle=particle,
             energy_bins=energy_bins,
             targets=detector if local else None,
         )
-        windows = model.generate_weight_windows(
+        generated = model.generate_weight_windows(
             generator, total_particles=histories, seed=12345, threads=threads
         )
-        windows.to_arrow(str(_windows_path(case_name, particle, tag)))
-        g = windows.generation or {}
-        print(
-            f"{case_name} {particle}: generated in {time.perf_counter() - t0:.1f} s, "
-            f"N={g.get('density_reduction')}, "
-            f"bin errors {g.get('fiducial', {}).get('bin_relative_error')} / "
-            f"{g.get('asymptotic', {}).get('bin_relative_error')}"
-        )
+        for windows in generated if isinstance(generated, list) else [generated]:
+            windows.to_arrow(str(_windows_path(case_name, windows.particle, tag)))
+            g = windows.generation or {}
+            print(
+                f"{case_name} {windows.particle}: generated in {time.perf_counter() - t0:.1f} s, "
+                f"N={g.get('density_reduction')}, "
+                f"bin errors {g.get('fiducial', {}).get('bin_relative_error')} / "
+                f"{g.get('asymptotic', {}).get('bin_relative_error')}"
+            )
 
 
 def _load_windows(case, tag: str = "") -> list:
