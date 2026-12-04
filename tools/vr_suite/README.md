@@ -61,10 +61,42 @@ Four cases widen the materials and targets:
 - `g_tungsten`: 1.25 MeV photons through 10 cm of tungsten, high-Z, where
   photons attenuate fast.
 - `c_steel_water`: a coupled run through 80 cm of alternating 10 cm layers of
-  316 stainless steel and water, a fusion-like shield, with the neutron and
-  photon flux behind it.
+  steel and water, a fusion-like shield, with the neutron and photon flux
+  behind it.
 - `n_two_detectors`: the neutron offset duct with a second detector behind
   solid concrete, 50 cm from the duct's exit: windows for two targets at once,
   one easy and one hard. Runs record every detector's figure of merit under
   `fom_tallies`, so windows for several targets can be judged by the one they
   serve worst.
+
+The steel, here and in the tokamak, is ITER's 316L(N)-IG (`cases.STEEL`):
+the alloying elements at the middle of their specified ranges and the
+impurities at their limits, as activation studies take them. Its 0.05 wt%
+cobalt matters for shutdown dose: Co59(n,g) makes Co60, the 5.3 year emitter
+of 1.17 and 1.33 MeV gammas behind much of a fusion machine's long-term dose.
+The PNNL compendium's 316, which the suite used before, has nickel but no
+cobalt: behind 40 cm of it, after a year's irradiation, Co60 (from Ni60(n,p))
+gave under 1% of the dose a day after shutdown.
+
+Two cases are shutdown doses (D1S): the source's neutrons activate the
+shield, and the detector scores the photon dose (ICRP-116, AP) of its decay
+photons, binned by emitter. Each run's figure is that dose time-corrected for
+two years at 1e14 n/s and the case's cooling time; runs also record it after
+1 day, 10^6 s, 1 year and 10 years under `doses`. Which emitters give it
+(analog, 2e7 to 4e7 histories):
+
+| Cooling | `d_steel` | `d_steel_water` |
+|---|---|---|
+| 1 day | Co58 33%, Co60 25%, Mn54 21%, Fe59 9%, Ta182 5% | Co58 47%, Mn54 20%, Co60 13%, Ta182 10% |
+| 10^6 s | Co58 33%, Co60 28%, Mn54 23%, Fe59 9%, Ta182 5% | Co58 47%, Mn54 22%, Co60 15%, Ta182 10% |
+| 1 year | Co60 67%, Mn54 29%, Co58 3% | Co60 50%, Mn54 39%, Co58 6%, Ta182 5% |
+| 10 years | Co60 100% | Co60 100% |
+
+- `d_steel`: 40 cm of solid steel, judged at 10^6 s (11.6 days), the time
+  ITER quotes shutdown dose rates at, when Co58, Co60 and Mn54 all count. The
+  automatic windows' decay-photon half is weakest here (#124).
+- `d_steel_water`: 40 cm of alternating 10 cm layers of steel and water,
+  judged at a year, when Co60 leads. The automatic windows aim at the decay
+  photons of every emitter in proportion to its dose at the moment it is
+  made, whatever its half-life, so here they also serve emitters that have
+  decayed by then.

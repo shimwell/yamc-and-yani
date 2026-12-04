@@ -64,7 +64,8 @@ def main() -> None:
                 cpu = time.process_time() - cpu0
                 wall = time.perf_counter() - wall0
                 r = results[case.tally]
-                mean, rel, n = r.mean[0], r.relative_error[0], r.n_histories
+                mean, rel, vov = cases.detector_result(results, case)
+                n = r.n_histories
                 transport = results.time_to_error(case.tally, 0.05)["seconds_per_history"] * n
                 glob = cases.global_error(results, case)
                 record = {
@@ -80,21 +81,20 @@ def main() -> None:
                     "transport_secs": transport,
                     "fom": 1.0 / (rel**2 * cpu) if rel > 0 else 0.0,
                     "fom_wall": 1.0 / (rel**2 * transport) if rel > 0 else 0.0,
-                    "vov": (r.variance_of_variance or [None])[0],
+                    "vov": vov,
                     # Over the case's global mesh tally, if it has one; its
                     # figure of merit, per CPU second, is ``fomg``.
                     # Each detector's figure of merit, for cases with more
                     # than one target: windows for several tallies are
                     # judged by the one they serve worst.
                     "fom_tallies": {
-                        name: (
-                            1.0 / (results[name].relative_error[0] ** 2 * cpu)
-                            if results[name].relative_error[0] > 0
-                            else 0.0
-                        )
+                        name: (1.0 / (e**2 * cpu) if e > 0 else 0.0)
                         for name in case.extra.get("detector_tallies", [case.tally])
+                        for e in [cases.detector_result(results, case, name)[1]]
                     },
                     "global": glob,
+                    # A shutdown-dose case's dose at every cooling step.
+                    "doses": cases.doses(results, case),
                     "fomg": 1.0 / (glob["mean_re2"] * cpu) if glob else None,
                     # Every tally's first bin, for cases scoring more than
                     # one (the tokamak's neutron and photon dose).

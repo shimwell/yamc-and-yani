@@ -141,7 +141,7 @@ def run(
             weight_window_maps=maps and bool(windows),
         )
         r = results[case.tally]
-        mean, rel = r.mean[0], r.relative_error[0]
+        mean, rel, vov = cases.detector_result(results, case)
         n = r.n_histories
         t = results.time_to_error(case.tally, 0.05)
         secs = t["seconds_per_history"] * n
@@ -156,8 +156,9 @@ def run(
             "transport_secs": secs,
             "fom": 1.0 / (rel**2 * secs) if rel > 0 else 0.0,
             "time_to_5pct": t["seconds"],
-            "vov": (r.variance_of_variance or [None])[0],
+            "vov": vov,
             "global": cases.global_error(results, case),
+            "doses": cases.doses(results, case),
             "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
             "ww": results.weight_window_stats,
             "findings": [f["code"] for f in results.diagnose()],
@@ -181,9 +182,9 @@ def smoke(threads: int | None) -> None:
         model = case.make_model([])
         t0 = time.perf_counter()
         results = model.simulate_transport(total_particles=20_000, seed=1, threads=threads)
-        r = results[case.tally]
+        mean, rel, _ = cases.detector_result(results, case)
         print(
-            f"{name:12s} {r.mean[0]:.3e} +/- {r.relative_error[0]:.3f}  "
+            f"{name:12s} {mean:.3e} +/- {rel:.3f}  "
             f"{time.perf_counter() - t0:.1f} s  lost {len(model.lost_particles) if hasattr(model, 'lost_particles') else '?'}"
         )
 

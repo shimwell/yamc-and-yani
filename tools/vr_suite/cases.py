@@ -9,6 +9,10 @@ ducts, for neutrons, photons and a coupled neutron-photon run.
 ``build(name)`` returns a :class:`Case`: a function making the model for a
 list of weight windows, the detector tally, the window mesh and the particles
 to generate windows for.
+
+The steel is ITER's 316L(N)-IG with its impurities at their specified limits,
+cobalt among them, as activation studies take them: its Co59 makes Co60, the
+decay gamma source that dominates shutdown dose in many fusion machines.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ import yamc
 
 yamc.neutron_cross_section_data = "endf-b8.1"
 yamc.photon_cross_section_data = "endf-b8.1"
+yamc.transmutation_decay_data = "endf-b8.1"
+yamc.transmutation_reactions = "endf-b8.1"
 
 HALF_WIDTH = 60.0  # cm, x and y extent of the world either side of 0
 DUCT_RADIUS = 5.0  # cm
@@ -41,6 +47,38 @@ class Case:
     # A mesh tally over the region a global calculation needs, scored by its
     # global figure of merit (see ``interleave.py``); None if the case has none.
     global_tally: str | None = None
+    # For a shutdown-dose case: the detector tally's results to the dose and
+    # its standard deviation at every cooling step of :data:`D1S_STEPS` (see
+    # :func:`detector_result`), and the step the case is judged at. None for a
+    # case scored on the tally itself.
+    dose: Callable | None = None
+    dose_step: str | None = None
+
+
+def detector_result(results, case, tally=None):
+    """The figure the case is judged on, from one run's ``results``: the mean,
+    relative error and variance of the variance (None where there is none) of
+    ``tally`` (default the case's). A shutdown-dose case's tally holds a bin
+    per emitter; its figure is the dose they give at the case's
+    :attr:`Case.dose_step`, time-corrected."""
+    name = tally or case.tally
+    r = results[name]
+    if case.dose is not None and name == case.tally:
+        mean, std = case.dose(r)
+        i = list(D1S_STEPS).index(case.dose_step)
+        return mean[i], (std[i] / mean[i] if mean[i] > 0 else float("nan")), None
+    return r.mean[0], r.relative_error[0], (r.variance_of_variance or [None])[0]
+
+
+def doses(results, case):
+    """A shutdown-dose case's dose at every step of :data:`D1S_STEPS`, as
+    ``{step: [mean, relative error]}``; None for any other case."""
+    if case.dose is None:
+        return None
+    mean, std = case.dose(results[case.tally])
+    return {
+        step: [m, (e / m if m > 0 else float("nan"))] for step, m, e in zip(D1S_STEPS, mean, std)
+    }
 
 
 def global_error(results, case):
@@ -63,6 +101,89 @@ def global_error(results, case):
 
 def _concrete():
     return yamc.materials.pnnl.material("Concrete, Ordinary (NBS 04)", name="concrete")
+
+
+STEEL = "SS316L(N)-IG"
+# ITER's 316L(N)-IG, weight percent: the alloying elements at the middle of
+# their specified ranges, the impurities (C, Si, P, S, B, Cu, Co, Nb, Ta, Ti)
+# at their limits, iron the balance. Cobalt is held to 0.05% because Co59(n,g)
+# makes Co60 (5.27 years, 1.17 and 1.33 MeV gammas), the impurity behind
+# most of a fusion machine's long-term shutdown dose; ordinary 316 has 0.1% to
+# 0.2%. Nb93 makes Nb94 and Ta181 makes Ta182, both long-lived gamma emitters.
+STEEL_WEIGHT_PERCENT = {
+    "C": 0.030,
+    "Mn": 1.80,
+    "Si": 0.50,
+    "P": 0.025,
+    "S": 0.010,
+    "Cr": 17.50,
+    "Ni": 12.25,
+    "Mo": 2.50,
+    "N": 0.070,
+    "B": 0.0010,
+    "Cu": 0.30,
+    "Co": 0.05,
+    "Nb": 0.10,
+    "Ta": 0.01,
+    "Ti": 0.15,
+}
+STEEL_DENSITY = 7.93  # g/cm3
+
+
+def _steel(density_factor=1.0):
+    """316L(N)-IG steel (see :data:`STEEL_WEIGHT_PERCENT`), its density scaled
+    by ``density_factor``."""
+    percent = dict(STEEL_WEIGHT_PERCENT)
+    percent["Fe"] = 100.0 - sum(percent.values())
+    return yamc.Material(
+        composition={element: w / 100.0 for element, w in percent.items()},
+        density=STEEL_DENSITY * density_factor,
+        fraction_type="mass",
+        name="steel",
+    )
+
+
+def _material(name):
+    """:data:`STEEL` or a PNNL compendium material, by name."""
+    if name == STEEL:
+        return _steel()
+    return yamc.materials.pnnl.material(name, name=name.split(",")[0].lower())
+
+
+# A shutdown-dose (D1S) case's irradiation: the source at D1S_RATE neutrons
+# per second for D1S_IRRADIATION, then cooling to each time of D1S_STEPS
+# after shutdown. Each case is judged at one of them, and every run records
+# them all. 10^6 s (11.6 days) is the time ITER quotes shutdown dose rates at.
+D1S_RATE = 1.0e14
+D1S_IRRADIATION = (2.0, "a")
+D1S_STEPS = {"1 day": (1.0, "d"), "1e6 s": (1.0e6, "s"), "1 year": (1.0, "a"), "10 years": (10.0, "a")}
+
+
+def _d1s_dose(source):
+    """The time correction of a shutdown-dose case's tally: its emitters' bins
+    to the dose at the end of every cooling step of :data:`D1S_STEPS`, as
+    arrays (mean, standard deviation)."""
+    steps = [yamc.Pulse(source=source, rate=D1S_RATE, duration=D1S_IRRADIATION)]
+    elapsed = 0.0
+    seconds = {"s": 1.0, "d": 86400.0, "a": 365.25 * 86400.0}
+    for value, unit in D1S_STEPS.values():
+        t = value * seconds[unit]
+        steps.append(yamc.Cooldown(duration=(t - elapsed, "s")))
+        elapsed = t
+    schedule = yamc.PulseSchedule(steps)
+
+    def dose(tally_result):
+        d = schedule.time_correct_tally(tally_result, steps=list(range(1, 1 + len(D1S_STEPS))))
+        return [float(_first(m)) for m in d.mean], [float(_first(e)) for e in d.std_dev]
+
+    return dose
+
+
+def _first(value):
+    """The first element of a value or nested sequence of values."""
+    while hasattr(value, "__len__"):
+        value = value[0]
+    return value
 
 
 def _slab(z0, z1):
@@ -91,6 +212,7 @@ def _shield_case(
     material=None,
     layers=None,
     second_detector=False,
+    d1s=None,
     description="",
 ):
     """A shield ``thickness`` cm thick between a point source 20 cm in front
@@ -100,19 +222,24 @@ def _shield_case(
     (parallel to it, ``OFFSET`` cm away, so no line of sight) or ``"dogleg"``
     (on axis for the first half, then ``OFFSET`` cm away).
 
-    The shield is ordinary concrete, or the PNNL ``material`` named, or (with
-    no duct) ``layers``: a list of ``(material name, thickness)`` from the
-    source side, repeated until ``thickness`` is filled. With
-    ``second_detector`` a second 20 cm cube, ``detector2``, sits behind the
-    shield at x = -30 cm, where no duct leads: two targets, one easy to reach
-    and one hard, for windows serving several tallies at once.
+    The shield is ordinary concrete, or the ``material`` named (:data:`STEEL`
+    or a PNNL compendium name), or (with no duct) ``layers``: a list of
+    ``(material name, thickness)`` from the source side, repeated until
+    ``thickness`` is filled. With ``second_detector`` a second 20 cm cube,
+    ``detector2``, sits behind the shield at x = -30 cm, where no duct leads:
+    two targets, one easy to reach and one hard, for windows serving several
+    tallies at once.
+
+    With ``d1s``, a cooling time of :data:`D1S_STEPS`, the case is a
+    shutdown dose: the source's neutrons activate the shield, and the detector
+    scores the photon dose (ICRP-116, AP) of the decay photons, binned by
+    emitter, D1S style; the case is judged on that dose time-corrected for
+    :data:`D1S_IRRADIATION` and that cooling (see :func:`detector_result`).
     """
     L = thickness
     z_lo, z_hi = -40.0, L + 40.0
     r = DUCT_RADIUS
-    concrete = (
-        _concrete() if material is None else yamc.materials.pnnl.material(material, name="shield")
-    )
+    concrete = _concrete() if material is None else _material(material)
     slabs = []
     if layers:
         built = {}
@@ -121,7 +248,7 @@ def _shield_case(
         while z < L - 1e-9:
             mat_name, dz = layers[k % len(layers)]
             if mat_name not in built:
-                built[mat_name] = yamc.materials.pnnl.material(mat_name, name=mat_name.split(",")[0].lower())
+                built[mat_name] = _material(mat_name)
             top = min(z + dz, L)
             slabs.append((z, top, built[mat_name]))
             z = top
@@ -145,6 +272,10 @@ def _shield_case(
     else:
         raise ValueError(duct)
 
+    if particle == "photon":
+        source = yamc.PhotonSource(position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([energy], [1.0]))
+    else:
+        source = yamc.NeutronSource(position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([energy], [1.0]))
     detector = _box(det_x - 10.0, det_x + 10.0, -10.0, 10.0, L + 10.0, L + 30.0)
     detector2 = _box(-40.0, -20.0, -10.0, 10.0, L + 10.0, L + 30.0) if second_detector else None
 
@@ -180,28 +311,33 @@ def _shield_case(
             det2_cell = yamc.Cell(region=detector2, name="detector2")
             cells.append(det2_cell)
         geometry = yamc.Geometry(cells)
-        tallies = [
-            yamc.Tally(scores=["flux"], cells=det_cell, particle=p, name=f"detector_{p}")
-            for p in (["neutron", "photon"] if coupled else [particle])
-        ]
+        if d1s:
+            emitters = yamc.Model(geometry=geometry, source=source).radionuclides()
+            tallies = [
+                yamc.Tally(
+                    scores=["flux"],
+                    cells=det_cell,
+                    dose_coefficients=("photon", "AP"),
+                    parent_nuclides=emitters,
+                    name="detector_photon",
+                )
+            ]
+        else:
+            tallies = [
+                yamc.Tally(scores=["flux"], cells=det_cell, particle=p, name=f"detector_{p}")
+                for p in (["neutron", "photon"] if coupled else [particle])
+            ]
         if det2_cell is not None:
             tallies.append(
                 yamc.Tally(scores=["flux"], cells=det2_cell, particle=particle, name=f"detector2_{particle}")
-            )
-        if particle == "photon":
-            source = yamc.PhotonSource(
-                position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([energy], [1.0])
-            )
-        else:
-            source = yamc.NeutronSource(
-                position=(0.0, 0.0, -20.0), energy=yamc.sources.Discrete([energy], [1.0])
             )
         return yamc.Model(
             geometry=geometry,
             source=source,
             tallies=tallies,
             variance_reduction=list(windows),
-            transport_secondary_photons=coupled,
+            transport_secondary_photons=coupled or bool(d1s),
+            use_decay_photons=bool(d1s),
             verbose=[],
         )
 
@@ -212,8 +348,9 @@ def _shield_case(
         upper_right=[HALF_WIDTH, HALF_WIDTH, z_lo + nz * voxel],
         shape=[nx, nx, nz],
     )
-    particles = ["neutron", "photon"] if coupled else [particle]
-    tally = f"detector_{'photon' if coupled else particle}"
+    photons = coupled or bool(d1s)
+    particles = ["neutron", "photon"] if photons else [particle]
+    tally = f"detector_{'photon' if photons else particle}"
     return Case(
         name=name,
         make_model=make_model,
@@ -221,7 +358,9 @@ def _shield_case(
         window_mesh=mesh,
         particles=particles,
         description=description,
-        detector_particle="photon" if coupled else particle,
+        detector_particle="photon" if photons else particle,
+        dose=_d1s_dose(source) if d1s else None,
+        dose_step=d1s,
         extra={
             "thickness": L,
             "duct": duct,
@@ -251,9 +390,10 @@ HALL_HALF_HEIGHT = 900.0  # floor and roof inner faces at -/+ this
 def _tokamak_case(name, *, density_factor=1.0, description=""):
     """Model B of issue #26: a parametric tokamak plasma source, a 2 cm steel
     first wall, 1 m of Li4SiO4 blanket and a 20 cm steel vessel following the
-    plasma's shape, an air hall, and a 3 m concrete bioshield (wall, floor and
-    roof) with a 1 m detector cube outside the wall at the midplane. Neutron
-    and photon dose (ICRP-116, AP) in the detector, from a coupled run.
+    plasma's shape (the steel :data:`STEEL`), an air hall, and a 3 m concrete
+    bioshield (wall, floor and roof) with a 1 m detector cube outside the wall
+    at the midplane. Neutron and photon dose (ICRP-116, AP) in the detector,
+    from a coupled run.
 
     ``density_factor`` scales every material's density: at 0.25 the shielding
     is shallow enough for an analog reference, which is how #26 checked the
@@ -265,8 +405,7 @@ def _tokamak_case(name, *, density_factor=1.0, description=""):
     blanket_back = yamc.OffsetSurface(plasma, 117.0)
     vessel_back = yamc.OffsetSurface(plasma, 137.0)
     f = density_factor
-    steel = yamc.materials.pnnl.material("Steel, Stainless 316", name="steel")
-    steel = yamc.materials.pnnl.material("Steel, Stainless 316", name="steel", density=steel.density * f)
+    steel = _steel(density_factor=f)
     concrete = _concrete()
     concrete = yamc.materials.pnnl.material(
         "Concrete, Ordinary (NBS 04)", name="concrete", density=concrete.density * f
@@ -378,7 +517,22 @@ def _registry():
             duct=None,
             voxel=10.0,
             coupled=True,
-            layers=[("Steel, Stainless 316", 10.0), ("Water, Liquid", 10.0)],
+            layers=[(STEEL, 10.0), ("Water, Liquid", 10.0)],
+            **n,
+        ),
+        # Shutdown dose (D1S): the decay photons of the activated shield,
+        # after two years' irradiation. Behind solid steel at 10^6 s, Co58
+        # (from Ni58(n,p)) gives a third of the dose, Co60 (from Co59(n,g),
+        # much of it in the 132 eV resonance) 28% and Mn54 (from Fe54(n,p))
+        # 23%. Behind steel and water layers at a year Co60 gives half and
+        # Mn54 most of the rest; by ten years Co60 gives it all, in both.
+        "d_steel": dict(thickness=40.0, duct=None, voxel=10.0, material=STEEL, d1s="1e6 s", **n),
+        "d_steel_water": dict(
+            thickness=40.0,
+            duct=None,
+            voxel=10.0,
+            layers=[(STEEL, 10.0), ("Water, Liquid", 10.0)],
+            d1s="1 year",
             **n,
         ),
         # Two targets: one behind the offset duct, one behind solid concrete.
