@@ -243,7 +243,7 @@ The same for yani from `docs/yani`, with `pip install -e packages/yani` and
 `mkdocs build --strict`.
 
 In CI the `docs` jobs of `ci-python.yml` build both sites from the wheels that
-run built, on every pull request and the weekly run. A release run assembles the splash
+run built, on every pull request. A release run assembles the splash
 page, both sites and both online pages (yamc-online and yani-online, from
 `online/`) into one GitHub Pages deployment once the wheels are on PyPI, so the
 published docs and pages always describe the version on PyPI. Each page pins
