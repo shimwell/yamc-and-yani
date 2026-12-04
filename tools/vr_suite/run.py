@@ -7,7 +7,8 @@
 An arm is ``analog``, or ``ww`` with the case's saved windows and their
 default checks, optionally followed by ``:option=value`` settings passed to
 the windows (for example ``ww:checks=collision`` for collision checks only, or
-``ww:checks=collision+exit,crossing_factor=10``). Each run appends one
+``ww:checks=collision+exit,crossing_factor=10``, or ``ww:interpolated=1`` for
+windows blended between voxel centres). Each run appends one
 JSON line to ``OUT/results.jsonl`` with the detector's mean, relative error,
 transport time and figure of merit per transport second, so arms compare at
 equal seeds and windows.
@@ -46,7 +47,8 @@ def generate(
     tag = "_localc" if local and coupled else "_local" if local else "_auto" if energy_bins == "auto" else ""
     case = cases.build(case_name)
     model = case.make_model([])
-    detector = [c for c in model.geometry.cells if c.name == "detector"]
+    targets = case.extra.get("target_cells", ["detector"])
+    detector = [c for c in model.geometry.cells if c.name in targets]
     (OUT / "windows").mkdir(parents=True, exist_ok=True)
     if local and coupled:
         # Both particles' windows at once, from their forward importances.
@@ -116,6 +118,8 @@ def run(
             w.checks = settings["checks"].split("+")
         if "crossing_factor" in settings:
             w.crossing_factor = float(settings["crossing_factor"])
+        if "interpolated" in settings:
+            w.interpolated = settings["interpolated"] in ("1", "true", "yes")
     model = case.make_model(windows)
     OUT.mkdir(parents=True, exist_ok=True)
     for seed in seeds:
@@ -143,6 +147,7 @@ def run(
             "fom": 1.0 / (rel**2 * secs) if rel > 0 else 0.0,
             "time_to_5pct": t["seconds"],
             "vov": (r.variance_of_variance or [None])[0],
+            "global": cases.global_error(results, case),
             "checks": r.statistical_checks if hasattr(r, "statistical_checks") else None,
             "ww": results.weight_window_stats,
             "findings": [f["code"] for f in results.diagnose()],

@@ -38,6 +38,27 @@ class Case:
     description: str
     detector_particle: str
     extra: dict = field(default_factory=dict)
+    # A mesh tally over the region a global calculation needs, scored by its
+    # global figure of merit (see ``interleave.py``); None if the case has none.
+    global_tally: str | None = None
+
+
+def global_error(results, case):
+    """For a case with a :attr:`Case.global_tally`, the mean over its bins of
+    the squared relative error, a bin without a score counting as 100%, and
+    the count of such bins: the global figure of merit of He et al. (PHYSOR
+    2020) is ``1 / (t * mean)``. ``None`` for a case without one."""
+    if case.global_tally is None:
+        return None
+    r = results[case.global_tally]
+    errors = [
+        e if (m > 0 and e == e) else 1.0 for m, e in zip(r.mean, r.relative_error)
+    ]
+    return {
+        "mean_re2": sum(e * e for e in errors) / len(errors),
+        "bins": len(errors),
+        "unscored": sum(1 for m in r.mean if not m > 0),
+    }
 
 
 def _concrete():
@@ -313,12 +334,236 @@ TOKAMAKS = {
 }
 
 
-CASES = list(_registry()) + list(TOKAMAKS)
+def _watt(a, b, low=1.0e4, high=2.0e7, n=200):
+    """A Watt fission spectrum, ``exp(-E/a) sinh(sqrt(b E))`` (``a`` in eV,
+    ``b`` per eV), as a histogram of ``n`` logarithmic bins from ``low`` to
+    ``high`` eV, each bin's probability the spectrum's integral over it."""
+    import numpy as np
+
+    edges = np.geomspace(low, high, n + 1)
+    fine = np.geomspace(low, high, 50 * n + 1)
+    pdf = np.exp(-fine / a) * np.sinh(np.sqrt(b * fine))
+    cumulative = np.concatenate([[0.0], np.cumsum(0.5 * (pdf[1:] + pdf[:-1]) * np.diff(fine))])
+    at_edges = np.interp(edges, fine, cumulative)
+    probabilities = np.diff(at_edges)
+    return yamc.sources.Histogram(edges.tolist(), (probabilities / probabilities.sum()).tolist())
+
+
+def _iron_block_case(name, *, description=""):
+    """An iron block 145 x 145 x 130 cm (the depth along z), the size of the
+    ISPRA-Fe mock-up of SINBAD, with a 40 cm radius disc of fission neutrons
+    (a U-235 Watt spectrum) against its front face, as the EURACOS II
+    converter sat. Not the benchmark: the converter, the surroundings and the
+    activation detectors are not modelled. A small detector cell sits on the
+    axis at each depth of :data:`IRON_DEPTHS`; the case's tally is the flux
+    above 1 MeV in the one at 94 cm, the depth the GWWG paper (He et al.,
+    PHYSOR 2020) reports its single-location speed-up at. ``global_flux`` is
+    the flux above 1 MeV on a 5 cm mesh over the whole block, for the global
+    figure of merit."""
+    half, depth = 72.5, 130.0
+    iron = yamc.materials.pnnl.material("Iron", name="iron")
+    world = 95.0
+    z_lo, z_hi = -20.0, 150.0
+
+    def detector_region(d):
+        return yamc.Cylinder(axis="z", x0=0.0, y0=0.0, radius=2.5).below & _slab(d - 1.0, d + 1.0)
+
+    def make_model(windows):
+        outer = (
+            yamc.Plane(axis="x", offset=-world, boundary="vacuum").above
+            & yamc.Plane(axis="x", offset=world, boundary="vacuum").below
+            & yamc.Plane(axis="y", offset=-world, boundary="vacuum").above
+            & yamc.Plane(axis="y", offset=world, boundary="vacuum").below
+            & yamc.Plane(axis="z", offset=z_lo, boundary="vacuum").above
+            & yamc.Plane(axis="z", offset=z_hi, boundary="vacuum").below
+        )
+        block = _box(-half, half, -half, half, 0.0, depth)
+        detectors = [
+            yamc.Cell(region=detector_region(d), material=iron, name=f"depth_{int(d)}")
+            for d in IRON_DEPTHS
+        ]
+        rest = block
+        for d in IRON_DEPTHS:
+            rest = rest & ~detector_region(d)
+        cells = [
+            yamc.Cell(region=rest, material=iron, name="block"),
+            *detectors,
+            yamc.Cell(region=outer & ~block, name="void"),
+        ]
+        geometry = yamc.Geometry(cells)
+        # Fast flux, above 1 MeV: what ISPRA-Fe's threshold detectors (such
+        # as S-32(n,p)) see, and what iron attenuates. Below, neutrons stream
+        # through iron's 24 keV window and the total flux at 94 cm is easy.
+        fast = [1.0e6, 2.0e7]
+        tallies = [
+            yamc.Tally(
+                scores=["flux"], cells=c, particle="neutron", energy_bins=fast, name=f"flux_{c.name}"
+            )
+            for c in detectors
+        ]
+        tallies.append(
+            yamc.Tally(
+                scores=["flux"],
+                particle="neutron",
+                mesh=yamc.RegularRectangularMesh(
+                    lower_left=[-half, -half, 0.0], upper_right=[half, half, depth], shape=[29, 29, 26]
+                ),
+                energy_bins=fast,
+                name="global_flux",
+            )
+        )
+        # A disc, as 40 rings 1 cm apart, each weighted by its radius.
+        radii = [i + 0.5 for i in range(40)]
+        source = yamc.NeutronSource(
+            position=yamc.sources.CylindricalRing(
+                radius=yamc.sources.Discrete(radii, [r / sum(radii) for r in radii]),
+                origin=[0.0, 0.0, -1.0],
+            ),
+            energy=_watt(0.988e6, 2.249e-6),
+        )
+        return yamc.Model(
+            geometry=geometry,
+            source=source,
+            tallies=tallies,
+            variance_reduction=list(windows),
+            verbose=[],
+        )
+
+    n = int(round(2 * world / 10.0))
+    nz = int(round((z_hi - z_lo) / 10.0))
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-world, -world, z_lo], upper_right=[world, world, z_hi], shape=[n, n, nz]
+    )
+    return Case(
+        name=name,
+        make_model=make_model,
+        tally="flux_depth_94",
+        window_mesh=mesh,
+        particles=["neutron"],
+        description=description,
+        detector_particle="neutron",
+        extra={"voxel": 10.0, "target_cells": ["depth_94"]},
+        global_tally="global_flux",
+    )
+
+
+IRON_DEPTHS = [14.0, 34.0, 54.0, 74.0, 94.0, 114.0]
+
+
+# The Protvino concrete labyrinth (ICSBEP ALARM-CF-AIR-LAB-001, case 5A), as
+# its horizontal midplane cross-section is published (V. Mogulian's model of
+# it, vitmog.github.io/protvino-labyrinth): a 1780 x 720 cm hall, three
+# concrete walls making a three-leg labyrinth, and two barriers in its middle
+# leg, a road plate and a polyethylene plate. Coordinates read off that figure,
+# to about 10 cm. Lengths in cm.
+LABYRINTH_WALLS = [
+    (-395.0, 485.0, 280.0, 360.0),  # top
+    (325.0, 485.0, -120.0, 280.0),  # right of the middle leg
+    (485.0, 890.0, -120.0, -35.0),  # its arm to the exit side
+    (-395.0, 165.0, 45.0, 120.0),  # between the first and second legs
+    (10.0, 165.0, -360.0, 45.0),  # left of the middle leg
+    (165.0, 890.0, -360.0, -280.0),  # floor-plan bottom of the exit leg
+]
+LABYRINTH_ROAD_PLATE = (225.0, 325.0, 65.0, 75.0)
+LABYRINTH_POLY_PLATE = (165.0, 265.0, -70.0, -60.0)
+LABYRINTH_HEIGHT = 180.0
+
+
+def _labyrinth_case(name, *, description=""):
+    """The Protvino labyrinth (see :data:`LABYRINTH_WALLS`), with assumptions
+    where the published figure says nothing: walls and plates
+    :data:`LABYRINTH_HEIGHT` cm high on a 50 cm concrete floor under a 50 cm
+    concrete roof, ordinary concrete, a road plate of concrete, the Cf-252
+    point source (Watt spectrum, a = 1.025 MeV, b = 2.926 /MeV) at the
+    figure's origin at mid-height, which the CNN paper (Miao et al., arXiv
+    2610.40457) gives as the source position, and the exit detector a 40 cm
+    air cube at the far end of the third leg. ``global_flux`` is a 20 cm mesh
+    over the hall's floor plan, the full height in each voxel."""
+    concrete = _concrete()
+    air = yamc.materials.pnnl.material("Air (dry, near sea level)", name="air")
+    poly = yamc.materials.pnnl.material("Polyethylene, Non-borated", name="polyethylene")
+    hx, hy, h = 890.0, 360.0, LABYRINTH_HEIGHT
+    z_lo, z_hi = -50.0, h + 50.0
+    detector = _box(800.0, 840.0, -220.0, -180.0, 70.0, 110.0)
+
+    def make_model(windows):
+        outer = (
+            yamc.Plane(axis="x", offset=-hx, boundary="vacuum").above
+            & yamc.Plane(axis="x", offset=hx, boundary="vacuum").below
+            & yamc.Plane(axis="y", offset=-hy, boundary="vacuum").above
+            & yamc.Plane(axis="y", offset=hy, boundary="vacuum").below
+            & yamc.Plane(axis="z", offset=z_lo, boundary="vacuum").above
+            & yamc.Plane(axis="z", offset=z_hi, boundary="vacuum").below
+        )
+        hall = outer & _slab(0.0, h)
+        walls = [_box(x0, x1, y0, y1, 0.0, h) for x0, x1, y0, y1 in LABYRINTH_WALLS]
+        road = _box(*LABYRINTH_ROAD_PLATE, 0.0, h)
+        plate = _box(*LABYRINTH_POLY_PLATE, 0.0, h)
+        solid = walls[0]
+        for w in walls[1:]:
+            solid = solid | w
+        cells = [
+            yamc.Cell(region=outer & _slab(z_lo, 0.0), material=concrete, name="floor"),
+            yamc.Cell(region=outer & _slab(h, z_hi), material=concrete, name="roof"),
+            yamc.Cell(region=hall & solid, material=concrete, name="walls"),
+            yamc.Cell(region=road, material=concrete, name="road_plate"),
+            yamc.Cell(region=plate, material=poly, name="polyethylene_plate"),
+            yamc.Cell(region=detector, material=air, name="detector"),
+            yamc.Cell(region=hall & ~solid & ~road & ~plate & ~detector, material=air, name="air"),
+        ]
+        geometry = yamc.Geometry(cells)
+        tallies = [
+            yamc.Tally(scores=["flux"], cells=cells[5], particle="neutron", name="detector_neutron"),
+            yamc.Tally(
+                scores=["flux"],
+                particle="neutron",
+                mesh=yamc.RegularRectangularMesh(
+                    lower_left=[-hx, -hy, 0.0], upper_right=[hx, hy, h], shape=[89, 36, 1]
+                ),
+                name="global_flux",
+            ),
+        ]
+        source = yamc.NeutronSource(position=(0.0, 0.0, h / 2), energy=_watt(1.025e6, 2.926e-6))
+        return yamc.Model(
+            geometry=geometry,
+            source=source,
+            tallies=tallies,
+            variance_reduction=list(windows),
+            verbose=[],
+        )
+
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-hx, -hy, z_lo], upper_right=[hx, hy, z_hi], shape=[89, 36, 14]
+    )
+    return Case(
+        name=name,
+        make_model=make_model,
+        tally="detector_neutron",
+        window_mesh=mesh,
+        particles=["neutron"],
+        description=description,
+        detector_particle="neutron",
+        extra={"voxel": 20.0},
+        global_tally="global_flux",
+    )
+
+
+BENCHMARKS = {
+    # After the deep-penetration cases of the GWWG paper (He et al., PHYSOR
+    # 2020) and the duct-streaming case of the CNN paper (Miao et al., 2026).
+    "n_iron": _iron_block_case,
+    "n_labyrinth": _labyrinth_case,
+}
+
+
+CASES = list(_registry()) + list(TOKAMAKS) + list(BENCHMARKS)
 
 
 def build(name: str) -> Case:
     """The case called ``name`` (one of :data:`CASES`)."""
     if name in TOKAMAKS:
         return _tokamak_case(name, **TOKAMAKS[name])
+    if name in BENCHMARKS:
+        return BENCHMARKS[name](name)
     spec = _registry()[name]
     return _shield_case(name, **spec)

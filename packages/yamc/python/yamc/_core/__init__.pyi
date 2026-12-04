@@ -8990,6 +8990,11 @@ class WeightWindowBounds:
             outside). A larger factor leaves small corrections to the next
             collision and stops flights only where the windows have moved
             far.
+        interpolated: Blend the window at a point between the centres of the
+            eight voxels around it (the bounds' logarithms, weighted
+            trilinearly) instead of taking the window of the voxel the point
+            is in, so windows that fall steeply from voxel to voxel fall
+            smoothly rather than in steps at the faces (default False).
     """
     @property
     def generation(self) -> typing.Optional[dict]:
@@ -9104,6 +9109,15 @@ class WeightWindowBounds:
     @crossing_factor.setter
     def crossing_factor(self, value: builtins.float) -> None: ...
     @property
+    def interpolated(self) -> builtins.bool:
+        r"""
+        Whether the window at a point is blended between the centres of the
+        eight voxels around it rather than taken from the voxel the point is
+        in (see the constructor). Settable.
+        """
+    @interpolated.setter
+    def interpolated(self, value: builtins.bool) -> None: ...
+    @property
     def mesh(self) -> RegularRectangularMesh:
         r"""
         The mesh the windows are defined on.
@@ -9114,7 +9128,7 @@ class WeightWindowBounds:
         Energy group edges in eV, or ``None`` for one group spanning all
         energies.
         """
-    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0) -> WeightWindowBounds: ...
+    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0, interpolated: builtins.bool = False) -> WeightWindowBounds: ...
     def diagnose(self) -> builtins.list[dict]:
         r"""
         Check these windows on their own, before any run: the checks of
@@ -9131,7 +9145,9 @@ class WeightWindowBounds:
         r"""
         The window a particle at ``position`` with ``energy`` gets, as
         ``(lower, upper)``, or ``None`` where it gets none: outside the mesh or
-        the energy bins, or in a voxel without a window.
+        the energy bins, or in a voxel without a window. With ``interpolated``
+        it is the window blended between the voxel centres around
+        ``position``.
         
         Args:
             position: ``(x, y, z)`` in cm.
@@ -9720,7 +9736,7 @@ def combine_results(*results: typing.Any) -> TransportResults:
         >>> combined = yamc.combine_results(r1, r2)
     """
 
-def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]]) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool]]:
+def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
     r"""
     Make per-solid tet meshes conformal with each other and with their surface.
     
@@ -9730,7 +9746,10 @@ def conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]
     surface triangles, the index in ``surface`` each came from, the solids with
     their refined surface lists and repaired tets, and
     ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-    reverted)``.
+    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
+    face), lets a flat patch of one face that a solid's tets triangulate their
+    own way take that triangulation whole; a ``surface`` index can then be
+    missing from the returned origins, its triangle gone into the patch.
     """
 
 def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001) -> dict:

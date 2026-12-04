@@ -33,6 +33,8 @@ def _arm_model(case, arm):
             w.checks = settings["checks"].split("+")
         if "crossing_factor" in settings:
             w.crossing_factor = float(settings["crossing_factor"])
+        if "interpolated" in settings:
+            w.interpolated = settings["interpolated"] in ("1", "true", "yes")
     return case.make_model(windows), bool(windows)
 
 
@@ -64,6 +66,7 @@ def main() -> None:
                 r = results[case.tally]
                 mean, rel, n = r.mean[0], r.relative_error[0], r.n_histories
                 transport = results.time_to_error(case.tally, 0.05)["seconds_per_history"] * n
+                glob = cases.global_error(results, case)
                 record = {
                     "case": name,
                     "arm": arm,
@@ -78,6 +81,10 @@ def main() -> None:
                     "fom": 1.0 / (rel**2 * cpu) if rel > 0 else 0.0,
                     "fom_wall": 1.0 / (rel**2 * transport) if rel > 0 else 0.0,
                     "vov": (r.variance_of_variance or [None])[0],
+                    # Over the case's global mesh tally, if it has one; its
+                    # figure of merit, per CPU second, is ``fomg``.
+                    "global": glob,
+                    "fomg": 1.0 / (glob["mean_re2"] * cpu) if glob else None,
                     # Every tally's first bin, for cases scoring more than
                     # one (the tokamak's neutron and photon dose).
                     "tallies": {
@@ -93,7 +100,8 @@ def main() -> None:
                     f.write(json.dumps(record, default=str) + "\n")
                 print(
                     f"{name} {arm} seed {seed}: {mean:.4e} +/- {rel:.3f}  "
-                    f"cpu {cpu:.0f} s  FOM/cpu-s {record['fom']:.3g}",
+                    f"cpu {cpu:.0f} s  FOM/cpu-s {record['fom']:.3g}"
+                    + (f"  global FOM/cpu-s {record['fomg']:.3g}" if glob else ""),
                     flush=True,
                 )
 

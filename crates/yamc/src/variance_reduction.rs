@@ -212,6 +212,14 @@ pub struct WeightWindowBounds {
     /// [`DEFAULT_CROSSING_FACTOR`].
     #[serde(default = "default_crossing_factor")]
     pub crossing_factor: f64,
+    /// Whether the window at a point is blended between voxel centres
+    /// rather than taken from the voxel the point is in: the logarithms of
+    /// the bounds of the eight voxels whose centres surround the point,
+    /// weighted trilinearly (see [`Self::bounds_near`]). Windows that fall
+    /// steeply from voxel to voxel then fall smoothly instead of in steps at
+    /// the faces. Default false.
+    #[serde(default)]
+    pub interpolated: bool,
 }
 
 /// The default [`WeightWindowBounds::crossing_factor`]. Over the benchmark
@@ -314,12 +322,13 @@ impl WeightWindowBounds {
         self.checks.is_none_or(|c| c.collision)
     }
 
-    /// Whether a crossing check of `bin`'s window would act on `weight`: the
-    /// weight is more than [`Self::crossing_factor`] outside the window, or
-    /// below the weight floor. False for a bin without a window.
+    /// Whether a crossing check of `bin`'s window at `position` (see
+    /// [`Self::bounds_near`]) would act on `weight`: the weight is more than
+    /// [`Self::crossing_factor`] outside the window, or below the weight
+    /// floor. False for a bin without a window.
     #[inline]
-    pub fn crossing_acts(&self, bin: usize, weight: f64) -> bool {
-        match self.bounds_at(bin) {
+    pub fn crossing_acts(&self, bin: usize, position: [f64; 3], weight: f64) -> bool {
+        match self.bounds_near(bin, position) {
             Some((lower, upper)) => {
                 let f = self.crossing_factor;
                 weight > upper * f || weight <= lower / f || weight < self.weight_floor
@@ -349,8 +358,12 @@ impl WeightWindowBounds {
         }
         let mut found = None;
         self.walk_faces(position, direction, energy, max_distance, |face| {
-            let exit_acts = c.exit && face.left.is_some_and(|b| self.crossing_acts(b, weight));
-            let entry_acts = c.entry && face.entered.is_some_and(|b| self.crossing_acts(b, weight));
+            let at = [0, 1, 2].map(|i| position[i] + direction[i] * face.distance);
+            let exit_acts = c.exit && face.left.is_some_and(|b| self.crossing_acts(b, at, weight));
+            let entry_acts = c.entry
+                && face
+                    .entered
+                    .is_some_and(|b| self.crossing_acts(b, at, weight));
             if exit_acts || entry_acts {
                 found = Some(face);
                 false
@@ -527,7 +540,7 @@ impl WeightWindowBounds {
     /// `energy`, or `None` when there is no window (outside the mesh,
     /// outside the energy binning, or a sentinel voxel).
     pub fn window(&self, position: [f64; 3], energy: f64) -> Option<(f64, f64)> {
-        self.bounds_at(self.locate(position, energy)?)
+        self.bounds_near(self.locate(position, energy)?, position)
     }
 
     /// The flat bin (`group * num_voxels + voxel`) a particle at `position`
@@ -547,6 +560,77 @@ impl WeightWindowBounds {
             return None;
         }
         Some((lower, self.upper_bounds[bin]))
+    }
+
+    /// The window a particle at `position`, in flat bin `bin` (as
+    /// [`Self::locate`] gives it), is checked against: `bin`'s own bounds,
+    /// or with [`Self::interpolated`] the bounds blended between the centres
+    /// of the eight voxels around `position`, in the same energy group. Each
+    /// bound's logarithm is weighted trilinearly by how near `position` is
+    /// to each centre, so windows falling by a constant factor per voxel
+    /// fall smoothly. A neighbour without a window drops out of the blend
+    /// (the others' weights rescaled); beyond the outermost centres along an
+    /// axis the window stays that of the outermost voxel. `None` when `bin`
+    /// has no window.
+    #[inline]
+    pub fn bounds_near(&self, bin: usize, position: [f64; 3]) -> Option<(f64, f64)> {
+        let own = self.bounds_at(bin)?;
+        if !self.interpolated || own.0 <= 0.0 {
+            return Some(own);
+        }
+        let nv = self.num_voxels();
+        let base = bin - bin % nv;
+        let shape = self.mesh.shape();
+        let ll = self.mesh.lower_left();
+        let width = self.mesh.width();
+        // Per axis, the lower of the two voxel centres around the position
+        // and how far toward the upper one it is (0 at or beyond the ends).
+        let mut lo = [0usize; 3];
+        let mut t = [0.0f64; 3];
+        for a in 0..3 {
+            let u = (position[a] - ll[a]) / width[a] - 0.5;
+            if u.is_nan() || u <= 0.0 || shape[a] < 2 {
+                continue;
+            }
+            let k = u.floor();
+            if k as usize >= shape[a] - 1 {
+                lo[a] = shape[a] - 1;
+            } else {
+                lo[a] = k as usize;
+                t[a] = u - k;
+            }
+        }
+        let (mut sum_lower, mut sum_upper, mut sum_weight) = (0.0, 0.0, 0.0);
+        for corner in 0..8usize {
+            let mut idx = lo;
+            let mut weight = 1.0;
+            for a in 0..3 {
+                if (corner >> a) & 1 == 1 {
+                    weight *= t[a];
+                    idx[a] += 1;
+                } else {
+                    weight *= 1.0 - t[a];
+                }
+            }
+            if weight <= 0.0 {
+                continue;
+            }
+            let b = base + (idx[2] * shape[1] + idx[1]) * shape[0] + idx[0];
+            if let Some((lower, upper)) = self.bounds_at(b)
+                && lower > 0.0
+            {
+                sum_lower += weight * lower.ln();
+                sum_upper += weight * upper.ln();
+                sum_weight += weight;
+            }
+        }
+        if sum_weight <= 0.0 {
+            return Some(own);
+        }
+        Some((
+            (sum_lower / sum_weight).exp(),
+            (sum_upper / sum_weight).exp(),
+        ))
     }
 
     /// Scale every window by one factor so the source particles among
@@ -571,7 +655,7 @@ impl WeightWindowBounds {
         {
             let Some((lower, _)) = self
                 .locate(b.position, b.energy)
-                .and_then(|i| self.bounds_at(i))
+                .and_then(|i| self.bounds_near(i, b.position))
             else {
                 continue;
             };
@@ -1201,6 +1285,7 @@ impl WeightWindowGeneratorDeGVR {
             weight_floor: self.weight_floor,
             checks: None,
             crossing_factor: DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
         }
     }
 
@@ -1530,6 +1615,8 @@ struct SavedWindows {
     checks: Option<WindowChecks>,
     #[serde(default = "default_crossing_factor")]
     crossing_factor: f64,
+    #[serde(default)]
+    interpolated: bool,
 }
 
 #[cfg(feature = "arrow")]
@@ -1550,6 +1637,7 @@ impl WeightWindowBounds {
             generation: generation.cloned(),
             checks: self.checks,
             crossing_factor: self.crossing_factor,
+            interpolated: self.interpolated,
         };
         let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
         // The generation's per-bin window errors for these windows, as a
@@ -1631,6 +1719,7 @@ impl WeightWindowBounds {
             weight_floor: saved.weight_floor,
             checks: saved.checks,
             crossing_factor: saved.crossing_factor,
+            interpolated: saved.interpolated,
         };
         windows.validate()?;
         let mut generation = saved.generation;
@@ -1666,6 +1755,7 @@ mod tests {
             weight_floor: 1e-38,
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
         }
     }
 
@@ -1971,7 +2061,43 @@ mod tests {
             weight_floor: 1e-38,
             checks: Some(checks),
             crossing_factor,
+            interpolated: false,
         }
+    }
+
+    #[test]
+    fn interpolated_windows_blend_between_voxel_centres() {
+        use super::WindowChecks;
+        let mut w = falling_row(WindowChecks::COLLISIONS, 3.0);
+        let lower_at = |w: &WeightWindowBounds, x: f64| {
+            let p = [x, 0.5, 0.5];
+            w.bounds_near(w.locate(p, 1.0).unwrap(), p).unwrap().0
+        };
+        // Without interpolation, a voxel's window holds to its faces.
+        assert_eq!(lower_at(&w, 1.9), 0.05);
+        w.interpolated = true;
+        let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-12;
+        // At a centre, the voxel's own window; halfway between two centres
+        // (on the face), their geometric mean; a constant factor per voxel
+        // gives a constant factor per unit length.
+        assert!(close(lower_at(&w, 1.5), 0.05));
+        assert!(close(lower_at(&w, 2.0), (0.05f64 * 0.005).sqrt()));
+        assert!(close(lower_at(&w, 1.75), 0.05 * 10f64.powf(-0.25)));
+        // Beyond the outermost centres, the outermost window.
+        assert!(close(lower_at(&w, 0.2), 0.5));
+        assert!(close(lower_at(&w, 3.9), 0.0005));
+        // The upper bound blends the same way.
+        let p = [2.0, 0.5, 0.5];
+        let (lower, upper) = w.bounds_near(w.locate(p, 1.0).unwrap(), p).unwrap();
+        assert!(close(upper / lower, 5.0));
+        // A neighbour without a window drops out of the blend.
+        w.lower_bounds[2] = -1.0;
+        assert!(close(lower_at(&w, 1.8), 0.05));
+        // Both sides of a face see one window, so a crossing check there sees
+        // no step to act on.
+        w.lower_bounds[2] = 0.005;
+        let face = [3.0, 0.5, 0.5];
+        assert_eq!(w.bounds_near(2, face), w.bounds_near(3, face));
     }
 
     #[test]

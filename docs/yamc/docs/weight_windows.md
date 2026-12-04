@@ -566,6 +566,52 @@ breaks even and 10 gains 1.2x there. Compare ``results.time_to_error`` with
 ``checks=["collision"]`` or a larger ``crossing_factor`` on a short run where
 that matters.
 
+### Between voxel centres
+
+A window is constant over its voxel, so windows that fall steeply fall in
+steps at the voxel faces: a particle colliding just short of a face is checked
+against the window of the voxel it is in, however far the next one sits below.
+``interpolated=True`` blends the window at a point between the centres of the
+eight voxels around it instead (the logarithms of the bounds, weighted
+trilinearly by nearness), so windows falling by a constant factor per voxel
+fall by a constant factor per centimetre:
+
+<!-- doctest: skip -->
+```python
+windows.interpolated = True
+print(windows.window((x, y, z), energy))  # the blended window at that point
+```
+
+A neighbour without a window drops out of the blend, and beyond the outermost
+voxel centres the window is the outermost voxel's. Crossing checks see the
+blended window at the face, the same from both sides.
+
+Over the benchmark suite in ``tools/vr_suite`` (the same DeGVR windows with
+the default checks, blended or not, four seeds each, figures of merit per CPU
+second), blending gains most where windows fall steeply across coarse voxels
+and costs a little in ducts:
+
+| Case | Figure of merit, blended / not | Mean against the analog reference, not blended | blended |
+|---|---|---|---|
+| neutron shield, 40 cm voxels | 1.20x | +1% | +1% |
+| neutron shield, 20 cm voxels | 0.97x | +2% | +2% |
+| neutron shield, 10 cm voxels | 1.11x | +8% (1.0 sigma) | +5% (0.8 sigma) |
+| photon shield | 1.24x | -33% (2.5 sigma) | -15% (0.6 sigma) |
+| photon offset duct | 1.01x | -31% (2.4 sigma) | +5% (0.2 sigma) |
+| photon dogleg | 1.02x | 0% | +6% (0.5 sigma) |
+| neutron offset duct | 1.01x | -12% (1.3 sigma) | -8% (0.8 sigma) |
+| neutron dogleg | 0.89x | +1% | +2% |
+| neutron straight duct | 0.86x | -2% | -2% |
+| coupled offset duct (photons) | 0.96x | +15% (0.4 sigma) | +10% (0.3 sigma) |
+
+The geometric mean is 1.02x, but the photon rows say more than the figures of
+merit: there the windows taken voxel by voxel under-sampled the detector,
+reading about a third low with errors too small to show it, and blended they
+did not. Photons fly furthest between checks, so a step in the windows they
+cross unchecked costs them most. Turn it on for photon windows, and for
+neutron windows on coarse meshes.
+
+
 A run with ``weight_window_maps=True`` counts, per voxel,
 ``unchecked_heavy_crossings``: faces a particle crossed more than
 ``max_split`` times above the window with no check there (checks at
