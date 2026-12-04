@@ -2100,6 +2100,41 @@ impl Model {
         })
     }
 
+    /// The particles generation makes windows for when a generator names
+    /// none: those the sources emit, and photons too when the model
+    /// transports secondary photons and a tally scores them (a tally with a
+    /// photon filter, or with no particle filter at all), neutrons first.
+    pub fn default_window_particles(&self) -> Vec<yamc_particle::ParticleType> {
+        use yamc_particle::ParticleType;
+        use yamc_tallies::filter::Filter;
+        let mut out: Vec<ParticleType> = Vec::new();
+        for s in &self.sources {
+            let p = s.particle_type();
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        if out.is_empty() {
+            out.push(ParticleType::Neutron);
+        }
+        if self.transport_secondary_photons && !out.contains(&ParticleType::Photon) {
+            let scores_photons = self.tallies.iter().any(|t| {
+                t.filters.iter().all(|f| match f {
+                    Filter::ParticleType(p) => p.particle_type == ParticleType::Photon,
+                    _ => true,
+                })
+            });
+            if scores_photons {
+                out.push(ParticleType::Photon);
+            }
+        }
+        out.sort_by_key(|p| match p {
+            ParticleType::Neutron => 0,
+            ParticleType::Photon => 1,
+        });
+        out
+    }
+
     /// The window mesh generation uses when a generator gives none: the
     /// geometry's bounding box in voxels about one mean free path wide, at
     /// the source energy, in its most attenuating material.
