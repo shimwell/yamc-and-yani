@@ -348,9 +348,13 @@ is more important than the shield around it), so troughs get more room. A
 window a thousand times (``max_split`` cubed) below them is a flux-based
 window where a single light particle crossed during generation, and a
 particle entering it splits until its history's copy budget is spent. Behind
-a 40 cm steel slab the two limits made the automatic windows for the one-day
-shutdown dose 10x better (from a quarter of analog's figure of merit to 2.5
-times it), and they are neutral on the suite's shields and ducts.
+a 40 cm steel slab the two limits took the automatic windows for the one-day
+shutdown dose from a quarter of analog's figure of merit to 2.1 to 4.7 times
+it on five generations of six, and they are neutral on the suite's shields
+and ducts. That case's decay-photon windows, only a few percent of which rest
+on an importance, can still lose to analog: its neutron windows alone, with
+the decay photons transported without windows, gave 2x to 3x analog on every
+generation.
 
 The pass runs under windows of the importance's groups, not one group's, so
 that each group reaches as deep as its own flux. In an iron shield, windows of
