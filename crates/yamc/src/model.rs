@@ -2148,10 +2148,15 @@ impl Model {
     /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and
     /// [`DEFAULT_WINDOW_MESH_MAX_VOXELS`] by coarsening or refining every
     /// axis alike; each axis then has a whole number of voxels, so they are
-    /// cubes only to within that rounding. The mean free path is the largest
-    /// macroscopic total cross section of any material in the geometry at
-    /// the representative source energy, for each particle generated (photons
-    /// at the generator's photon energy, or a typical secondary photon's).
+    /// cubes only to within that rounding. The mean free path is the source
+    /// particle's, from the largest macroscopic total cross section of any
+    /// material in the geometry at the representative source energy (for a
+    /// photon source, the generator's photon energy when it sets one). It is
+    /// the source particle's even when photons made in the run are generated
+    /// too: they are made where the neutrons go, so their flux falls with the
+    /// neutrons', and voxels a photon mean free path wide (2 cm in steel,
+    /// against 5 cm for 14 MeV neutrons) left a coupled generation's passes
+    /// splitting at every face and its windows unconverged.
     pub fn default_window_mesh(
         &self,
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
@@ -2174,30 +2179,22 @@ impl Model {
         probe.transport_secondary_photons = wants_photon;
         probe.variance_reduction = Vec::new();
         probe.prepare_transport_data(&[1], false, false)?;
+        let photon = src_ptype == ParticleType::Photon;
+        let energy = if photon {
+            generator.photon_energy.unwrap_or(src_e)
+        } else {
+            src_e
+        };
         let mut sigma_max = 0.0_f64;
-        for &particle in &generator.particles {
-            let photon = particle == ParticleType::Photon;
-            let energy = if photon {
-                generator
-                    .photon_energy
-                    .unwrap_or(if src_ptype == ParticleType::Photon {
-                        src_e
-                    } else {
-                        crate::variance_reduction::DEGVR_PHOTON_REP_ENERGY_EV
-                    })
-            } else {
-                src_e
-            };
-            for cell in probe.geometry.cells() {
-                if let Some(m) = probe.geometry.material_for(cell) {
-                    let sigma = if photon {
-                        m.calculate_photon_xs(energy).total
-                    } else {
-                        m.lookup_xs_by_mt(1, energy)
-                    };
-                    if sigma.is_finite() {
-                        sigma_max = sigma_max.max(sigma);
-                    }
+        for cell in probe.geometry.cells() {
+            if let Some(m) = probe.geometry.material_for(cell) {
+                let sigma = if photon {
+                    m.calculate_photon_xs(energy).total
+                } else {
+                    m.lookup_xs_by_mt(1, energy)
+                };
+                if sigma.is_finite() {
+                    sigma_max = sigma_max.max(sigma);
                 }
             }
         }

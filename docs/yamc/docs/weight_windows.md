@@ -91,7 +91,7 @@ analog = model.simulate_transport(total_particles=10_000_000_000,
 
 | parameter | default | meaning |
 |---|---|---|
-| ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one from the model: the geometry's bounding box, in voxels about one mean free path wide at the source energy in its most attenuating material (about 10 cm for 14 MeV neutrons in concrete), with 1,000 to 250,000 voxels |
+| ``mesh`` | ``None`` | the regular mesh the windows are defined on; ``None`` chooses one from the model: the geometry's bounding box, in voxels about one mean free path of the source particle wide at the source energy in its most attenuating material (about 10 cm for 14 MeV neutrons in concrete), with 1,000 to 250,000 voxels; photons made in the run follow the neutrons that make them, so a coupled generation's voxels are the neutrons' |
 | ``particle`` | ``None`` | particle type the windows act on, or a list for a coupled generation; ``None`` chooses from the model: the sources' particles, and photons too when the model transports secondary photons and a tally scores them (one window comes back for one particle, a list for both) |
 | ``energy_bins`` | ``None`` | energy group edges (eV); ``None`` is a single group; ``"auto"`` chooses the groups during generation (below) |
 | ``density_reduction`` | ``None`` (auto) | reduced-density factor ``N`` for the extrapolation; ``None`` computes it from a particle-free optical-depth ray-trace (source to deepest voxel), ``N = max(5, tau / 7)`` (continuous). Pass a float (``>= 2``) to override. |
