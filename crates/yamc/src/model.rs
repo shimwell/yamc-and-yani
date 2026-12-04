@@ -1419,7 +1419,8 @@ impl Model {
     /// tallies' energy edges, merged from the lowest energy up while the
     /// windows of the merged groups agree within `ratio` wherever their
     /// importance is known. Bins entered fewer than
-    /// [`IMPORTANCE_MIN_ENTRIES`] times keep their `grouped` window. All
+    /// [`IMPORTANCE_MIN_ENTRIES`] times keep their `grouped` window, but no
+    /// lower than the lowest window an importance set in their group. All
     /// particles' windows share one scale, matched to `grouped` where the
     /// importance is known and then to the source. The passes run at most
     /// `cap` seconds in all. Returns the windows, their source scale, the
@@ -1679,6 +1680,7 @@ impl Model {
 
         let mut out = Vec::with_capacity(particles.len());
         let mut known_share = Vec::with_capacity(particles.len());
+        let mut unresolved_raised = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let (field, offset) = bins
                 .field(particle)
@@ -1734,6 +1736,7 @@ impl Model {
                 out
             });
             let mut lower = vec![-1.0; merged.len() * nv];
+            let mut resolved = vec![false; merged.len() * nv];
             let (mut from_importance, mut windowed) = (0usize, 0usize);
             for (m, &(a, z)) in merged.iter().enumerate() {
                 for v in 0..nv {
@@ -1743,11 +1746,13 @@ impl Model {
                         windowed += 1;
                         if known(combined(&fine)) {
                             from_importance += 1;
+                            resolved[m * nv + v] = true;
                         }
                     }
                     lower[m * nv + v] = l;
                 }
             }
+            unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
             known_share.push(if windowed > 0 {
                 from_importance as f64 / windowed as f64
             } else {
@@ -1800,6 +1805,7 @@ impl Model {
             known_share,
             peaks_lowered,
             troughs_raised,
+            unresolved_raised,
         })
     }
 
@@ -2489,6 +2495,7 @@ impl Model {
         let mut importance_known_share = Vec::new();
         let mut importance_peaks_lowered = Vec::new();
         let mut importance_troughs_raised = Vec::new();
+        let mut importance_unresolved_raised = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
             // is estimated in: every group's bins need about the statistics
@@ -2520,6 +2527,7 @@ impl Model {
                 known_share,
                 peaks_lowered,
                 troughs_raised,
+                unresolved_raised,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -2534,6 +2542,7 @@ impl Model {
             importance_known_share = known_share;
             importance_peaks_lowered = peaks_lowered;
             importance_troughs_raised = troughs_raised;
+            importance_unresolved_raised = unresolved_raised;
             window_relative_error = imp_windows
                 .iter()
                 .map(|w| vec![f64::NAN; w.lower_bounds.len()])
@@ -2553,6 +2562,7 @@ impl Model {
             importance_known_share,
             importance_peaks_lowered,
             importance_troughs_raised,
+            importance_unresolved_raised,
             fine_energy_bins: if flux_groups_chosen {
                 fine.into_iter().map(|f| f.energy_bins).collect()
             } else if generator.auto_energy_groups {
@@ -2782,6 +2792,7 @@ impl Model {
             importance_known_share: Vec::new(),
             importance_peaks_lowered: Vec::new(),
             importance_troughs_raised: Vec::new(),
+            importance_unresolved_raised: Vec::new(),
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             local: Some(LocalGeneration {
@@ -2976,6 +2987,7 @@ impl Model {
             importance_known_share: Vec::new(),
             importance_peaks_lowered: Vec::new(),
             importance_troughs_raised: Vec::new(),
+            importance_unresolved_raised: Vec::new(),
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
@@ -6267,6 +6279,11 @@ pub struct DeGVRReport {
     /// neighbours. Empty without an importance pass.
     #[serde(default)]
     pub importance_troughs_raised: Vec<usize>,
+    /// Per particle, how many windows of bins without an importance were
+    /// raised to the lowest window an importance set in their energy group.
+    /// Empty without an importance pass.
+    #[serde(default)]
+    pub importance_unresolved_raised: Vec<usize>,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
@@ -6329,6 +6346,40 @@ const IMPORTANCE_MIN_SCORED: u64 = 10;
 /// 1/sqrt(30) their importances are good to 20%, inside the window ratio.
 const IMPORTANCE_MERGE_MIN_SCORED: u64 = 30;
 
+/// Raise every window of a bin without an importance (`resolved` false) to
+/// the lowest window of a bin with one in the same energy group, where it is
+/// below that; `lower` holds groups of `nv` bins each, negative for bins
+/// without a window. Returns how many were raised.
+///
+/// A bin the importance pass did not resolve keeps its flux-based window,
+/// and where the generation crossed it with a few light particles that
+/// window can sit orders of magnitude below its neighbours (1e-8 behind a
+/// shield whose measured windows are 1e-6, or 1e-39 for decay photons). A
+/// particle straying into it splits until its history's budget is spent,
+/// and the copies carry on together. No window the pass could not measure
+/// asks for more splitting than the most important bin it did measure.
+fn raise_unresolved_windows(lower: &mut [f64], resolved: &[bool], nv: usize) -> usize {
+    let mut raised = 0;
+    for (group, known) in lower.chunks_mut(nv).zip(resolved.chunks(nv)) {
+        let floor = group
+            .iter()
+            .zip(known)
+            .filter(|&(&l, &k)| k && l > 0.0)
+            .map(|(&l, _)| l)
+            .fold(f64::INFINITY, f64::min);
+        if !floor.is_finite() {
+            continue;
+        }
+        for (l, &k) in group.iter_mut().zip(known) {
+            if !k && *l > 0.0 && *l < floor {
+                *l = floor;
+                raised += 1;
+            }
+        }
+    }
+    raised
+}
+
 /// What `Model::importance_windows` made: each particle's windows, the
 /// factor they were scaled to the source by, the importance pass, and the
 /// names of the tallies it credited (empty when it credited the flux).
@@ -6346,6 +6397,9 @@ struct ImportanceWindows {
     /// isolated troughs (see `WeightWindowBounds::clamp_isolated_windows`).
     peaks_lowered: Vec<usize>,
     troughs_raised: Vec<usize>,
+    /// Per particle, the flux-based windows raised to the lowest window an
+    /// importance set in their group (see `raise_unresolved_windows`).
+    unresolved_raised: Vec<usize>,
 }
 
 /// The share of an importance pass's budget spent first measuring the mean of
@@ -6512,6 +6566,24 @@ fn convergence_eta(
 mod tests {
     use super::*;
     use crate::geometry::cell::Cell;
+
+    #[test]
+    fn unresolved_windows_rise_to_the_lowest_resolved_one_of_their_group() {
+        // Two groups of four bins; the last bin has no window.
+        let mut lower = vec![
+            1e-2, 1e-3, 1e-8, -1.0, // resolved, resolved, not, no window
+            5.0, 1e-9, 2.0, 0.5, // not, not, resolved, resolved
+        ];
+        let resolved = [true, true, false, false, false, false, true, true];
+        assert_eq!(raise_unresolved_windows(&mut lower, &resolved, 4), 2);
+        assert_eq!(&lower[..4], &[1e-2, 1e-3, 1e-3, -1.0]);
+        // Above the floor stays; below rises to the group's own floor.
+        assert_eq!(&lower[4..], &[5.0, 0.5, 2.0, 0.5]);
+        // A group with nothing resolved is left alone.
+        let mut lone = vec![1e-9, 1.0];
+        assert_eq!(raise_unresolved_windows(&mut lone, &[false, false], 2), 0);
+        assert_eq!(lone, vec![1e-9, 1.0]);
+    }
 
     #[test]
     fn format_secs_picks_a_sensible_unit() {

@@ -321,11 +321,16 @@ credited to the bins on the scoring track's ledger:
 
 A bin's importance is the score credited to it over the weight that entered
 it, the score a particle there goes on to make, and its window is the
-inverse. Bins entered fewer than 20 times keep their flux-based window. With
-``energy_bins="auto"`` the importance is estimated in a coarse set of groups
-(about one per decade or two) with the tallies' energy edges, and adjacent
-groups are merged while their windows agree within ``ratio``; with given
-``energy_bins``, in those. A coupled generation credits both particles, so a
+inverse. Bins entered fewer than 20 times keep their flux-based window, but
+no lower than the lowest window an importance set in their energy group: a
+bin the generation crossed with a few light particles can have a flux-based
+window orders of magnitude below its neighbours, and would split a particle
+straying into it as if it were the most important place in the model.
+``generation["importance"]["unresolved_raised"]`` counts the windows raised.
+With ``energy_bins="auto"`` the importance is estimated in a coarse set of
+groups (about one per decade or two) with the tallies' energy edges, and
+adjacent groups are merged while their windows agree within ``ratio``; with
+given ``energy_bins``, in those. A coupled generation credits both particles, so a
 neutron's importance counts the photons it will make, and both particles'
 windows share one scale. The extra pass runs at most as long as the two
 before it took, for each energy group.
