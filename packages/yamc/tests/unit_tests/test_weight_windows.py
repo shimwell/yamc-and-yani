@@ -1153,7 +1153,9 @@ def test_auto_energy_bins_keep_the_tallies_energy_edges(importance):
     threshold falls far faster than the total, and windows that lump it with
     slower neutrons never send it deep. 2.5 MeV is no edge of the groups the
     generation starts from; it is kept through the merging."""
-    fast = lambda cell: yamc.Tally(scores=["flux"], cells=cell, energy_bins=[1e-5, 2.5e6, 2e7], name="fast")
+    def fast(cell):
+        return yamc.Tally(scores=["flux"], cells=cell, energy_bins=[1e-5, 2.5e6, 2e7], name="fast")
+
     model, gen = _polyethylene_block(tallies=[fast], energy_bins="auto", importance=importance)
     windows = model.generate_weight_windows(gen, total_particles=4_000, seed=1)
     assert windows.energy_bins is not None
