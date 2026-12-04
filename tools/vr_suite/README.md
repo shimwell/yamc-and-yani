@@ -54,3 +54,17 @@ Both also have a mesh tally, `global_flux`, and every run of them records the
 global figure of merit of He et al., `fomg`: one over the CPU seconds times the
 mean over the mesh's bins of the squared relative error, a bin without a score
 counting as 100%.
+
+Four cases widen the materials and targets:
+
+- `n_water`: 14.1 MeV neutrons through 100 cm of water, where they thermalise.
+- `g_tungsten`: 1.25 MeV photons through 10 cm of tungsten, high-Z, where
+  photons attenuate fast.
+- `c_steel_water`: a coupled run through 80 cm of alternating 10 cm layers of
+  316 stainless steel and water, a fusion-like shield, with the neutron and
+  photon flux behind it.
+- `n_two_detectors`: the neutron offset duct with a second detector behind
+  solid concrete, 50 cm from the duct's exit: windows for two targets at once,
+  one easy and one hard. Runs record every detector's figure of merit under
+  `fom_tallies`, so windows for several targets can be judged by the one they
+  serve worst.
