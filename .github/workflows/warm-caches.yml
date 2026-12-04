@@ -14,10 +14,13 @@ on:
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
   workflow_dispatch:
 
-# Only the newest main is worth a cache.
+# A run is never cancelled for a newer push: merges land every 20 minutes or so
+# and a cold build takes longer, so cancelling would mean no run ever finished
+# and saved a cache. One run at a time; GitHub keeps only the newest waiting
+# push queued behind it, so a burst of merges costs at most two runs.
 concurrency:
   group: ${{ github.workflow }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
