@@ -264,8 +264,16 @@ pub fn check_windows(windows: &[&WeightWindowBounds], births: &[Particle]) -> Ve
 
 /// Neighbouring voxels of one group whose windows differ by more than
 /// `max_split`. A particle crossing into the lower one arrives more than
-/// `max_split` times too heavy, more than one split can correct, and between
-/// collisions nothing checks it at all.
+/// `max_split` times too heavy, more than one split can correct.
+///
+/// Always [`Severity::Info`]: generated windows nearly always have such
+/// steps (every one of 229 runs over eleven suite cases did, 4% to 14% of
+/// neighbouring pairs, up to 1e20-fold), and removing them did not make the
+/// runs more efficient. Lowering every window to within `max_split` of its
+/// neighbours left the figures of merit within noise on the offset duct and
+/// cost a labyrinth seed 30-fold; clamping only isolated spikes changed the
+/// iron and the labyrinth by under a fifth. Whether steps cost a run shows in
+/// the run: `splits_capped`, `arrive_too_heavy` and `tally_undersampled`.
 fn steep_neighbours(ww: &WeightWindowBounds) -> Option<Finding> {
     let [nx, ny, nz] = ww.mesh.shape();
     let nv = nx * ny * nz;
@@ -311,14 +319,9 @@ fn steep_neighbours(ww: &WeightWindowBounds) -> Option<Finding> {
         return None;
     }
     let share = steep.len() as f64 / pairs.max(1) as f64;
-    let severity = if share > 0.01 {
-        Severity::Warning
-    } else {
-        Severity::Info
-    };
     let k = kind(ww.particle);
     Some(
-        Finding::new("steep_neighbours", severity, Some(ww.particle))
+        Finding::new("steep_neighbours", Severity::Info, Some(ww.particle))
             .message(format!(
                 "{} pairs of neighbouring {k} window voxels ({:.1}% of pairs) differ by more \
                  than max_split={}, up to {worst:.3e}-fold: a particle crossing into the lower \
@@ -328,8 +331,10 @@ fn steep_neighbours(ww: &WeightWindowBounds) -> Option<Finding> {
                 ww.max_split
             ))
             .suggest(
-                "Use a finer window mesh where the windows fall steeply, or a coarser one \
-                 overall if the steps are noise from a short generation.",
+                "Usually nothing: generated windows nearly always have such steps, and \
+                 smoothing them did not make runs more efficient. If the run reports \
+                 splits_capped, arrive_too_heavy or tally_undersampled where they are, use a \
+                 finer window mesh there.",
             )
             .value("pairs", steep.len() as f64)
             .value("share", share)
@@ -1034,7 +1039,7 @@ mod tests {
         assert_eq!(codes(&f), ["steep_neighbours"]);
         assert_eq!(f[0].bins, [2]);
         assert!((f[0].values["worst_ratio"] - 500.0).abs() < 1e-9);
-        assert_eq!(f[0].severity, Severity::Warning);
+        assert_eq!(f[0].severity, Severity::Info);
     }
 
     #[test]
