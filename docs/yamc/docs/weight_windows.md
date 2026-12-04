@@ -76,7 +76,12 @@ results = prod.simulate_transport(total_particles=2_000_000)
 ```
 
 Each pass stops at the first of three conditions: the window mesh converged
-(``relative_error``, default 0.1), ``total_particles`` or ``max_runtime``. The
+(``relative_error``, default 0.1), ``total_particles`` (histories per pass)
+or its share of ``max_runtime``. ``max_runtime`` is a budget for the whole
+generation, not for each pass: the passes share it in the proportions they
+take when nothing binds (with windows from importances, the importance pass
+takes as long as the two before it for each of its energy groups), and the
+time a pass leaves by converging early goes to the passes after it. The
 mesh counts as converged once 95% of the voxels that have scored, in every
 energy group and particle field, have a relative error at or below
 ``relative_error``. A voxel reached for the first time has an error near 1, so

@@ -7,6 +7,7 @@ relative error in the deep, low-flux region where splitting helps.
 import math
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -713,7 +714,7 @@ def test_generate_weight_windows_requires_stop_condition():
     # Each generation pass needs a stop condition; convergence turned off and
     # neither total_particles nor max_runtime -> rejected before any transport.
     model, gen = _degvr_rod_model()
-    with pytest.raises(ValueError, match="per-pass stop condition"):
+    with pytest.raises(ValueError, match="needs a stop condition"):
         model.generate_weight_windows(gen, relative_error=None)
 
 
@@ -879,14 +880,29 @@ def test_generate_weight_windows_zero_particles_raises():
 
 
 def test_generate_weight_windows_time_bounded():
-    # total_particles=None + a per-pass wall-time budget (tuple form): each
-    # DeGVR pass runs to time, and valid windows come back. This is the path
-    # for timing weight-window generation against an equally time-bounded
-    # analog run.
+    # total_particles=None + a wall-time budget (tuple form): the DeGVR passes
+    # share it, and valid windows come back. This is the path for timing
+    # weight-window generation against an equally time-bounded analog run.
     model, gen = _degvr_rod_model()
     wwb = model.generate_weight_windows(gen, max_runtime=(1, "s"), seed=1)
     assert len(wwb.lower_bounds) == 10
     assert wwb.lower_bounds[0] > 0.0  # the near-source slice always scores
+
+
+@requires_data
+def test_generation_time_budget_bounds_the_whole_generation():
+    """``max_runtime`` is the whole generation's budget, shared among its
+    passes. Windows from importances take four (fiducial, asymptotic, and the
+    importance's two), which a budget for each pass ran for four times as
+    long."""
+    model, gen = _degvr_rod_model(energy_bins="auto")
+    start = time.perf_counter()
+    windows = model.generate_weight_windows(gen, max_runtime=2, relative_error=None, threads=2, seed=1)
+    assert time.perf_counter() - start < 5
+    passes = windows.generation
+    assert passes["importance"] is not None
+    spent = sum(passes[p]["transport_time"] for p in ("fiducial", "asymptotic", "importance"))
+    assert spent < 2.5
 
 
 @requires_photon_data
