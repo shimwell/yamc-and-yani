@@ -1153,6 +1153,7 @@ def test_auto_energy_bins_keep_the_tallies_energy_edges(importance):
     threshold falls far faster than the total, and windows that lump it with
     slower neutrons never send it deep. 2.5 MeV is no edge of the groups the
     generation starts from; it is kept through the merging."""
+
     def fast(cell):
         return yamc.Tally(scores=["flux"], cells=cell, energy_bins=[1e-5, 2.5e6, 2e7], name="fast")
 
@@ -1325,6 +1326,24 @@ def test_importance_windows_serve_the_models_tallies():
     mesh_flux = bare.generate_weight_windows(gen, total_particles=4000, seed=1)
     assert mesh_flux.generation["importance"]["tallies"] == []
     assert mesh_flux.lower_bounds != windows.lower_bounds
+
+
+@requires_data
+def test_importance_windows_say_which_tallies_they_could_not_reach():
+    """A tally the importance pass never scores (here one above the source
+    energy) is not credited: the report names it, diagnose() warns, and the
+    windows still serve the tally that did score."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True)
+    rod = model.geometry.cells[0]
+    unreachable = yamc.Tally(scores=["flux"], cells=rod, energy_bins=[5e6, 2e7], name="above_source")
+    model = yamc.Model(geometry=model.geometry, source=model.source, tallies=[*model.tallies, unreachable])
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    imp = windows.generation["importance"]
+    assert imp["tallies"] == ["flux"]
+    assert imp["unreached_tallies"] == ["above_source"]
+    assert 0.0 < imp["known_share"] <= 1.0
+    codes = [f["code"] for f in windows.diagnose()]
+    assert "importance_unreached" in codes
 
 
 @requires_data
