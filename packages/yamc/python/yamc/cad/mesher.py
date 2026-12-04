@@ -931,9 +931,18 @@ class _CadMesher:
 
             boundary_verts, boundary_tris = _solid_boundary(mesh.vertices, solid_tris)
 
-            interior_verts, tets = mesh_volume_rs(
-                boundary_verts, boundary_tris, float(targets[solid_id]), threads
-            )
+            try:
+                interior_verts, tets = mesh_volume_rs(
+                    boundary_verts, boundary_tris, float(targets[solid_id]), threads
+                )
+            except RuntimeError as e:
+                tags = mesh.material_tags
+                name = tags[solid_id - 1] if solid_id - 1 < len(tags) else None
+                raise RuntimeError(
+                    f"solid {solid_id} ({name!r}) could not be tet-meshed: {e}. To keep "
+                    "the rest, leave it out of the volumes to tet-mesh, so it is meshed "
+                    "surface-only"
+                ) from e
 
             # tets index boundary_verts (0..N) then interior_verts (N..).
             tet_v = boundary_verts + [

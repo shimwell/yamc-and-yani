@@ -2903,9 +2903,9 @@ class MeshGeometry:
         ``None`` for a mesh loaded from a file. ``"conform"`` holds what
         making the tets conformal repaired (``edges_split``, ``cones``,
         ``surface_triangles_refined``, ``conflicts``, ``skipped_solids``,
-        ``reverted``), ``"overlaps"`` the solid pairs whose overlap was
-        resolved, and ``"face_volumes"`` what keeping the faceted volumes
-        equal to the CAD's did.
+        ``reverted``, ``patches_adopted``), ``"overlaps"`` the solid pairs
+        whose overlap was resolved, and ``"face_volumes"`` what keeping the
+        faceted volumes equal to the CAD's did.
         """
     @property
     def num_triangles(self) -> builtins.int:
@@ -2947,7 +2947,10 @@ class MeshGeometry:
                 ``"assembly_materials"`` its ``cq.Material`` name, or a list
                 gives one tag per solid.
             tet_volumes (list[str] | None): Volumes to fill with tetrahedra,
-                by tag; the rest are surface meshes only.
+                by tag; the rest are surface meshes only. A volume whose tets
+                cannot be made conformal with its surface raises
+                ``RuntimeError`` naming it: leave it out to keep it
+                surface-only.
             target_edge_length (float | None): Target tet edge length (cm),
                 needed with *tet_volumes*.
             implicit_complement_material (Material | None): As for

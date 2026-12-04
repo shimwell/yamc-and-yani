@@ -504,8 +504,19 @@ and their outer faces are exactly the surface triangles transport tracks
 against. ``geometry.mesh_report`` says what the mesher did, including what it
 repaired to make the tets conformal.
 
-The mesher prints nothing as it works, apart from warnings about a mesh that
-had to fall back to a less exact method. Set the ``YAMM_VERBOSE`` environment
+A volume the tet mesher cannot fill conformally is refused rather than
+returned with tets that leave its surface. Before refusing, the mesher tries
+again with the volume's long surface edges split finer, then with its
+interior points kept further from the surface. ``from_cadquery`` and
+``add_tets`` then raise ``RuntimeError`` naming the volume, how many faces of
+its tets lie off its surface, and what the mesher could not recover (usually
+boundary edges along long, thin triangles or nearly coplanar faces, with
+their lengths and fold angles). To mesh the rest, leave that volume out of
+``tet_volumes`` (or out of the volumes given to ``add_tets``) so it stays
+surface-only, or try another ``target_edge_length`` or a finer ``tolerance``
+for it.
+
+The mesher prints nothing as it works. Set the ``YAMM_VERBOSE`` environment
 variable to see its progress (candidate points, filters, improvement passes
 and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
 the tracker uses printed when the first mesh is built.

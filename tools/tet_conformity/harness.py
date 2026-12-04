@@ -3,26 +3,26 @@
     python tools/tet_conformity/harness.py DIR_OR_STEP [...] [--out results.jsonl]
         [--target-fraction 0.1] [--timeout 900] [--jobs 4]
 
-Meshes each STEP file the way ``MeshGeometry.from_cadquery`` does (imprint,
-surface mesh, tet mesh of every solid) and checks each solid's tets against
-the surface triangles transport tracks against. After meshing they share
-exact coordinates, so the check is exact:
+Meshes each STEP file with ``MeshGeometry.from_cadquery`` (imprint, surface
+mesh) and ``add_tets`` (tet mesh of every solid, made conformal), and checks
+each solid's tets against the surface triangles transport tracks against.
+After meshing they share exact coordinates, so the check is exact:
 
 - ``off_surface``: faces of the solid's tets that bound it (faces of one tet
   only) whose centroid is more than 1e-7 of the model's extent off its
   surface: what the legacy clip fallback leaves, or a face cut across two
   facets of a curved surface.
 - ``unmatched_on_surface``: bounding faces that lie on the surface but are
-  not its triangles: the tets refine the surface there and the surface was
-  not refined to match (the conformal repair skips a solid with any face off
-  its surface), so transport meets hanging nodes.
+  not its triangles: the tets refine the surface there and the conformal
+  repair did not refine the surface to match, so transport meets hanging
+  nodes.
 - ``hanging``: surface triangles that no tet presents.
 - ``volume_error``: the tets' volume against the volume the surface encloses.
 - ``fallback``: the mesher reported keeping a fallback mesh for the solid.
 
 A model the mesher refuses is recorded as refused with the reason, which is
-an acceptable outcome; a solid returned with ``off_surface`` or ``hanging``
-above zero, or a volume error above 1e-6, is not. Each model runs in its own
+an acceptable outcome; a solid returned with any of the three counts above
+zero, or a volume error above 1e-6, is not. Each model runs in its own
 process with a timeout, so one that hangs or crashes is recorded and the run
 goes on. Runs by hand, not in CI: the zoo and GEOUNED models it is meant for
 (``~/model_benchmark_zoo``, GEOUNED's ``testing/inputSTEP``) are not in this
@@ -107,38 +107,31 @@ def _distance_to_surface(points, triangles, tol):
     return out
 
 
-def _check_solid(mesh, solid_id, tet_v, tet_t, extent):
-    """How one solid's tets meet its surface triangles, and their volume."""
-    fids = set(mesh.solid_faces[solid_id])
-    surface = [
-        tri for tri, fid in zip(mesh.triangles, mesh.triangle_face_ids) if fid in fids
-    ]
+def _check_volume(geometry, v, extent):
+    """How one volume's tets meet its surface triangles, and their volume."""
+    verts = geometry.vertices
+    triangles = geometry.triangles
+    surface = [triangles[i] for i in geometry.volume_triangle_indices(v)]
+    tet_t = [t for t, vid in zip(geometry.tetrahedra, geometry.tet_volume_ids) if vid == v]
     key = lambda pts: frozenset(tuple(p) for p in pts)  # noqa: E731
-    surface_keys = {key([mesh.vertices[i] for i in tri]) for tri in surface}
+    surface_keys = {key([verts[i] for i in tri]) for tri in surface}
     faces = Counter()
     for t in tet_t:
         for f in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
-            faces[key([tet_v[t[i]] for i in f])] += 1
+            faces[key([verts[t[i]] for i in f])] += 1
     boundary = {f for f, n in faces.items() if n == 1}
     unmatched = [f for f in boundary if f not in surface_keys]
     # Of those, the ones whose centroid is off the surface: what a clip
     # fallback leaves, or a face cut across two facets.
     centroids = [[sum(p[i] for p in f) / 3.0 for i in range(3)] for f in unmatched]
-    corners = [[mesh.vertices[i] for i in tri] for tri in surface]
+    corners = [[verts[i] for i in tri] for tri in surface]
     distance = _distance_to_surface(centroids, corners, 1e-7 * extent)
     off = distance > 1e-7 * extent
-    filled = sum(_tet_volume(*(tet_v[i] for i in t)) for t in tet_t)
-    # Triangles follow their face's orientation; a face the solid holds
-    # reversed points into it, so turn it round before summing.
-    oriented = [
-        tri[::-1] if mesh.face_solid_reversed.get((solid_id, fid)) else tri
-        for tri, fid in zip(mesh.triangles, mesh.triangle_face_ids)
-        if fid in fids
-    ]
-    enclosed = _enclosed_volume(mesh.vertices, oriented)
+    filled = sum(_tet_volume(*(verts[i] for i in t)) for t in tet_t)
+    enclosed = geometry.volume_measures[v]
     return {
-        "solid": solid_id,
-        "tag": mesh.material_tags[solid_id - 1] if solid_id - 1 < len(mesh.material_tags) else None,
+        "solid": v + 1,
+        "tag": geometry.volume_names[v],
         "tets": len(tet_t),
         "surface_triangles": len(surface),
         "boundary_faces": len(boundary),
@@ -147,7 +140,9 @@ def _check_solid(mesh, solid_id, tet_v, tet_t, extent):
             distance[off & (distance < float("inf"))].max(initial=0.0) / extent
         ) if off.any() else 0.0,
         "unmatched_on_surface": int(len(unmatched) - off.sum()),
-        "hanging": sum(1 for f in surface_keys if f not in boundary),
+        # a surface triangle no tet presents (one the volume has on both
+        # sides, an internal face, is presented by two)
+        "hanging": sum(1 for f in surface_keys if f not in faces),
         "volume_error": (filled - enclosed) / enclosed if enclosed > 0 else None,
     }
 
@@ -162,26 +157,28 @@ def _mesh_model(path, target_fraction, queue):
         t0 = time.perf_counter()
         try:
             import cadquery as cq
-            from yamc.cad.mesher import _CadMesher, _default_tet_edge_length
+            import yamc
+            from yamc._tets import _default_tet_edge_length
 
             solids = cq.importers.importStep(str(path)).solids().vals()
             tags = [f"s{i}" for i in range(len(solids))]
             assy = cq.Assembly()
             for tag, solid in zip(tags, solids):
                 assy.add(solid, name=tag)
-            mesher = _CadMesher()
-            mesher.add_cadquery_object(assy, tags)
-            surface = mesher.mesh()
+            iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
+            surface = yamc.MeshGeometry.from_cadquery(assy, {tag: iron for tag in tags})
             target = _default_tet_edge_length(surface.vertices) * target_fraction / 0.1
-            mesher.mesh_volumes(volumes_to_tet=None, tet_target_edge_length=target)
             record["target_edge_length"] = target
-            verts = mesher._surface_mesh.vertices
+            named = [n for n in surface.volume_names if n is not None]
+            geometry = surface.add_tets(named, target)
+            verts = geometry.vertices
             extent = max(max(v[i] for v in verts) - min(v[i] for v in verts) for i in range(3))
             record["solids"] = [
-                _check_solid(mesher._surface_mesh, sid, tv, tt, extent)
-                for sid, (tv, tt) in sorted(mesher._tet_data.items())
+                _check_volume(geometry, v, extent)
+                for v, name in enumerate(geometry.volume_names)
+                if name is not None
             ]
-            record["conform_stats"] = list(getattr(mesher, "_conform_stats", ()) or ())
+            record["conform_stats"] = (geometry.mesh_report or {}).get("conform")
             record["outcome"] = "meshed"
         except Exception as e:  # a refusal is a result, not a harness failure
             record["outcome"] = "refused"
