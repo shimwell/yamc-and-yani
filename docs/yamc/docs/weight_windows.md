@@ -22,12 +22,13 @@ for survival biasing.
 
 The usual workflow is to generate the windows from a cheap pre-pass rather
 than write bounds by hand. With no arguments the generator chooses everything
-from the model:
+from the model, and what it returns, one window or a list of them for a
+coupled run, goes straight into the model:
 
 <!-- doctest: skip -->
 ```python
-windows = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR())
-model.variance_reduction = windows if isinstance(windows, list) else [windows]
+windows = model.generate_weight_windows()
+model.variance_reduction = windows
 ```
 
 - **The mesh:** the geometry's bounding box, in voxels about a mean free path
@@ -43,8 +44,9 @@ model.variance_reduction = windows if isinstance(windows, list) else [windows]
 Over the benchmark suite in ``tools/vr_suite`` these defaults gave roughly 10x
 one group of flux-based windows, and 200x to 1000x analog on its deep cases
 (water, tungsten, an ISPRA-Fe-sized iron block). Generation takes longer than
-one group of flux-based windows: seconds to minutes. ``energy_bins=None`` asks
-for that one group, which is quicker to generate.
+one group of flux-based windows: seconds to minutes. ``max_runtime`` bounds
+it, as in ``model.generate_weight_windows(max_runtime=(10, "min"))``, and
+``energy_bins=None`` asks for that one group, which is quicker to generate.
 
 Underneath, ``model.generate_weight_windows`` runs the density-extrapolation
 method (DeGVR): two short transport passes at reduced material density, then a

@@ -1012,12 +1012,37 @@ fn parse_particles(obj: Option<Bound<'_, PyAny>>) -> PyResult<(Vec<ParticleType>
     ))
 }
 
-/// Parse a Python `variance_reduction` list into the Rust configuration,
-/// enforcing per-type multiplicity (at most one `SurvivalBiasing`). The
-/// per-entry `extract` keeps the door open for further technique types.
+/// Parse a Python `variance_reduction` value, one technique or a sequence of
+/// them, into the Rust configuration, enforcing per-type multiplicity (at
+/// most one `SurvivalBiasing`). One technique is taken as a list of one, so
+/// what `generate_weight_windows` returns, a window or a list of them, can be
+/// passed straight on. The per-entry `extract` keeps the door open for
+/// further technique types.
 pub fn parse_variance_reduction(
-    entries: Vec<Bound<'_, PyAny>>,
+    value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Vec<VarianceReduction>> {
+    let entries: Vec<Bound<'_, PyAny>> =
+        match value {
+            None => Vec::new(),
+            Some(v) if v.is_none() => Vec::new(),
+            Some(v)
+                if v.is_instance_of::<PySurvivalBiasing>()
+                    || v.is_instance_of::<PyWeightWindowBounds>() =>
+            {
+                vec![v.clone()]
+            }
+            Some(v) => {
+                v.try_iter()
+                    .map_err(|_| {
+                        pyo3::exceptions::PyTypeError::new_err(format!(
+                    "variance_reduction must be a SurvivalBiasing, a WeightWindowBounds or a \
+                     list of them (got {})",
+                    v.get_type().name().map(|n| n.to_string()).unwrap_or_default()
+                ))
+                    })?
+                    .collect::<PyResult<_>>()?
+            }
+        };
     let mut parsed = Vec::with_capacity(entries.len());
     let mut survival_count = 0usize;
     // Windows already taken, so a second one for the same particle is caught
@@ -1041,6 +1066,15 @@ pub fn parse_variance_reduction(
             }
             window_particles.push(particle);
             parsed.push(VarianceReduction::WeightWindowBounds(Box::new(ww.inner)));
+        } else if entry.is_instance_of::<pyo3::types::PyList>()
+            || entry.is_instance_of::<pyo3::types::PyTuple>()
+        {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds, \
+                 not a list. generate_weight_windows returns a list (one window per particle) \
+                 for a coupled generation: pass it as variance_reduction=windows, or add its \
+                 entries to the list.",
+            ));
         } else {
             return Err(pyo3::exceptions::PyTypeError::new_err(format!(
                 "variance_reduction entries must be SurvivalBiasing or WeightWindowBounds (got {})",

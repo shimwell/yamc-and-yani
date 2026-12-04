@@ -684,6 +684,49 @@ def test_generation_chooses_the_particles_from_the_model():
     both = coupled.generate_weight_windows(gen, total_particles=2000, seed=1)
     assert [w.particle for w in both] == ["neutron", "photon"]
 
+    # Either way, what comes back goes straight into variance_reduction.
+    neutrons.variance_reduction = one
+    assert [w.particle for w in neutrons.variance_reduction] == ["neutron"]
+    coupled.variance_reduction = both
+    assert [w.particle for w in coupled.variance_reduction] == ["neutron", "photon"]
+    with pytest.raises(TypeError, match="pass it as variance_reduction=windows"):
+        coupled.variance_reduction = [both]
+    coupled.variance_reduction = None
+    assert coupled.variance_reduction == []
+
+
+@requires_data
+def test_generation_needs_no_generator():
+    """With no generator, generation uses ``WeightWindowGeneratorDeGVR()``:
+    the mesh, particles and groups all come from the model, and the windows
+    from importances aimed at its tallies."""
+    model, _ = _degvr_rod_model()
+    windows = model.generate_weight_windows(total_particles=4000, seed=1)
+    assert isinstance(windows, yamc.WeightWindowBounds)
+    assert windows.particle == "neutron"
+    assert windows.mesh.lower_left == pytest.approx([-3.0, -3.0, 0.0])
+    assert windows.generation["importance"]["tallies"] == ["flux"]
+    model.variance_reduction = windows
+    assert len(model.variance_reduction) == 1
+
+
+def test_variance_reduction_takes_one_technique_or_a_list():
+    """``variance_reduction`` takes one technique or a list of them, in the
+    constructor and the setter; anything else is refused by type."""
+    mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[1, 1, 1], shape=[1, 1, 1])
+    ww = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5])
+    cell = yamc.Cell(region=yamc.Sphere(radius=1.0, boundary="vacuum").below)
+    model = yamc.Model(geometry=yamc.Geometry([cell]), variance_reduction=ww)
+    assert len(model.variance_reduction) == 1
+    model.variance_reduction = yamc.SurvivalBiasing()
+    assert isinstance(model.variance_reduction[0], yamc.SurvivalBiasing)
+    model.variance_reduction = (ww, yamc.SurvivalBiasing())
+    assert len(model.variance_reduction) == 2
+    with pytest.raises(TypeError, match="must be a SurvivalBiasing, a WeightWindowBounds or a list"):
+        model.variance_reduction = 3
+    with pytest.raises(TypeError, match="not a list"):
+        model.variance_reduction = [[ww]]
+
 
 def test_generated_photons_share_the_neutrons_mesh():
     """Photons made in the run follow the neutrons that make them, so a
