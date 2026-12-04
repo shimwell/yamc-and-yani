@@ -1329,6 +1329,24 @@ def test_importance_windows_serve_the_models_tallies():
 
 
 @requires_data
+def test_importance_windows_say_which_tallies_they_could_not_reach():
+    """A tally the importance pass never scores (here one above the source
+    energy) is not credited: the report names it, diagnose() warns, and the
+    windows still serve the tally that did score."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True)
+    rod = model.geometry.cells[0]
+    unreachable = yamc.Tally(scores=["flux"], cells=rod, energy_bins=[5e6, 2e7], name="above_source")
+    model = yamc.Model(geometry=model.geometry, source=model.source, tallies=[*model.tallies, unreachable])
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    imp = windows.generation["importance"]
+    assert imp["tallies"] == ["flux"]
+    assert imp["unreached_tallies"] == ["above_source"]
+    assert 0.0 < imp["known_share"] <= 1.0
+    codes = [f["code"] for f in windows.diagnose()]
+    assert "importance_unreached" in codes
+
+
+@requires_data
 def test_importance_windows_for_a_fast_tally_keep_its_mean():
     """Windows aimed at the fast flux at the far end of an aluminium rod,
     with automatic groups: the 0.5 MeV edge of the tally is a group edge,

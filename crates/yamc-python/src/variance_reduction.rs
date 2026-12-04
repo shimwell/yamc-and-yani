@@ -348,7 +348,10 @@ impl PyWeightWindowBounds {
     ///   estimated the windows' forward importances, with ``tallies``, the
     ///   names of the model's tallies it credited (empty when it credited the
     ///   flux in the window mesh: a model without tallies, or none of whose
-    ///   tallies scored); ``None`` otherwise.
+    ///   tallies scored), ``unreached_tallies``, the model's tallies it never
+    ///   scored and so did not credit, and ``known_share``, the share of this
+    ///   particle's window bins whose window came from an importance (the
+    ///   rest kept their flux-based windows); ``None`` otherwise.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
     ///   passes scored this particle in (two per decade), or with
     ///   ``importance=True`` the groups its importance was estimated in (one
@@ -439,6 +442,11 @@ impl PyWeightWindowBounds {
             .map(|p| -> PyResult<_> {
                 let pd = degvr_pass_dict(py, p, g.field)?;
                 pd.set_item("tallies", g.report.importance_tallies.clone())?;
+                pd.set_item("unreached_tallies", g.report.importance_unreached.clone())?;
+                pd.set_item(
+                    "known_share",
+                    g.report.importance_known_share.get(g.field).copied(),
+                )?;
                 Ok(pd)
             })
             .transpose()?;
