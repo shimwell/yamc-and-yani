@@ -1518,6 +1518,7 @@ def test_importance_windows_say_which_tallies_they_could_not_reach():
     # judged against, so none is moved.
     assert imp["peaks_lowered"] == 0
     assert imp["troughs_raised"] == 0
+    assert imp["unresolved_raised"] >= 0
     codes = [f["code"] for f in windows.diagnose()]
     assert "importance_unreached" in codes
 

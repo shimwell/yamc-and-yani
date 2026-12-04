@@ -9035,8 +9035,10 @@ class WeightWindowBounds:
           tallies scored), ``unreached_tallies``, the model's tallies it never
           scored and so did not credit, ``known_share``, the share of this
           particle's window bins whose window came from an importance (the
-          rest kept their flux-based windows), ``peaks_lowered``, how many of
-          its windows sat more than ``max_split`` above the median of their
+          rest kept their flux-based windows), ``unresolved_raised``, how
+          many of those flux-based windows were raised to the lowest window an
+          importance set in their energy group, ``peaks_lowered``, how many
+          of its windows sat more than ``max_split`` above the median of their
           neighbours and were lowered to that, and ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
           that; ``None`` otherwise.

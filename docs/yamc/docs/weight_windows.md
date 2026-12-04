@@ -321,11 +321,16 @@ credited to the bins on the scoring track's ledger:
 
 A bin's importance is the score credited to it over the weight that entered
 it, the score a particle there goes on to make, and its window is the
-inverse. Bins entered fewer than 20 times keep their flux-based window. With
-``energy_bins="auto"`` the importance is estimated in a coarse set of groups
-(about one per decade or two) with the tallies' energy edges, and adjacent
-groups are merged while their windows agree within ``ratio``; with given
-``energy_bins``, in those. A coupled generation credits both particles, so a
+inverse. Bins entered fewer than 20 times keep their flux-based window, but
+no lower than the lowest window an importance set in their energy group: a
+bin the generation crossed with a few light particles can have a flux-based
+window orders of magnitude below its neighbours, and would split a particle
+straying into it as if it were the most important place in the model.
+``generation["importance"]["unresolved_raised"]`` counts the windows raised.
+With ``energy_bins="auto"`` the importance is estimated in a coarse set of
+groups (about one per decade or two) with the tallies' energy edges, and
+adjacent groups are merged while their windows agree within ``ratio``; with
+given ``energy_bins``, in those. A coupled generation credits both particles, so a
 neutron's importance counts the photons it will make, and both particles'
 windows share one scale. The extra pass runs at most as long as the two
 before it took, for each energy group.
@@ -343,9 +348,13 @@ is more important than the shield around it), so troughs get more room. A
 window a thousand times (``max_split`` cubed) below them is a flux-based
 window where a single light particle crossed during generation, and a
 particle entering it splits until its history's copy budget is spent. Behind
-a 40 cm steel slab the two limits made the automatic windows for the one-day
-shutdown dose 10x better (from a quarter of analog's figure of merit to 2.5
-times it), and they are neutral on the suite's shields and ducts.
+a 40 cm steel slab the two limits took the automatic windows for the one-day
+shutdown dose from a quarter of analog's figure of merit to 2.1 to 4.7 times
+it on five generations of six, and they are neutral on the suite's shields
+and ducts. That case's decay-photon windows, only a few percent of which rest
+on an importance, can still lose to analog: its neutron windows alone, with
+the decay photons transported without windows, gave 2x to 3x analog on every
+generation.
 
 The pass runs under windows of the importance's groups, not one group's, so
 that each group reaches as deep as its own flux. In an iron shield, windows of
