@@ -483,13 +483,17 @@ pub fn check_generation(
             out.push(
                 Finding::new("generation_cut_short", Severity::Warning, Some(p))
                     .message(format!(
-                        "the {name} pass of the {k} generation stopped on {} after {} histories                          with 95% of its scored bins at a relative error of {reached:.3}                          (target {}): the windows come from a flux field that had not                          converged.",
+                        "the {name} pass of the {k} generation stopped on {} after {} histories \
+                         with 95% of its scored bins at a relative error of {reached:.3} \
+                         (target {}): the windows come from a flux field that had not \
+                         converged.",
                         pass.stop_reason.name(),
                         pass.n_histories,
                         crate::variance_reduction::DEGVR_RELATIVE_ERROR,
                     ))
                     .suggest(
-                        "Generate with more histories or time, or with relative_error= as the                          stop.",
+                        "Generate with more histories or time, or with relative_error= as the \
+                         stop.",
                     )
                     .value("bin_relative_error", reached)
                     .value("n_histories", pass.n_histories as f64),
@@ -567,7 +571,10 @@ pub fn check_generation(
         out.push(
             Finding::new("noisy_windows", severity, Some(p))
                 .message(format!(
-                    "{} of the {k} window bins ({:.1}%) come from a flux the extrapolation left                      uncertain by more than {:.0}% (the median bin is {:.0}%): N={:.3} multiplies                      the passes' noise about N-fold. Noisy windows step up and down between                      neighbouring voxels, and split and roulette for nothing.",
+                    "{} of the {k} window bins ({:.1}%) come from a flux the extrapolation left \
+                     uncertain by more than {:.0}% (the median bin is {:.0}%): N={:.3} multiplies \
+                     the passes' noise about N-fold. Noisy windows step up and down between \
+                     neighbouring voxels, and split and roulette for nothing.",
                     noisy.len(),
                     100.0 * share,
                     100.0 * NOISY_WINDOW_ERROR,
@@ -575,7 +582,8 @@ pub fn check_generation(
                     report.density_reduction
                 ))
                 .suggest(
-                    "Generate longer, or with a lower relative_error target, or use a coarser                      window mesh so each voxel scores more.",
+                    "Generate longer, or with a lower relative_error target, or use a coarser \
+                     window mesh so each voxel scores more.",
                 )
                 .value("bins", noisy.len() as f64)
                 .value("share", share)

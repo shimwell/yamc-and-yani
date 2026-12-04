@@ -669,6 +669,10 @@ def test_generation_report_shows_a_pass_cut_short():
     assert max(scored) > 1.0 > min(scored) > 0.0
     found = {f["code"]: f for f in windows.diagnose()}
     assert found["generation_cut_short"]["severity"] == "warning"
+    # Messages read as prose: no runs of spaces from broken line continuations.
+    for f in found.values():
+        assert "  " not in f["message"], f["message"]
+        assert "  " not in (f["suggest"] or ""), f["suggest"]
     noisy = found["noisy_windows"]
     assert noisy["bins"] and all(errors[b] > 1.0 for b in noisy["bins"])
     assert noisy["bins"] == sorted(noisy["bins"], key=lambda b: -errors[b])
