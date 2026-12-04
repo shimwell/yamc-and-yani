@@ -61,8 +61,8 @@ pub use angle_energy::{
     AngleEnergy, CorrelatedAngleEnergy, KalbachMann, NBodyPhaseSpace, UncorrelatedAngleEnergy,
 };
 pub use chain::{
-    collect_q_values, q_values, reaction_particles, Chain, Nuclide, Projectile, QValues,
-    ReactionInfo, ReactionParticles, NEUTRON, REACTIONS,
+    collect_q_values, q_values, reaction_particles, transmutation_reactions, Chain, Nuclide,
+    Projectile, QValues, ReactionInfo, ReactionParticles, ANYTHING, NEUTRON,
 };
 pub use data::{gnds_name, zam, EV_PER_MEV, K_BOLTZMANN};
 pub use decay::{

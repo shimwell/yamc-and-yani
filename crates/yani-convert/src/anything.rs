@@ -70,9 +70,7 @@ use endf::Material;
 
 use crate::branching::{linearize, merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
 
-/// The chain kind MT=5's rows are written under. The reader's
-/// `yani::reactions::ANYTHING`, which this crate does not link.
-pub const ANYTHING: &str = "(n,X)";
+pub use endf::chain::ANYTHING;
 
 /// How far the products of MT=5 may sit from conserving the target's charge
 /// and mass number, averaged over MT=5, before the evaluation is listed as
