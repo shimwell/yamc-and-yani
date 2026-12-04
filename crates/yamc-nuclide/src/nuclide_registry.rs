@@ -14,6 +14,13 @@ impl NuclideId {
     pub fn get(self) -> u16 {
         self.0.get()
     }
+
+    /// The id whose raw value is `raw` (what [`Self::get`] returns), or
+    /// `None` for 0, which no id has.
+    #[inline]
+    pub fn new(raw: u16) -> Option<Self> {
+        NonZeroU16::new(raw).map(Self)
+    }
 }
 
 /// Interner mapping nuclide names <-> `NuclideId`.
