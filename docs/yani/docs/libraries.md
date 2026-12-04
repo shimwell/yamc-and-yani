@@ -93,8 +93,8 @@ Hover a column heading for what it holds; the list under the table says the same
 | [`jeff-4.0`][cite-jeff-4.0] | neutron | yes | yes | yes | yes |
 | [`jendl-5.0`][cite-jendl-5.0] | neutron + photoatomic | yes | yes | yes | yes |
 | [`fendl-3.2d`][cite-fendl-3.2d] | neutron + photoatomic | -- | yes | -- | yes |
-| [`tendl-2025`][cite-tendl-2025] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
-| [`tendl-2017`][cite-tendl-2017] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
+| [`tendl-2025`][cite-tendl-2025] | neutron + photonuclear (data only) | -- | yes | -- | yes |
+| [`tendl-2017`][cite-tendl-2017] | neutron + photonuclear (data only) | -- | yes | -- | yes |
 
 - **cross sections**, set by `neutron_cross_section_data`: cross sections
   against energy for each nuclide, folded with the spectrum into reaction rates.
@@ -172,13 +172,12 @@ about 0.5 GB, against 2.8 MB for ENDF/B-VIII.1's, because every parent is
 evaluated at 37 energies. The first run that reads it downloads it, and later
 runs read it from the cache.
 
-### Photonuclear data in the next TENDL release
+### TENDL photonuclear data
 
-The next [TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] regeneration processes `TENDL-g.tgz` as well
-as the neutron archive. These gamma evaluations describe photonuclear
-reactions on nuclides, not photoatomic interactions on elements. The published
-`2026-10-12.1` release does not contain the new files; they become available
-only after the regenerated release is validated and published.
+[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations of `TENDL-g.tgz`
+beside the neutron data: 2,850 targets in TENDL-2025's release `2026-11-14`
+and 2,809 in TENDL-2017's `2026-11-15`. These describe photonuclear reactions
+on nuclides, not photoatomic interactions on elements.
 
 Output lives under `photonuclear/{Nuclide}.arrow/`:
 
@@ -211,19 +210,20 @@ Neither neutron NJOY processing nor auxiliary atomic tabulations are needed.
 
 ## How big each library is
 
-Counted from published release `2026-10-12.1`, not from the forthcoming
-regeneration. `--` means that release does not publish the category, rather
-than publishing an empty one. Photonuclear evaluation counts will come from
-the new release's index; the photoatomic counts below do not include them.
+The neutron, photoatomic and photonuclear counts are from each library's
+current release (`2026-11-13`, and `2026-11-14` for TENDL-2025 and
+`2026-11-15` for TENDL-2017); the other columns were counted from release
+`2026-10-12.1`. `--` means the release does not publish the category, rather
+than publishing an empty one.
 
-| library | neutron | photoatomic elements | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [`endf-b8.1`][cite-endf-b8.1] | 557 | 100 | 12,444 | 917 | 3,820 | 48% |
-| [`jeff-4.0`][cite-jeff-4.0] | 593 | -- | 81,045 | 8,362 | 3,851 | 99% |
-| [`jendl-5.0`][cite-jendl-5.0] | 795 | 100 | 145,117 | 5,397 | 4,070 | 13% |
-| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 61 | 27,814 | 652 | -- | 35% |
-| [`tendl-2025`][cite-tendl-2025] | 2,848 | -- | 415,154 | 40,934 | -- | 100% |
-| [`tendl-2017`][cite-tendl-2017] | 2,801 | -- | 417,434 | 41,185 | -- | 100% |
+| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`endf-b8.1`][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 48% |
+| [`jeff-4.0`][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 99% |
+| [`jendl-5.0`][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 13% |
+| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | 35% |
+| [`tendl-2025`][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | 100% |
+| [`tendl-2017`][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | 100% |
 
 `neutron` and `photoatomic elements` are evaluations, one per nuclide and one per element.
 `reaction edges` is how many `(parent, reaction, product)` triples the network

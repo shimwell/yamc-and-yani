@@ -94,8 +94,8 @@ Hover a column heading for what it holds; the list under the table says the same
 | [``jeff-4.0``][cite-jeff-4.0] | neutron | yes | yes | yes | yes |
 | [``jendl-5.0``][cite-jendl-5.0] | neutron + photoatomic | yes | yes | yes | yes |
 | [``fendl-3.2d``][cite-fendl-3.2d] | neutron + photoatomic | -- | yes | -- | yes |
-| [``tendl-2025``][cite-tendl-2025] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
-| [``tendl-2017``][cite-tendl-2017] | neutron + photonuclear (next release, data only) | -- | yes | -- | yes |
+| [``tendl-2025``][cite-tendl-2025] | neutron + photonuclear (data only) | -- | yes | -- | yes |
+| [``tendl-2017``][cite-tendl-2017] | neutron + photonuclear (data only) | -- | yes | -- | yes |
 
 - **cross sections**: neutron data per nuclide, set by
   ``neutron_cross_section_data``, and photoatomic data per element, set by
@@ -205,22 +205,21 @@ Only three libraries provide photoatomic data for photon transport:
 
 There is no implicit switch to another photon library. A photon run with
 ``photon_cross_section_data = "tendl-2025"`` or ``"tendl-2017"`` fails for
-missing photoatomic data, even after the new photonuclear files are published.
+missing photoatomic data: TENDL's photonuclear files are not photoatomic data.
 A run that takes its neutron data from TENDL takes its photon data from one of
 the three libraries above, named in ``photon_cross_section_data``. A single
 material can also be given an explicit per-element ``photon_data`` map on
 [read_nuclear_data](materials.md#loading-nuclear-data), which takes precedence
 over the global selection.
 
-### Photonuclear data in the next TENDL release
+### TENDL photonuclear data
 
-The next [TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] regeneration adds the gamma evaluations from
-``TENDL-g.tgz``. These are per-nuclide photonuclear reactions, not the
-per-element photoatomic interactions above. Release ``2026-10-12.1`` does not
-contain this new output; it becomes available only after the regenerated
-release is validated and published.
+[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations from
+``TENDL-g.tgz``: 2,850 targets in TENDL-2025's release ``2026-11-14`` and 2,809
+in TENDL-2017's ``2026-11-15``. These are per-nuclide photonuclear reactions,
+not the per-element photoatomic interactions above.
 
-The new folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
+The folders are ``photonuclear/{Nuclide}.arrow/``. Each contains:
 
 - ``photonuclear.arrow``: the MF=3 cross sections on their original energy grids,
   with Q values and ENDF interpolation, in eV and barns.
@@ -237,18 +236,20 @@ tables yet. A new ``photonuclear/`` folder does not supply a photoatomic
 
 ## How big each library is
 
-Counted from each library's published release ``2026-10-12.1``. These counts do
-not describe the forthcoming regeneration. ``--`` means that release does not
-publish the category, rather than publishing an empty one.
+The neutron, photoatomic and photonuclear counts are from each library's
+current release (``2026-11-13``, and ``2026-11-14`` for TENDL-2025 and
+``2026-11-15`` for TENDL-2017); the other columns were counted from release
+``2026-10-12.1``. ``--`` means the release does not publish the category, rather
+than publishing an empty one.
 
-| library | neutron | photoatomic elements | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | 12,444 | 917 | 3,820 | 48% |
-| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | 81,045 | 8,362 | 3,851 | 99% |
-| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | 145,117 | 5,397 | 4,070 | 13% |
-| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | 27,814 | 652 | -- | 35% |
-| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 415,154 | 40,934 | -- | 100% |
-| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 417,434 | 41,185 | -- | 100% |
+| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [``endf-b8.1``][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 48% |
+| [``jeff-4.0``][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 99% |
+| [``jendl-5.0``][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 13% |
+| [``fendl-3.2d``][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | 35% |
+| [``tendl-2025``][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | 100% |
+| [``tendl-2017``][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | 100% |
 
 ``neutron`` and ``photoatomic elements`` are evaluations, one per nuclide and one per element.
 ``reaction edges`` is how many ``(parent, reaction, product)`` triples the network
