@@ -74,6 +74,10 @@ env:
   # a range of xbuildenv versions (`pyodide xbuildenv search` lists them), and
   # an unpinned upgrade could drop the one above.
   PYODIDE_BUILD_VERSION: 0.39.1
+  # A staged nuclear-data release for scripts/fetch_test_fixtures.py to fetch
+  # the test fixtures from instead of the one latest.json names. Empty, so
+  # latest.json, unless the repository variable is set: see the script.
+  YAMC_FIXTURES_RELEASE: ${{ vars.YAMC_FIXTURES_RELEASE }}
 
 jobs:
   pyodide_wheel:
