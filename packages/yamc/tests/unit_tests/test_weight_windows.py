@@ -682,6 +682,31 @@ def test_generation_chooses_the_particles_from_the_model():
     assert [w.particle for w in both] == ["neutron", "photon"]
 
 
+def test_generated_photons_share_the_neutrons_mesh():
+    """Photons made in the run follow the neutrons that make them, so a
+    coupled generation chooses the neutrons' mesh, about a 14 MeV neutron
+    mean free path in iron (5 cm), not one a photon mean free path wide
+    (2 cm)."""
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    planes = [yamc.Plane(axis=a, offset=o, boundary="vacuum") for a in "xyz" for o in (-50.0, 50.0)]
+    region = planes[0].above & planes[1].below & planes[2].above & planes[3].below
+    region = region & planes[4].above & planes[5].below
+    block = yamc.Cell(region=region, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0), energy=yamc.sources.Discrete([14.1e6], [1.0]))
+    tallies = [yamc.Tally(scores=["flux"], cells=block, particle=p, name=p) for p in ("neutron", "photon")]
+    model = yamc.Model(
+        geometry=yamc.Geometry([block]), source=src, tallies=tallies, transport_secondary_photons=True
+    )
+    shapes = []
+    for particle in ("neutron", ["neutron", "photon"]):
+        gen = yamc.WeightWindowGeneratorDeGVR(particle=particle, density_reduction=4.0)
+        windows = model.generate_weight_windows(gen, total_particles=200, seed=1)
+        shapes += [w.mesh.shape for w in (windows if isinstance(windows, list) else [windows])]
+    assert shapes[0] == shapes[1] == shapes[2]
+    assert 3.0 < 100.0 / shapes[0][0] < 8.0, shapes[0]
+
+
 def test_generate_weight_windows_requires_stop_condition():
     # Each generation pass needs a stop condition; convergence turned off and
     # neither total_particles nor max_runtime -> rejected before any transport.

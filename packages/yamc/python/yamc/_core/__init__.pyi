@@ -9202,10 +9202,12 @@ class WeightWindowGeneratorDeGVR:
     Args:
         mesh: RegularRectangularMesh the windows are generated on. None
             (default): chosen at generation from the model: the geometry's
-            bounding box in voxels about one mean free path wide, at the
-            source energy, in its most attenuating material (about 10 cm for
-            14 MeV neutrons in concrete), with between 1,000 and 250,000
-            voxels. The windows' ``mesh`` is the one chosen.
+            bounding box in voxels about one mean free path of the source
+            particle wide, at the source energy, in its most attenuating
+            material (about 10 cm for 14 MeV neutrons in concrete), with
+            between 1,000 and 250,000 voxels. Photons made in the run follow
+            the neutrons that make them, so a coupled generation's voxels are
+            the neutrons'. The windows' ``mesh`` is the one chosen.
         energy_bins: Energy group edges in eV, ascending. None = single group.
             Groups' windows are aligned to the single-group windows: each group
             takes its own extrapolated flux's shape only where that flux
