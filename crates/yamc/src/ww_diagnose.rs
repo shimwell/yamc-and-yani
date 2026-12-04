@@ -611,7 +611,8 @@ pub const UNDERSAMPLED_TAIL_SLOPE: f64 = 3.0;
 /// Fewest histories before a tally is judged under-sampled.
 pub const MIN_TALLY_HISTORIES: u64 = 100;
 
-/// Tallies whose scores show signs of under-sampling: scored bins whose
+/// Tallies a run with windows never scored (`tally_unscored`), and tallies
+/// whose scores show signs of under-sampling: scored bins whose
 /// variance of the variance is above [`UNDERSAMPLED_VOV`], or a large-score
 /// tail falling slower than [`UNDERSAMPLED_TAIL_SLOPE`]. A few large scores
 /// carry such bins, so their means can sit well below the truth however
@@ -632,6 +633,29 @@ pub fn check_tallies(
             (None, Some(id)) => format!("id {id}"),
             (None, None) => format!("tally {i}"),
         };
+        if windows && r.mean.iter().all(|&m| m == 0.0) {
+            let mut f = Finding::new("tally_unscored", Severity::Warning, None)
+                .message(format!(
+                    "tally {label:?} scored nothing in {} histories run with weight windows. \
+                     Windows far above the weights particles carry on the way to it roulette \
+                     them away before they arrive; windows from a generation that never \
+                     reached it leave it to chance.",
+                    r.n_histories
+                ))
+                .suggest(
+                    "Check the windows on the way to the tally against the source weight \
+                     (windows.window(position, energy), windows.diagnose()) and the generation \
+                     report: a pass cut short, or one costing far more per history than the \
+                     pass before it, usually means a window mesh finer than the generation \
+                     could converge. A run with weight_window_maps=True shows where particles \
+                     are rouletted (arrive_too_light). If a short run without windows scores, \
+                     the windows are at fault.",
+                )
+                .value("histories", r.n_histories as f64);
+            f.tally = Some(label);
+            out.push(f);
+            continue;
+        }
         let vov = r.variance_of_variance();
         let bad: Vec<(usize, f64)> = vov
             .iter()

@@ -482,6 +482,33 @@ def test_diagnose_names_the_problem_and_where():
 
 
 @requires_data
+def test_diagnose_says_when_windows_leave_a_tally_unscored():
+    """Windows a billion times the source weight beyond the first voxel
+    roulette every particle there, so a tally on the far half of the rod
+    scores nothing: the run says so, and where to look."""
+    model, windows, _ = _rod_with_falling_windows()
+    far = yamc.RegularRectangularMesh(lower_left=[-20, -20, 20], upper_right=[20, 20, 40], shape=[1, 1, 4])
+    blocking = yamc.WeightWindowBounds(mesh=windows.mesh, lower_bounds=[0.3] + [1e9] * 7, ratio=5.0)
+
+    def run(tally, vr):
+        m = yamc.Model(geometry=model.geometry, source=model.source, tallies=[tally], variance_reduction=vr)
+        return m.simulate_transport(total_particles=400, seed=1)
+
+    results = run(yamc.Tally(scores=["flux"], name="far", mesh=far, particle="neutron"), [blocking])
+    assert all(m == 0.0 for m in results["far"].mean)
+    found = {f["code"]: f for f in results.diagnose()}
+    f = found["tally_unscored"]
+    assert f["tally"] == "far" and f["severity"] == "warning"
+    assert f["values"]["histories"] == 400
+    assert "generation" in f["suggest"]
+    # Without windows a tally that scores nothing is not a sign of anything
+    # (a photon tally in a run that makes no photons, say).
+    bare = run(yamc.Tally(scores=["flux"], name="photons", particle="photon"), [])
+    assert all(m == 0.0 for m in bare["photons"].mean)
+    assert bare.diagnose() == []
+
+
+@requires_data
 def test_diagnose_suggests_windows_for_a_run_without_them():
     """A run without windows whose deep bins only a few particles reach says
     so, and suggests windows rather than how to fix them. Combined results do
