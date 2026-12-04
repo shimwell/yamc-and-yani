@@ -1,15 +1,18 @@
 name: Python CI
 
 on:
-  push:
-    branches: [main]
+  # Not on a push to main: every change reaches main through a pull request,
+  # which already ran this workflow. The weekly run is what a push used to add:
+  # the full matrix, against the main the next release will tag.
+  schedule:
+    - cron: "17 3 * * 6"
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # The docs sites under docs/yamc and docs/yani are built here against the
     # wheels this run builds, and check_examples.py reads the package READMEs,
     # so only the root README, the developer guide and the licences are prose
-    # that nothing builds. Pushes to main and releases are not filtered.
+    # that nothing builds. Scheduled runs and releases are not filtered.
     paths-ignore: ['*.md', 'docs/developer/**', 'LICENSE*']
   release:
     types: [published]
@@ -66,7 +69,7 @@ on:
         default: false
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a push to main, a release and a manual
+# cancelled. Only pull-request runs: the weekly run, a release and a manual
 # dispatch always finish, so nothing that builds or publishes is cut short.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -104,7 +107,7 @@ jobs:
       publish_yamc: ${{ steps.plan.outputs.publish_yamc }}
       publish_yani: ${{ steps.plan.outputs.publish_yani }}
       # The version each wheel is built at: the dispatch override if one is
-      # given, else the tag's. Empty for push and pull_request, where the
+      # given, else the tag's. Empty for schedule and pull_request, where the
       # wheels keep the committed placeholder.
       yamc_version: ${{ steps.plan.outputs.yamc_version }}
       yani_version: ${{ steps.plan.outputs.yani_version }}
@@ -213,7 +216,7 @@ jobs:
               fi
               ;;
             *)
-              # push and pull_request: build and test everything, publish
+              # schedule and pull_request: build and test everything, publish
               # nothing. That is ordinary CI, and this change leaves it alone.
               build_yamc=true; build_yani=true ;;
           esac
@@ -402,7 +405,7 @@ jobs:
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on schedule and pull_request, which build the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -520,7 +523,7 @@ jobs:
 
       - name: Set yani's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on schedule and pull_request, which build the
         # committed placeholder.
         if: needs.plan.outputs.yani_version != ''
         shell: bash
@@ -606,7 +609,7 @@ jobs:
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on schedule and pull_request, which build the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -672,7 +675,7 @@ jobs:
 
       - name: Set yamc's version
         # The version the tag (or a dispatch override) names, written into
-        # project.version. Skipped on push and pull_request, which build the
+        # project.version. Skipped on schedule and pull_request, which build the
         # committed placeholder.
         if: needs.plan.outputs.yamc_version != ''
         shell: bash
@@ -726,7 +729,7 @@ jobs:
   # The Pyodide (Emscripten) wheels, which yamc and yani publish
   # alongside the native ones: `micropip.install("yani")` in a browser
   # resolves one from PyPI. ci-pyodide.yml builds each and smoke-tests it
-  # inside Pyodide, and runs on its own for pushes and pull requests. It is
+  # inside Pyodide, and runs on its own for pull requests. It is
   # called from here only for the projects this run publishes, because the
   # trusted publishers are bound to this file and the uploads have to come
   # from the publish jobs below. Its artifacts are `wheels-pyodide-<project>`,
@@ -899,7 +902,7 @@ jobs:
         # context, and the MPI test files. The rest of the yamc suite runs,
         # without the mpi feature, in the Rust tests workflow, and running all
         # of it again here took over 20 minutes on each of two runners.
-        # Everywhere else (pushes to main, releases): the whole yamc suite with
+        # Everywhere else (the weekly run, releases): the whole yamc suite with
         # the mpi feature on, so every code path is also checked against the
         # real MPI calls on a single rank.
         shell: bash
@@ -942,10 +945,10 @@ jobs:
       # A pull request runs both on x86_64 Linux and one on each other
       # platform (the oldest on Windows, the newest on macOS and ARM Linux), so
       # both ends are covered somewhere and the macOS pool, the one PRs queue
-      # on, carries one job instead of two. A push to main runs all eight.
+      # on, carries one job instead of two. The weekly run runs all eight.
       #
-      # A release runs the pull-request five. It tags a commit on main whose
-      # push already ran all eight against the same source, so the release run
+      # A release runs the pull-request five. The weekly run tests main on all
+      # eight, so the release run
       # tests what it built on every platform and both Python ends, and `collect`
       # gates publishing on that. The three it drops are the second macOS,
       # Windows and ARM Linux jobs, and the macOS one is the job most likely

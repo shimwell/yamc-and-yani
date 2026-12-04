@@ -7,21 +7,20 @@
 name: WASM tests
 
 on:
-  push:
-    branches: [ main ]
+  # Not on a push to main: every change reaches main through a pull request,
+  # which already ran this workflow.
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # A change to prose alone cannot break a build or a test: no test, script or
-    # include_str! reads a Markdown file. Pushes to main and releases are not
-    # filtered.
+    # include_str! reads a Markdown file. Releases are not filtered.
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
   release:
     types: [published]
   workflow_dispatch:
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a push to main, a release and a manual
+# cancelled. Only pull-request runs: a release and a manual
 # dispatch always finish, so nothing that builds or publishes is cut short.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
