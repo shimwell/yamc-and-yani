@@ -757,7 +757,7 @@ run, come first, then those from what the windows did:
 | ``windows_below_source_weight``, ``windows_above_source_weight`` | windows where the source is born sit more than tenfold from the source weight | scale the windows so the source weight falls in the window at the source |
 | ``energy_bins_above_source``, ``energy_bins_below_source`` | the energy bins miss most source particles | extend the energy bins |
 | ``weight_floor_above_windows``, ``weight_floor_roulettes`` | ``weight_floor`` above some windows | lower ``weight_floor`` |
-| ``steep_neighbours`` | neighbouring voxels whose windows differ by more than ``max_split`` | a finer window mesh there, or a longer generation if the steps are noise |
+| ``steep_neighbours`` | neighbouring voxels whose windows differ by more than ``max_split`` (info: generated windows nearly always have such steps, and smoothing them did not make runs more efficient) | nothing, unless the run reports ``splits_capped``, ``arrive_too_heavy`` or ``tally_undersampled`` there: then a finer window mesh there |
 | ``steep_groups`` | neighbouring energy groups whose windows differ by more than ``max_split`` in a voxel | expected deep in a shield; fewer groups if the maps show heavy splitting there |
 | ``missing_windows``, ``no_window_collisions``, ``windows_never_acted`` | bins, or collisions, with no window | a longer generation, or a mesh and energy bins over where particles go |
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
@@ -777,7 +777,7 @@ tally in ``tally``, and its ``bins`` index that tally's ``mean``.
 
 Windows change only the variance and the cost, never the mean. A run with windows that disagrees with an analog run by more than its statistics is a bug, so report it. Everything else comes down to whether the windows put particles where the tally needs them, at a cost worth paying. Read the diagnostics in this order.
 
-**Before the run.** ``model.check_weight_windows()`` lists windows that cannot work, or will work badly: windows far above or below the source weight, energy bins that miss the source, a ``weight_floor`` above some windows, steps between neighbouring windows larger than ``max_split``, and bins with no window. ``windows.window(position, energy)`` gives the window at any point, and ``windows.to_vtkhdf(...)`` shows the whole map in ParaView next to the geometry. A voxel without a window (a negative lower bound, NaN in the file) leaves particles there analog.
+**Before the run.** ``model.check_weight_windows()`` lists windows that cannot work, or will work badly: windows far above or below the source weight, energy bins that miss the source, a ``weight_floor`` above some windows, and bins with no window. It lists steps between neighbouring windows larger than ``max_split`` too, for information: generated windows nearly always have them, and they cost a run little. ``windows.window(position, energy)`` gives the window at any point, and ``windows.to_vtkhdf(...)`` shows the whole map in ParaView next to the geometry. A voxel without a window (a negative lower bound, NaN in the file) leaves particles there analog.
 
 **After generation.** ``windows.generation`` says whether each DeGVR pass converged. If a pass stopped on ``"total_particles"`` or ``"max_runtime"`` with ``bin_relative_error`` above the target, it built the windows from a field that had not converged, and the deep voxels it never reached have no window. Run generation longer before judging the windows.
 

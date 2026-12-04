@@ -547,10 +547,11 @@ def test_check_weight_windows():
     floor = findings(lower_bounds=good, weight_floor=1e-1)["weight_floor_above_windows"]
     assert floor["bins"] == [7, 6, 5, 4, 3]  # lowest windows first
     # A hundredfold step between voxels 3 and 4 names voxel 4, where particles
-    # arrive too heavy; a missing window is listed too.
+    # arrive too heavy, for information only; a missing window is listed too.
     step = good[:4] + [x * 1e-2 for x in good[4:]]
     steep = findings(lower_bounds=step)["steep_neighbours"]
     assert steep["bins"] == [4] and steep["values"]["worst_ratio"] == pytest.approx(160.0)
+    assert steep["severity"] == "info"
     hole = findings(lower_bounds=good[:7] + [-1.0])["missing_windows"]
     assert hole["bins"] == [7] and hole["severity"] == "info"
 
