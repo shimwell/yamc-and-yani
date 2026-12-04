@@ -296,21 +296,39 @@ print(windows.generation["importance"])  # the importance pass
 ```
 
 After the two passes, one more runs at full density under the flux-based
-windows of one group. Every track keeps a ledger of the window bins it
-entered and the weight it entered them with; a split copy, and a photon a
-neutron made, start with their parent's. Every score of a particle's flux in
-the window mesh, weighted by the inverse of that voxel's flux as the windows
-estimate it (the objective of global FW-CADIS: every voxel to the same
-relative error), is credited to every bin on the scoring track's ledger. A
-bin's importance is the score credited to it over the weight that entered it,
-the score a particle there goes on to make, and its window is the inverse.
-Bins entered fewer than 20 times keep the flux-based window. With
-``energy_bins="auto"`` the importance is estimated in the fine groups and
-adjacent groups are merged while their windows agree within ``ratio``; with
-given ``energy_bins``, in those. A coupled generation credits both particles'
-flux, so a neutron's importance counts the photons it will make, and both
-particles' windows share one scale. The extra pass runs at most as long as the
-two before it took, for each energy group.
+windows of the groups the importance is estimated in. Every track keeps a
+ledger of the window bins it entered and the weight it entered them with; a
+split copy, and a photon a neutron made, start with their parent's. What is
+credited to the bins on the scoring track's ledger:
+
+- **The model's tallies, when it has any.** Every score of every tally,
+  weighted by the inverse of its bin's mean, which a first quarter of the
+  pass's budget measures under the same windows. Every bin of every tally
+  then counts for the same relative error: the objective FW-CADIS sets for a
+  set of tallies, here with their own cells or mesh, energy bins and dose
+  responses, and no deterministic solver. A detector cell's tally gives
+  windows aimed at the detector; a mesh tally, windows for the whole mesh.
+  ``generation["importance"]["tallies"]`` names the tallies credited.
+- **Otherwise, the flux in every voxel of the window mesh**, weighted by the
+  inverse of that voxel's flux as the windows estimate it: every voxel to the
+  same relative error.
+
+A bin's importance is the score credited to it over the weight that entered
+it, the score a particle there goes on to make, and its window is the
+inverse. Bins entered fewer than 20 times keep their flux-based window. With
+``energy_bins="auto"`` the importance is estimated in a coarse set of groups
+(about one per decade or two) with the tallies' energy edges, and adjacent
+groups are merged while their windows agree within ``ratio``; with given
+``energy_bins``, in those. A coupled generation credits both particles, so a
+neutron's importance counts the photons it will make, and both particles'
+windows share one scale. The extra pass runs at most as long as the two
+before it took, for each energy group.
+
+The pass runs under windows of the importance's groups, not one group's, so
+that each group reaches as deep as its own flux. In an iron shield, windows of
+one group follow the total flux, which neutrons below 1 MeV carry through
+iron's 24 keV window; they never send faster neutrons deep, and the fast
+group's importance there stays unknown.
 
 Energy is where flux-based windows go wrong and importance does not: the flux
 of slowed-down neutrons grows with density in the passes, and a flux-shaped
