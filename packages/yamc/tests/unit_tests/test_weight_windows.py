@@ -1123,10 +1123,10 @@ def test_auto_energy_bins_round_trip_and_bad_values():
         yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins="fine")
 
 
-def _polyethylene_block(**generator_kwargs):
+def _polyethylene_block(tallies=(), **generator_kwargs):
     """14 MeV neutrons into a thick polyethylene block, where the fast flux
     falls far faster than the thermal flux builds up: windows that depend on
-    energy."""
+    energy. ``tallies`` are built for the block's cell."""
     c12, h1 = _ROOT / "tests" / "C12.arrow", _ROOT / "tests" / "H1.arrow"
     if not (c12.exists() and h1.exists()):
         pytest.skip("C12/H1 fixtures missing")
@@ -1136,13 +1136,29 @@ def _polyethylene_block(**generator_kwargs):
     cyl = yamc.Cylinder(axis="z", radius=50.0, boundary="vacuum")
     z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
     z1 = yamc.Plane(axis="z", offset=80.0, boundary="vacuum")
-    geom = yamc.Geometry([yamc.Cell(region=cyl.below & z0.above & z1.below, material=poly)])
+    block = yamc.Cell(region=cyl.below & z0.above & z1.below, material=poly)
+    geom = yamc.Geometry([block])
     src = yamc.NeutronSource(
         position=(0, 0, 0.5), energy=14.06e6, direction=yamc.sources.Monodirectional([0, 0, 1])
     )
-    model = yamc.Model(geometry=geom, source=src, verbose=[])
+    model = yamc.Model(geometry=geom, source=src, tallies=[make(block) for make in tallies], verbose=[])
     gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", density_reduction=4.0, **generator_kwargs)
     return model, gen
+
+
+@pytest.mark.parametrize("importance", [False, True])
+def test_auto_energy_bins_keep_the_tallies_energy_edges(importance):
+    """A tally's energy edge is a group edge of automatic windows, so windows
+    can follow what the tally counts: in a thick shield the flux above a
+    threshold falls far faster than the total, and windows that lump it with
+    slower neutrons never send it deep. 2.5 MeV is no edge of the groups the
+    generation starts from; it is kept through the merging."""
+    fast = lambda cell: yamc.Tally(scores=["flux"], cells=cell, energy_bins=[1e-5, 2.5e6, 2e7], name="fast")
+    model, gen = _polyethylene_block(tallies=[fast], energy_bins="auto", importance=importance)
+    windows = model.generate_weight_windows(gen, total_particles=4_000, seed=1)
+    assert windows.energy_bins is not None
+    assert any(abs(e - 2.5e6) <= 1e-6 * 2.5e6 for e in windows.energy_bins), windows.energy_bins
+    assert any(abs(e - 2.5e6) <= 1e-6 * 2.5e6 for e in windows.generation["fine_energy_bins"])
 
 
 def test_auto_energy_bins_merge_the_fine_groups():

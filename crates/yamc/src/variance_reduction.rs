@@ -952,6 +952,29 @@ impl WeightWindowGeneratorDeGVR {
         }
     }
 
+    /// `bins` with every edge of `kept` that falls strictly inside them
+    /// added: the automatic groups get the energy edges of the model's
+    /// tallies, so a tally's threshold (fast flux above 1 MeV, say) is a
+    /// group edge its windows can follow.
+    pub fn with_kept_edges(mut bins: Vec<f64>, kept: &[f64]) -> Vec<f64> {
+        let (Some(&low), Some(&high)) = (bins.first(), bins.last()) else {
+            return bins;
+        };
+        for &e in kept {
+            if e > low && e < high && !Self::is_kept(e, &bins) {
+                bins.push(e);
+            }
+        }
+        bins.sort_by(f64::total_cmp);
+        bins
+    }
+
+    /// Whether `edge` is one of `kept`, to rounding.
+    pub fn is_kept(edge: f64, kept: &[f64]) -> bool {
+        kept.iter()
+            .any(|&k| (k - edge).abs() <= 1e-9 * k.abs().max(edge.abs()))
+    }
+
     /// This generator with explicit `energy_bins` and no automatic grouping.
     pub fn with_energy_bins(&self, energy_bins: Option<Vec<f64>>) -> Self {
         Self {
@@ -975,7 +998,13 @@ impl WeightWindowGeneratorDeGVR {
     /// of each other: one window for them all is then within a window width
     /// of each group's own. A group whose own shape is nowhere reliable
     /// takes the single-group window everywhere and joins its neighbours.
-    pub fn merge_energy_groups(&self, bins: &[f64], aligned: &AlignedField) -> Vec<f64> {
+    /// No group is joined across an edge of `kept`.
+    pub fn merge_energy_groups(
+        &self,
+        bins: &[f64],
+        aligned: &AlignedField,
+        kept: &[f64],
+    ) -> Vec<f64> {
         let nv = self.mesh.num_voxels();
         let ng = bins.len().saturating_sub(1);
         let mut edges = vec![bins[0]];
@@ -991,9 +1020,11 @@ impl WeightWindowGeneratorDeGVR {
                     && r < AUTO_GROUPS_MAX_RELATIVE_ERROR
             };
             let w = |v: usize| aligned.flux[base + v];
-            let fits = (0..nv).all(|v| {
-                !reliable(v) || hi[v] == 0.0 || hi[v].max(w(v)) <= self.ratio * lo[v].min(w(v))
-            });
+            // A kept edge (a tally's) always starts a group.
+            let fits = !(g > 0 && Self::is_kept(edge, kept))
+                && (0..nv).all(|v| {
+                    !reliable(v) || hi[v] == 0.0 || hi[v].max(w(v)) <= self.ratio * lo[v].min(w(v))
+                });
             if !fits {
                 edges.push(edge);
                 lo.fill(f64::INFINITY);
@@ -1891,15 +1922,42 @@ mod tests {
             0.0, 0.0, 0.0, 0.0,
         ];
         let rel = [0.05; 20];
-        let merged = generator.merge_energy_groups(&bins, &field(&flux, &rel));
+        let merged = generator.merge_energy_groups(&bins, &field(&flux, &rel), &[]);
         assert_eq!(merged, [1.0, 4.0, 6.0]);
         let collapsed = generator.collapse_groups(&bins, &flux, &merged);
         assert_eq!(collapsed, [24.0, 12.0, 9.0, 3.0, 8.0, 4.0, 0.04, 0.02]);
         // A stricter ratio splits group 2 off too; groups 0 and 1 agree, so
         // they still merge.
         assert_eq!(
-            degvr(3.0, 1.5, 4.0).merge_energy_groups(&bins, &field(&flux, &rel)),
+            degvr(3.0, 1.5, 4.0).merge_energy_groups(&bins, &field(&flux, &rel), &[]),
             [1.0, 3.0, 4.0, 6.0]
+        );
+    }
+
+    #[test]
+    fn groups_never_merge_across_a_tally_edge() {
+        // Three groups whose windows agree everywhere merge into one, unless
+        // a tally has an edge between them: a fast-flux tally above 3 keeps
+        // its threshold as a group edge.
+        let generator = degvr(3.0, 5.0, 4.0);
+        let bins = [1.0, 2.0, 3.0, 4.0];
+        let flux = [8.0, 4.0, 2.0, 1.0, 8.0, 4.0, 2.0, 1.0, 8.0, 4.0, 2.0, 1.0];
+        let rel = [0.05; 12];
+        assert_eq!(
+            generator.merge_energy_groups(&bins, &field(&flux, &rel), &[]),
+            [1.0, 4.0]
+        );
+        assert_eq!(
+            generator.merge_energy_groups(&bins, &field(&flux, &rel), &[3.0, 100.0]),
+            [1.0, 3.0, 4.0]
+        );
+        // The automatic groups get the edge in the first place, once.
+        assert_eq!(
+            WeightWindowGeneratorDeGVR::with_kept_edges(
+                vec![1.0, 10.0, 100.0],
+                &[0.5, 3.0, 10.0, 1e3]
+            ),
+            [1.0, 3.0, 10.0, 100.0]
         );
     }
 
@@ -1913,17 +1971,20 @@ mod tests {
         let mut rel = [0.05; 8];
         rel[7] = 0.9;
         assert_eq!(
-            generator.merge_energy_groups(&bins, &field(&flux, &rel)),
+            generator.merge_energy_groups(&bins, &field(&flux, &rel), &[]),
             [1.0, 3.0]
         );
         rel[7] = 0.05;
         assert_eq!(
-            generator.merge_energy_groups(&bins, &field(&flux, &rel)),
+            generator.merge_energy_groups(&bins, &field(&flux, &rel), &[]),
             [1.0, 2.0, 3.0]
         );
         let mut borrowed = field(&flux, &rel);
         borrowed.own[7] = false;
-        assert_eq!(generator.merge_energy_groups(&bins, &borrowed), [1.0, 3.0]);
+        assert_eq!(
+            generator.merge_energy_groups(&bins, &borrowed, &[]),
+            [1.0, 3.0]
+        );
     }
 
     #[test]
