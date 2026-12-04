@@ -49,6 +49,7 @@ builds, the wasm blobs and the release procedure, are in
 | [`ci-wasm.yml`](.github/workflows/ci-wasm.yml) | the wasm32 builds |
 | [`ci-pyodide.yml`](.github/workflows/ci-pyodide.yml) | the Pyodide wheels, and both online pages run against them |
 | [`licenses.yml`](.github/workflows/licenses.yml) | the third-party license bundle shipped in each wheel |
+| [`warm-caches.yml`](.github/workflows/warm-caches.yml) | on main only: builds what the Rust tests build, so pull requests start from a warm cache |
 | [`commit-authors.yml`](.github/workflows/commit-authors.yml) | commit authorship on every pull request |
 
 ## Licence

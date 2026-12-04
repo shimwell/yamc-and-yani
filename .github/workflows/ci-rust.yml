@@ -1,23 +1,22 @@
 name: Rust tests
 
 on:
-  push:
-    branches: [ main ]
+  # Not on a push to main: every change reaches main through a pull request,
+  # which already ran this workflow.
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # A change to prose alone cannot break a build or a test: no test, script or
-    # include_str! reads a Markdown file. Pushes to main are not filtered.
+    # include_str! reads a Markdown file.
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
-  # Not on a release. A release tags a commit on main whose push already ran
-  # this whole workflow, and nothing here builds or publishes what goes out, so
-  # a second run only competed with the release's own wheel builds for runners,
+  # Not on a release. A release tags a commit on main whose pull request ran
+  # this workflow, and nothing here builds or publishes what goes out, so a
+  # second run only competed with the release's own wheel builds for runners,
   # the macOS ones above all.
   workflow_dispatch:
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a push to main and a manual dispatch
-# always finish.
+# cancelled. Only pull-request runs: a manual dispatch always finishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -38,9 +37,8 @@ jobs:
         # The latest image of each OS on every run. macos-latest and macos-15
         # are both Apple Silicon (macos-26-arm64 and macos-15-arm64), so a pull
         # request runs only the latest, which keeps it off the macOS queue PRs
-        # wait on. A push to main and a manual dispatch add macos-15
-        # back, so the older macOS the wheels are built on still gets the Rust
-        # suite once per merge.
+        # wait on. A manual dispatch adds macos-15 back, for the older
+        # macOS the wheels are built on.
         os: >-
           ${{ fromJSON(github.event_name == 'pull_request'
           && '["ubuntu-latest","windows-latest","macos-latest"]'

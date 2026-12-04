@@ -3,7 +3,7 @@
 #
 # yamc-online and yani-online (online/, the browser pages that run yamc and
 # yani Python on Pyodide) install these wheels from PyPI once published. On
-# pushes and pull requests the `online` job below builds each page with the
+# pull requests the `online` job below builds each page with the
 # wheel this run built and runs its checks, so an API change that breaks an
 # example or the page fails here, not on the published page.
 #
@@ -11,20 +11,19 @@
 # to ci-python.yml, so the upload has to come from a job in that file: on a
 # release (or a dispatch that publishes) ci-python.yml calls this workflow for
 # the projects it publishes, and its `collect` job picks each artifact up by the
-# `wheels-*` name like any other wheel of that project. Pushes and pull
-# requests run this file on its own, for both projects, to keep the builds and
+# `wheels-*` name like any other wheel of that project. Pull requests run this
+# file on its own, for both projects, to keep the builds and
 # the smoke tests honest.
 name: Pyodide wheel
 
 on:
-  push:
-    branches: [ main ]
+  # Not on a push to main: every change reaches main through a pull request,
+  # which already ran this workflow.
   # Every pull request, whatever its base, so a PR stacked on another
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # A change to prose alone cannot break a build or a test: no test, script or
-    # include_str! reads a Markdown file. Pushes to main and releases are not
-    # filtered.
+    # include_str! reads a Markdown file.
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE*']
   workflow_dispatch:
   # ci-python.yml, on a run that publishes. Not a `release` trigger here as
@@ -50,9 +49,8 @@ on:
         default: ""
 
 # A newer push to a pull request makes its older run moot, so that run is
-# cancelled. Only pull-request runs: a push to main and a manual dispatch always
-# finish, as does a call from ci-python.yml, so nothing that builds or publishes
-# is cut short. Anything but a pull request groups by run id, so it never
+# cancelled. Only pull-request runs: a manual dispatch always finishes, as does
+# a call from ci-python.yml, so nothing that builds or publishes is cut short. Anything but a pull request groups by run id, so it never
 # queues behind (or is replaced by) another run. The group names this file
 # rather than reading `github.workflow`, which in a called workflow is the
 # caller's name: it would land in ci-python.yml's own group and wait on the run
@@ -87,7 +85,7 @@ jobs:
       # One project's failure says nothing about the other's wheel.
       fail-fast: false
       matrix:
-        # Both on a push or a pull request, where there are no inputs.
+        # Both on a pull request or a dispatch, where there are no inputs.
         project: ${{ fromJSON(inputs.projects || '["yamc", "yani"]') }}
     env:
       PROJECT: ${{ matrix.project }}
