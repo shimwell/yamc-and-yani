@@ -2,7 +2,7 @@
 //!
 //! This crate writes `reactions/reactions.arrow` with the reaction name taken
 //! verbatim from `endf::chain` (`ReactionPath::kind`), and `yani` resolves that
-//! name to an MT through `REACTION_MT_MAP` to find the cross section to fold. A
+//! name to an MT through `reaction_mt_pairs` to find the cross section to fold. A
 //! name the map does not hold resolves to no MT, so the rate is never computed
 //! and the reaction vanishes from the network. Nothing errors.
 //!
@@ -12,7 +12,7 @@
 //! Neither side could see the other's vocabulary.
 //!
 //! The check used to live in the Python converter's test suite, where it had to
-//! parse `REACTION_MT_MAP` out of the Rust source with a regex (the resolver is
+//! parse yani's name-to-MT table out of the Rust source with a regex (the resolver is
 //! not exposed to Python) and compare it against the endf-python fork's
 //! `REACTIONS` table, which meant it only ran where the fork was installed. Now
 //! that both sides are Rust it calls the real resolver against the real table,
@@ -65,10 +65,10 @@ fn every_name_the_writer_can_emit_resolves_on_the_reader_side() {
     assert!(
         unresolvable.is_empty(),
         "the transmutation writer can emit reaction names that yani's \
-         REACTION_MT_MAP does not resolve: {unresolvable:?}. These fail \
+         reaction_mt_pairs does not resolve: {unresolvable:?}. These fail \
          silently: the name maps to no MT, so the rate is never computed and \
          the reaction vanishes from the network. Add them to \
-         REACTION_MT_MAP in crates/yani/src/reactions.rs."
+         reaction_mt_pairs in crates/yani/src/reactions.rs."
     );
 }
 
