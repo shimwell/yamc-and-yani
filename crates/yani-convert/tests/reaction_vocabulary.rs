@@ -19,7 +19,7 @@
 //! so a rename on either side is a test failure here rather than a silent
 //! vocabulary drift.
 
-use endf::REACTIONS;
+use endf::transmutation_reactions;
 
 /// Every reaction name this crate can write into `reactions/reactions.arrow`.
 ///
@@ -28,14 +28,14 @@ use endf::REACTIONS;
 /// `Chain::from_endf`), and this crate adds MT=5's `(n,X)` rows itself
 /// (`yani_convert::anything`). Those three sources are the whole vocabulary.
 fn writer_vocabulary() -> Vec<&'static str> {
-    // Asserted rather than assumed: if `REACTIONS` ever gains a "fission" entry
+    // Asserted rather than assumed: if the table ever gains a "fission" entry
     // of its own, this list would quietly grow a duplicate and the reason for
     // the special case would be lost.
     assert!(
-        !REACTIONS.iter().any(|r| r.name == "fission"),
-        "REACTIONS now carries \"fission\" itself, so the special case below is stale"
+        !transmutation_reactions().iter().any(|r| r.name == "fission"),
+        "transmutation_reactions now carries \"fission\" itself, so the special case below is stale"
     );
-    REACTIONS
+    transmutation_reactions()
         .iter()
         .map(|r| r.name)
         .chain(std::iter::once("fission"))
@@ -43,11 +43,10 @@ fn writer_vocabulary() -> Vec<&'static str> {
         .collect()
 }
 
-/// The converter cannot link `yani`, so it names MT=5's kind itself; the two
-/// spellings are one name, and it is MT=5 on the reader's side.
+/// MT=5's kind, which both sides take from `endf`, is MT=5 on the reader's
+/// side.
 #[test]
 fn the_anything_kind_is_the_readers_mt5() {
-    assert_eq!(yani_convert::anything::ANYTHING, yani::reactions::ANYTHING);
     assert_eq!(
         yani::reaction_type_to_mt(yani_convert::anything::ANYTHING),
         Some(5)
@@ -81,11 +80,11 @@ fn every_name_the_writer_can_emit_resolves_on_the_reader_side() {
 #[test]
 fn a_shared_name_means_the_same_mt_on_both_sides() {
     let mut disagreements = Vec::new();
-    for info in REACTIONS.iter() {
+    for info in transmutation_reactions() {
         if let Some(mt) = yani::reaction_type_to_mt(info.name)
             && !info.mts.contains(&mt)
         {
-            disagreements.push((info.name, mt, info.mts));
+            disagreements.push((info.name, mt, &info.mts));
         }
     }
 
