@@ -1403,6 +1403,13 @@ async function main() {
   await page.waitForFunction(() => document.getElementById("status").textContent.startsWith("Ready"), null, { timeout: 30000 });
   ok(`page boots and the solver starts (${Date.now() - bootStarted} ms from file://)`);
 
+  // The header names the release the page is built for, from the build rather
+  // than from config.js, which the form must not load.
+  const { WHEEL: builtWheel, YANI_CORE_VERSION: builtVersion } = await import("./dist/config.js");
+  eq(await page.textContent("#version"), `yani ${builtVersion}`, "the header names the yani version");
+  eq(await page.getAttribute("#version", "href"), builtWheel ? null : `https://pypi.org/project/yani/${builtVersion}/`,
+    builtWheel ? "with no PyPI link for a wheel built here" : "and links to it on PyPI");
+
   // What to cite sits under the dropdowns and follows them. ENDF/B-VIII.1 for
   // everything by default, so one entry; UKAEA's decay data for decay makes
   // two, and its reference has no DOI to link.

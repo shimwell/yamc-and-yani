@@ -67,6 +67,9 @@
   }
   header { margin: 0 0 .75rem; }
   h1 { font-size: 1.3rem; margin: 0 0 .15rem; font-weight: 600; }
+  .title { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+  .version { color: var(--muted); font-family: var(--mono); font-size: .8rem; text-decoration: none; }
+  a.version[href]:hover { color: var(--accent); text-decoration: underline; }
   header p { margin: 0; color: var(--muted); font-size: .88rem; }
   a { color: var(--accent); }
   code {
@@ -198,7 +201,11 @@
 </style>
 
 <header>
-  <h1>yamc online</h1>
+  <div class="title">
+    <h1>yamc online</h1>
+    <!-- The yamc release the page runs, filled in by app.js from config.js. -->
+    <a class="version" id="version"></a>
+  </div>
   <p>
     Write <a href="https://fusion-neutronics.github.io/yamc-and-yani/yamc/">yamc</a> Python and run it in
     your browser: neutron, photon and coupled transport, variance reduction, transmutation and

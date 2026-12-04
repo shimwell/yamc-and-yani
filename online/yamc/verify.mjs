@@ -144,6 +144,11 @@ try {
   ok(`booted: ${booted}`);
   if (WHEEL) ok(`installed yamc from ${WHEEL}, not PyPI`);
   else check(booted.includes(`yamc ${YAMC_CORE_VERSION} `), `installed yamc ${YAMC_CORE_VERSION} from PyPI`, booted);
+  check((await page.textContent("#version")) === `yamc ${YAMC_CORE_VERSION}`, "the header names the yamc version",
+    await page.textContent("#version"));
+  const versionHref = await page.getAttribute("#version", "href");
+  if (WHEEL) check(versionHref === null, "with no PyPI link for a wheel built here", versionHref);
+  else check(versionHref === `https://pypi.org/project/yamc/${YAMC_CORE_VERSION}/`, "and links to it on PyPI", versionHref);
   check(await app(() => self.crossOriginIsolated), "cross-origin isolated, so Stop can interrupt");
 
   const titles = await app(() => [...document.getElementById("example").options].map((o) => o.text));
