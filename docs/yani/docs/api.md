@@ -63,6 +63,7 @@ covers, and what a sigma of zero does and does not mean, is in
 ::: yani.TransmutationChain
 ::: yani.cache_dir
 ::: yani.available_nuclear_data_libraries
+::: yani.download_library
 ::: yani.verify_library
 ::: yani.lookup_neutron_cross_section_data
 ::: yani.set_neutron_cross_section_data_entry

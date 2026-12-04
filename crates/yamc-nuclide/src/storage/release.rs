@@ -88,6 +88,36 @@ pub const NOTICE: &str = "NOTICE.md";
 /// The folder of a release that holds the transmutation chain's subsections.
 const TRANSMUTATION: &str = "transmutation";
 
+/// The parts of a library a release can carry, by the names a library build
+/// makes them under and a library download selects them by: the particle
+/// folders ([`PARTICLES`]), then the transmutation subsections, each published
+/// as `transmutation/<part>.arrow/`.
+pub const PARTS: [&str; 8] = [
+    "neutron",
+    "photon",
+    "photonuclear",
+    "thermal",
+    "decay",
+    "reactions",
+    "fission_yields",
+    "branching",
+];
+
+/// The part of [`PARTS`] the release path `path` belongs to, or `None` for a
+/// file outside every part, such as [`NOTICE`].
+pub fn part_of(path: &str) -> Option<&'static str> {
+    let (top, rest) = path.split_once('/')?;
+    let chain = top == TRANSMUTATION;
+    let name = if chain {
+        rest.split_once('/')?.0.strip_suffix(".arrow")?
+    } else {
+        top
+    };
+    PARTS
+        .into_iter()
+        .find(|part| *part == name && chain != PARTICLES.contains(part))
+}
+
 /// The query parameter every request for `latest.json` carries, with a random
 /// value, so the CDN in front of the origin cannot answer it from its cache.
 ///
@@ -950,7 +980,9 @@ fn converters(
 /// time: a library is thousands of files and gigabytes, and one reader leaves
 /// most of a disk's bandwidth unused. At most 16 readers, as
 /// `release_manifest.py` uses, and one in a wasm build, which has no threads.
-fn hash_files<P: AsRef<Path> + Sync>(paths: &[P]) -> Vec<std::io::Result<(u64, String)>> {
+pub(crate) fn hash_files<P: AsRef<Path> + Sync>(
+    paths: &[P],
+) -> Vec<std::io::Result<(u64, String)>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let readers = if cfg!(target_family = "wasm") {
         1
@@ -1381,6 +1413,37 @@ mod tests {
             "manifest": "x/manifest.json", "manifest_sha256": "00", "manifest_bytes": 1
         });
         assert!(parse_latest("endf-b8.1", pointer.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn every_published_path_names_its_part() {
+        for (path, part) in [
+            ("neutron/Fe56.arrow/reactions.arrow", Some("neutron")),
+            ("neutron/index.json", Some("neutron")),
+            ("photon/Fe.arrow/photon.arrow", Some("photon")),
+            (
+                "photonuclear/U238.arrow/reactions.arrow",
+                Some("photonuclear"),
+            ),
+            ("thermal/c_H_in_H2O.arrow/version.json", Some("thermal")),
+            ("transmutation/decay.arrow/nuclides.arrow", Some("decay")),
+            (
+                "transmutation/branching.arrow/branching.arrow",
+                Some("branching"),
+            ),
+            (
+                "transmutation/fission_yields.arrow/fission_yields.arrow",
+                Some("fission_yields"),
+            ),
+            (NOTICE, None),
+            ("manifest.json", None),
+            // A particle is not a subsection, nor a subsection a particle.
+            ("transmutation/neutron.arrow/x", None),
+            ("decay/x", None),
+            ("transmutation/decay/x", None),
+        ] {
+            assert_eq!(part_of(path), part, "{path}");
+        }
     }
 
     #[test]
