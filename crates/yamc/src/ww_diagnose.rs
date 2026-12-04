@@ -496,6 +496,47 @@ pub fn check_generation(
             );
         }
     }
+    if report.importance.is_some() {
+        if !report.importance_unreached.is_empty() {
+            out.push(
+                Finding::new("importance_unreached", Severity::Warning, Some(p))
+                    .message(format!(
+                        "the importance pass never scored {}: nothing they score was \
+                         credited, so these windows do not aim at them and, where no \
+                         other tally's importance reaches, keep the flux-based windows.",
+                        report
+                            .importance_unreached
+                            .iter()
+                            .map(|n| format!("{n:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                    .suggest(
+                        "Generate longer (max_runtime=) or with a smaller relative_error, so the \
+                         importance pass reaches them; for a target behind a deep shield, give \
+                         targets=[cells] for local windows instead.",
+                    )
+                    .value("tallies", report.importance_unreached.len() as f64),
+            );
+        }
+        if let Some(&share) = report.importance_known_share.get(field)
+            && share < IMPORTANCE_SPARSE_SHARE
+        {
+            out.push(
+                Finding::new("importance_sparse", Severity::Info, Some(p))
+                    .message(format!(
+                        "only {:.0}% of the {k} window bins have an importance resting on \
+                         enough entries; the rest keep their flux-based windows.",
+                        100.0 * share
+                    ))
+                    .suggest(
+                        "Fine where particles that matter seldom go. If the targets sit there, \
+                         generate longer so the importance pass reaches them.",
+                    )
+                    .value("known_share", share),
+            );
+        }
+    }
     let Some(errors) = report
         .window_relative_error
         .get(field)
@@ -548,6 +589,10 @@ pub fn check_generation(
 // ---------------------------------------------------------------------------
 // Tallies
 // ---------------------------------------------------------------------------
+
+/// Below this share of window bins with an importance, `check_generation`
+/// notes that most windows fell back on the flux.
+pub const IMPORTANCE_SPARSE_SHARE: f64 = 0.1;
 
 /// A bin's error estimate is unreliable above this relative variance of the
 /// variance, as the statistical checks judge it.

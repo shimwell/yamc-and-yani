@@ -248,10 +248,16 @@ for f in windows.diagnose():
     print(f["code"], f["message"])  # e.g. noisy_windows, generation_cut_short, steep_neighbours
 ```
 
-It reports a pass that stopped on its budget before converging
-(``generation_cut_short``), window bins uncertain by more than 100%
-(``noisy_windows``, worst first in ``bins``), and the checks of
-``model.check_weight_windows()`` that need no source.
+It reports:
+
+- a pass that stopped on its budget before converging (``generation_cut_short``);
+- window bins uncertain by more than 100% (``noisy_windows``, worst first in ``bins``);
+- for windows from importances, the model's tallies the importance pass never
+  scored, so the windows do not aim at them (``importance_unreached``: generate
+  longer, or give ``targets`` for a target behind a deep shield), and windows
+  of which fewer than 10% of bins have an importance, the rest keeping their
+  flux-based windows (``importance_sparse``);
+- the checks of ``model.check_weight_windows()`` that need no source.
 
 The windows' scale is set at the source. Generation first scales each energy
 group's windows to its flux peak, then scales them all by one factor, so the
