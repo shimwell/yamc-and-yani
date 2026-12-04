@@ -1051,7 +1051,8 @@ impl PyTransportResults {
         let n = result.n_histories;
         if n == 0 || secs.is_nan() || secs <= 0.0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "these results record no histories or no run time, so there is nothing to                  project from",
+                "these results record no histories or no run time, so there is nothing to \
+                 project from",
             ));
         }
         let per_history = secs / n as f64;
