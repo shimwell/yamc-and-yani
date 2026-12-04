@@ -28,14 +28,40 @@ What each of those means in practice is on [Why YAMC](why_yamc.md).
 
 ## Explore
 
+The sections below are in the same order as the menu.
+
 - [Why YAMC](why_yamc.md): what it does well, and where to read more about each
 - [Installation](installation.md): install with `pip`, no compilation step
 - [Quick start](quick_start.md): a minimal simulation end to end
-- [yamc online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/): run yamc in your browser, nothing to install
-- [Usage guide](usage_guide.md): what each feature does and every option it takes, one page per part of the API
-- [Examples](examples/index.md): complete fusion neutronics analyses, start to finish, each answering one question
-- [Nuclear data libraries](nuclear_data_libraries.md): the six you can choose between, and how much is in each
+- [Try it online](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/): run yamc in your
+  browser, nothing to install. [Run in your browser](gallery/online.md) lists the examples it opens.
+- [Usage guide](usage_guide.md): how each part of the code works, one feature per page. Each page
+  covers every option the feature takes (defaults, units, when to change it, the errors to expect)
+  with short snippets that run in seconds.
+    - Nuclear data: the [libraries](nuclear_data_libraries.md) to choose between, and
+      [configuring and inspecting cross sections](nuclear_data.md)
+    - Building a model: [materials](materials.md), [geometry](geometry.md), [sources](sources.md),
+      [tallies](tallies.md), [models](models.md) and [weight windows](weight_windows.md)
+    - Running it: [transport](simulate_transport.md), [transmutation](simulate_transmutation.md)
+      and [shutdown dose](simulate_shutdown_dose.md)
+    - [Results](results.md): statistics, units, plotting and export
+    - Galleries, each feature's variety in pictures: [nuclear data](gallery/nuclear_data.md),
+      [materials](gallery/materials.md), [geometry](gallery/geometry.md),
+      [sources](gallery/sources.md), [visualisation](gallery/visualise.md) and
+      [particle tracks](gallery/particle_tracks.md)
+- [Examples](examples/index.md): end-to-end simulations of the kind a fusion neutronics analysis
+  runs, each answering one question from materials to plots and a conclusion, and linking to the
+  usage pages for the options it uses.
+    - [What TBR does my blanket give?](examples/tbr_sweep.md)
+    - [How much faster is variance reduction behind a shield?](examples/variance_reduction.md)
+    - [How hot does the breeder get?](examples/thermal_coupling.md)
+    - [Does my own ENDF evaluation agree with the library?](examples/endf_to_transport.md)
+- [Method](method.md): the physics and numerics behind the code, from nuclear data, tracking and
+  collisions through coupled neutron-photon transport, variance reduction, tallies and statistics
+  to transmutation coupling, shutdown dose and nuclear-data uncertainty, with references
 - [Python API](api.md): the type-annotated reference, generated from the package's stubs
+- [Download as PDF](https://fusion-neutronics.github.io/yamc-and-yani/yamc/yamc-documentation.pdf):
+  all of the above as one document
 
 To ask questions or get support, try the
 [GitHub Discussions](https://github.com/fusion-neutronics/yamc-and-yani/discussions) page.

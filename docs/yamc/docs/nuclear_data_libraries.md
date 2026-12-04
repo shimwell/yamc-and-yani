@@ -399,9 +399,74 @@ capturing material, and neutron-only heating. The same nuclides in
 [`jendl-5.0`][cite-jendl-5.0], [`fendl-3.2d`][cite-fendl-3.2d] and
 [`tendl-2017`][cite-tendl-2017] carry their capture photons once.
 
-The data is published as evaluated and not patched, and yamc does not warn.
-For a photon or heating result in hafnium, ytterbium, or a material rich in
+The data is published as evaluated and not patched, and yamc does not warn:
+the check in the next section looks for capture photons that fall short, not
+for an excess. For a photon or heating result in hafnium, ytterbium, or a material rich in
 In113, Se78 or Kr84, take those nuclides from another library.
+
+### Capture photons short of the capture energy release
+
+A radiative capture (MT 102) releases its Q value plus the neutron's
+centre-of-mass energy, ``E A / (A + 1)``, and all of it leaves as photons,
+less a recoil of a few keV. A coupled run emits the photons that capture's
+photon products carry, and the ``heating-local`` score deposits them (see
+[Heating](method.md#heating)). Where the products carry less than the capture
+releases, both are short by the difference.
+
+`yamc-nuclide`'s `capture_photon_scan` example sets the two side by side,
+nuclide by nuclide, at 294 K:
+
+```bash
+cargo run -p yamc-nuclide --features download-tls --release \
+    --example capture_photon_scan -- endf-b8.1 Kr86 Ca42 Fe56
+```
+
+The comparison runs from the lowest energy up to the first inelastic
+threshold (MT 4, or the first of MT 51 to 91), since above it photons lumped
+on nonelastic could be inelastic scattering's. Below it, photon production
+lumped on total, nonelastic or disappearance (MT 1, 3 or 101) is counted as
+capture's where the products alone fall short, which bounds the shortfall from
+below.
+
+Over every nuclide with capture and a positive capture Q value, these fall more
+than 10% short somewhere below inelastic (the size at thermal for those short
+there, else the largest):
+
+| Library | Compared | More than 10% short |
+|---|---|---|
+| ``endf-b8.1`` | 540 | no capture photons: Ce140, Ce142, N15, O17, O18, Sr88; short at thermal: Kr86 (-61%), Pb204 (-56%), Ca42 (-51%), Ca44 (-48%), Ca48 (-39%), Ca40 (-34%), Ca43 (-34%), Si32 (-31%), Ca46 (-30%), Re187 (-23%), Re185 (-19%), Si31 (-15%), Ni63 (-12%), Cr52 (-12%), Fe54 (-11%); short over part of the range: Al27 (-99%), Ta180 (-91%), Xe123 (-91%), Mo97 (-50%), N14 (-19%), S35 (-15%), Cl37 (-13%), Cl36 (-12%), Cr54 (-11%) |
+| ``fendl-3.2d`` | 190 | no capture photons: Ar36, Ar38, Ar40, Ba130, Ba132, Ba134, Ba135, Ba136, Ba137, Ba138, Cd108, Cd110, Cd112, Cd113, Cd114, Cd116, Ce140, Ce142, Ga69, Ga71, N15, Rh103, Sb121, Sb123; short at thermal: Ge73 (-62%), Pb204 (-56%), Ge72 (-51%), Pb206 (-50%), Bi209 (-48%), Sc45 (-48%), O17 (-48%), Ge70 (-47%), Ge76 (-45%), Ge74 (-45%), Pt190 (-43%), S32 (-37%), Pb207 (-37%), S33 (-35%), Lu176 (-33%), Ca46 (-24%), Pb208 (-20%), Cr52 (-12%), Fe54 (-11%); short over part of the range: Mo96 (-63%), Mo94 (-62%), O16 (-59%), Br81 (-57%), Mo100 (-43%), Re185 (-39%), Mo98 (-39%), Lu175 (-38%), Re187 (-36%), Ni61 (-31%), Mo97 (-26%), Hf180 (-25%), Hf176 (-19%), Pt198 (-18%), Hf178 (-16%), Cl37 (-13%), Pt196 (-12%), Hf179 (-12%), Cr54 (-11%) |
+| ``jeff-4.0`` | 589 | no capture photons: C13, He3, O18; short at thermal: U233 (-14%), Pd108 (-12%), Cr52 (-12%), Fe54 (-11%); short over part of the range: O16 (-59%), Fe58 (-52%), Hf180 (-50%), Hf174 (-24%), N14 (-19%), Hf178 (-18%), Si28 (-17%), Cl37 (-13%), Cr54 (-11%) |
+| ``jendl-5.0`` | 731 | no capture photons: Ar40, Ra223, Ra224, Ra225, Ra226, Sc45; short at thermal: Si30 (-34%), Ca46 (-24%), Zr89 (-12%); short over part of the range: H2 (-100%), Ce142 (-80%), Se80 (-74%), Kr84 (-71%), Xe135 (-69%), Se82 (-67%), Kr82 (-63%), Mo96 (-63%), Mo94 (-62%), Xe130 (-62%), Se76 (-59%), Br81 (-57%), Xe136 (-53%), Hf181 (-48%), Xe132 (-47%), Kr78 (-47%), Xe128 (-45%), Mo100 (-43%), Ga71 (-41%), Rb85 (-40%), Cd116 (-40%), Mo98 (-39%), Hf182 (-38%), Er170 (-37%), Sb123 (-37%), Se74 (-37%), Cd112 (-36%), Yb174 (-34%), Xe126 (-28%), Sb125 (-28%), Se78 (-27%), Cd114 (-27%), Kr83 (-26%), Y91 (-26%), Cd108 (-26%), Mo97 (-26%), Kr80 (-25%), Hf180 (-25%), Cd110 (-23%), Cd106 (-22%), Ru102 (-22%), Kr86 (-21%), Ga69 (-20%), Ru98 (-20%), Ru96 (-20%), Hf176 (-19%), Yb176 (-19%), Ce141 (-18%), Y89 (-18%), Ru106 (-18%), Ru100 (-16%), Hf178 (-16%), Rb86 (-16%), Yb172 (-16%), Y90 (-15%), Ru104 (-15%), Er167 (-14%), Yb173 (-14%), Yb171 (-13%), Hf179 (-12%), I135 (-11%), Rb87 (-10%), Se77 (-10%), Sb121 (-10%) |
+| ``tendl-2017`` | 2799 | no capture photons: C13, Cf247, Cf249, Es253, Es254, Es254_m1, He3, N15, O17, U235_m1; short over part of the range: O16 (-59%), N14 (-19%), B11 (-16%) |
+| ``tendl-2025`` | 2847 | no capture photons: Es253, Es254, Es254_m1, O22, Rh105_m1, U235, U235_m1; short at thermal: Pr142_m1 (-13%), Pd108 (-12%); short over part of the range: Li7 (-11%) |
+
+JEFF-4.0's and JENDL-5.0's H1 warn too, and are left out above: there the
+fault is in yamc's conversion, not the evaluation. Their capture photon tables
+carry zero probability from 0.0253 eV up, so ``heating-local`` misses the
+2.22 MeV photon of a hydrogen capture, while transport still emits it. Until
+those libraries are republished, take H1 from ``endf-b8.1`` or ``fendl-3.2d``
+for ``heating-local`` in a hydrogenous material.
+
+The rest are in the evaluations as published. ENDF/B-VIII.1's Kr86 gives 2.14 MeV
+of photons per capture at thermal, where a capture releases 5.52 MeV, and the
+calcium isotopes, Pb204 and the rhenium isotopes are short at every energy below
+inelastic. Its Al27 carries the full 7.7 MeV up to 10 keV and then almost
+none, climbing back by 100 keV, across the capture resonance at 35 keV; its
+Ta180 and Xe123 are short below thermal only.
+
+Some products carry more than the capture releases: the 17 nuclides of the
+previous section, which carry it twice, and ENDF/B-VIII.1's U241, 8% over. Only
+a shortfall is warned about.
+
+The data is used as published. When a run loads a nuclide for transport whose
+products fall more than 10% short below inelastic, it warns once, naming the
+nuclide, library, energy and both energies per capture. Smaller gaps are not
+warned about: ENDF/B-VIII.1's Fe56, Fe57, Fe58, Mn55 and Cr53 fall 4% to 7%
+short somewhere below inelastic, so a steel's capture photons in a coupled run
+are a few percent low. Where capture photons matter (prompt-gamma dose,
+photon heating, or ``heating-local``) in one of the nuclides above, take it from
+a library that carries them.
 
 ### Fission photons short of the fission energy release
 

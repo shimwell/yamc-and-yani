@@ -130,6 +130,8 @@ async function main() {
   const spectra = spectraJs.replace(/^export\s+/gm, "");
 
   const plotlyGz = gzipSync(plotly, { level: 9 });
+  // Before the page, which names the release it works out.
+  const tab = await pythonTab(wheel);
 
   // worker.js is inlined as a string rather than concatenated: it is the
   // source the page hands to `new Worker`, so it has to survive as text.
@@ -138,6 +140,8 @@ async function main() {
     .replace('"__WASM_JS__"', JSON.stringify(glue))
     .replace('"__WORKER_JS__"', JSON.stringify(workerJs))
     .replace('"__PLOTLY_GZ_B64__"', JSON.stringify(b64(plotlyGz)))
+    .replace('"__YANI_VERSION__"', JSON.stringify(tab.yaniCoreVersion))
+    .replace('"__YANI_WHEEL__"', JSON.stringify(wheel))
     .replace("__APP_JS__", () => `${libraries}\n${units}\n${tables}\n${plots}\n${python}\n${ranges}\n${bytestore}\n${schedules}\n${spectra}\n${app}`);
 
   // A leftover placeholder means the page would fetch its parts at runtime
@@ -152,7 +156,6 @@ async function main() {
   await writeFile(new URL("index.html", DIST), out);
 
   // The Python tab, beside the page.
-  const tab = await pythonTab(wheel);
   for (const f of ["script.js", "script-worker.js", "fetcher.js"]) await copyFile(new URL(f, SRC), new URL(f, DIST));
   for (const f of ["codemirror.js", "coi-serviceworker.min.js"]) await copyFile(new URL(f, VENDOR), new URL(f, DIST));
   if (wheel) await copyFile(pathToFileURL(localWheel), new URL(wheel, DIST));

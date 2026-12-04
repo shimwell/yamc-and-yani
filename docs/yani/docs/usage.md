@@ -1063,7 +1063,8 @@ from that release, each checked against the manifest (a byte range against its
 own hash) before it is kept, then reused. A file that does not match is refused
 with an error naming it, never cached. Only the sections activation reads are
 fetched, never a whole library, so this is a small fraction of a transport data
-set. A load of many nuclides fetches them in concurrent batches and prints a
+set; to fetch a whole library ahead of time, see
+[Downloading a whole library](#downloading-a-whole-library). A load of many nuclides fetches them in concurrent batches and prints a
 `Downloaded k of N nuclides` counter as it goes.
 
 The cache is a `yamc` folder in the platform's per-user cache directory, shared
@@ -1140,8 +1141,10 @@ yani.transmutation_fission_yields = "/data/endf-b8.1"
 
 A copy of every file a published release's `manifest.json` lists, from
 `https://yamc-data.xsplot.com/<keyword>/<release>/`, with the manifest itself
-at the top, is such a folder, and so is a release folder in the cache
-(`<cache dir>/<keyword>/<release>/`) for the files it holds.
+at the top, is such a folder (`yani.download_library` makes one: see
+[Downloading a whole library](#downloading-a-whole-library)), and so is a
+release folder in the cache (`<cache dir>/<keyword>/<release>/`) for the files
+it holds.
 
 Nothing is downloaded. The manifest is read as a published release's is: a
 `format_version` this build does not read is refused with the advice to upgrade,
@@ -1179,8 +1182,8 @@ pprint.pprint(report, sort_dicts=False)
 `ok` is `True` when `missing`, `changed` and `unlisted` are all empty. An
 unlisted file fails the check, because results identify the library by the
 manifest's sha256 and a file the manifest does not list is data that identity
-does not cover. A release folder in the cache holds only the files runs have
-downloaded, so the rest are reported missing.
+does not cover. A release folder in the cache holds only the files runs (or
+`yani.download_library`) have downloaded, so the rest are reported missing.
 
 Wherever a reactions or fission-yields source resolves, the folder must hold
 `reactions.arrow` or `fission_yields.arrow`: one without it is refused, naming
@@ -1189,6 +1192,96 @@ would make every rate through it zero. Set the subsection to `False` to leave
 it out. A bare name that is both a keyword and a folder in the working directory
 (`endf-b8.1` with a folder `./endf-b8.1` beside it) is refused rather than
 guessed at; write `./endf-b8.1` or an absolute path to mean the folder.
+
+### Downloading a whole library
+
+A run downloads only the sections it reads. `yani.download_library` downloads a
+whole library, or the parts of it you name, ahead of time: every file of the
+release the keyword resolves to now, each checked against the size and sha256 its
+`manifest.json` gives it, as every download is.
+
+By default the files go into the release's folder in the cache, where a run looks
+first, so every later run that names the keyword finds them there with no
+connection, and nothing about the run changes:
+
+<!-- doctest: skip -->
+```python
+yani.download_library("endf-b8.1", parts=["neutron", "decay", "reactions", "fission_yields", "branching"])
+
+# Later, online or not:
+yani.neutron_cross_section_data = "endf-b8.1"
+yani.transmutation_decay_data = "endf-b8.1"
+```
+
+Files the cache already holds are kept and not fetched again, so running it again
+fetches only what is missing, and an interrupted download resumes.
+
+With `path` the files go into a folder of your own instead, a copy to keep. Only
+the latest release of each library is hosted, so a copy (or a library you build
+yourself, below) is how to hold one release fixed for as long as you like. The
+folder gets the release's `manifest.json` byte for byte, so it is a library
+folder as above: every setting can name it, and `yani.verify_library` checks it:
+
+<!-- doctest: skip -->
+```python
+import pprint
+
+report = yani.download_library("irdff-ii", path="/data/irdff-ii")
+pprint.pprint(report, sort_dicts=False)
+assert yani.verify_library("/data/irdff-ii")["ok"]
+
+yani.transmutation_branch_ratios = "/data/irdff-ii"
+```
+
+Here the cache already held the release, so every file was copied from it
+rather than downloaded:
+
+```text
+{'keyword': 'irdff-ii',
+ 'release': '2026-11-13',
+ 'manifest_sha256': '531a37f2c9e526edc404a586bb1159f9edcbd9656dbeed769cf8204570a4a80b',
+ 'path': '/data/irdff-ii',
+ 'parts': ['branching'],
+ 'file_count': 3,
+ 'total_bytes': 6509599,
+ 'downloaded': 0,
+ 'downloaded_bytes': 0,
+ 'copied': 3,
+ 'copied_bytes': 6509599,
+ 'already_present': 0}
+```
+
+`downloaded` (with `downloaded_bytes`) counts the files fetched from the origin,
+`copied` (with `copied_bytes`) those taken from the cache, and `already_present`
+those the folder held already. A copy takes each file the cache holds from there,
+checked against the manifest, rather than downloading it again, and adds nothing
+to the cache. The folder must be new, empty or an earlier copy of the same
+release, and not inside `yani.cache_dir()`; a folder holding other files, or
+another release's manifest, is refused. Running it again on an earlier copy
+re-hashes the files it holds, keeps those that match the manifest and fetches the
+rest, so it both resumes and repairs.
+
+`parts` chooses what to download, by the names `generate_library` uses:
+`"neutron"`, `"photon"`, `"photonuclear"`, `"thermal"`, `"decay"`, `"reactions"`,
+`"fission_yields"` and `"branching"`. The default is every part the release
+publishes, photon and thermal data included, which activation does not read. A
+name that is not a part is a `ValueError`, and a part the release does not
+publish is refused naming those it does. The release's `NOTICE.md` (who made the
+library, what to cite) comes with any selection. A copy of some parts keeps the
+whole release's manifest, so `yani.verify_library` reports the other parts'
+files as `missing` until they are downloaded too. Temperatures cannot be chosen:
+a nuclide's files hold all of its temperatures, and the manifest pins each file
+whole.
+
+Files are fetched several nuclides at a time. Each nuclide's files are moved into
+place together once all of them have matched the manifest, so a folder never
+holds half a nuclide, and a `<keyword> release <release>: k of N file(s), x GB of
+y GB` line reports progress. A file that does not match the manifest stops the
+download with an error naming it; so does Ctrl-C, once the files being fetched
+finish. What is in place stays either way, and running again fetches only the
+rest. The data origin must answer, since the release to download is the one it
+names: without a connection `yani.download_library` is an error, while runs go on
+reading what the cache holds.
 
 To build the data yourself from ENDF tapes rather than download it, the
 converters ship on this wheel: see [Making your own data](#making-your-own-data).

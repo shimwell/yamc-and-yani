@@ -139,7 +139,10 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         library::available_nuclear_data_libraries,
         m
     )?)?;
-    // Building runs NJOY and writes a folder, which nothing in a browser does.
+    // Building runs NJOY and writes a folder, and a whole library is more than
+    // a browser holds, so neither is in the Pyodide build.
+    #[cfg(not(target_os = "emscripten"))]
+    m.add_function(wrap_pyfunction!(library::download_library, m)?)?;
     #[cfg(not(target_os = "emscripten"))]
     m.add_function(wrap_pyfunction!(library::generate_library, m)?)?;
     // The host's downloader on Pyodide, which has no sockets. Registered here

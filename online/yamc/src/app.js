@@ -30,7 +30,18 @@ const els = {
   plots: $("plots"),
   plotCount: $("plot-count"),
   data: $("data"),
+  version: $("version"),
 };
+
+// The yamc release this page runs, beside the title: the one the worker
+// installs, so a result can be matched to the version that made it.
+els.version.textContent = `yamc ${YAMC_CORE_VERSION}`;
+if (WHEEL) {
+  els.version.title = `Installed from ${WHEEL}, not PyPI`;
+} else {
+  els.version.href = `https://pypi.org/project/yamc/${YAMC_CORE_VERSION}/`;
+  els.version.title = `yamc ${YAMC_CORE_VERSION} on PyPI`;
+}
 
 const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 2 : 1)} MB`;
 

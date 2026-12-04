@@ -2,7 +2,8 @@
 // run it off the main thread, hand the results to the plots.
 //
 // Loaded as a module from index.html, which supplies WASM_B64, WASM_JS,
-// WORKER_JS and PLOTLY_GZ_B64 as inlined payloads.
+// WORKER_JS and PLOTLY_GZ_B64 as inlined payloads, and YANI_VERSION and
+// YANI_WHEEL, the release the page is built for.
 //
 // The solver itself lives in a Worker (src/worker.js); everything here is the
 // page around it. The division is: this thread fetches, because fetching is
@@ -1593,7 +1594,23 @@ function renderSchedule() {
   });
 }
 
+/// The yani release the page is built for, beside the title, so a result can
+/// be matched to the version that made it. Left empty in the dev tree, which
+/// has no build to name one.
+function showVersion() {
+  if (YANI_VERSION.startsWith("__")) return;
+  const link = $("version");
+  link.textContent = `yani ${YANI_VERSION}`;
+  if (YANI_WHEEL) {
+    link.title = `The Python tab installs ${YANI_WHEEL}, not PyPI`;
+  } else {
+    link.href = `https://pypi.org/project/yani/${YANI_VERSION}/`;
+    link.title = `yani ${YANI_VERSION} on PyPI`;
+  }
+}
+
 async function main() {
+  showVersion();
   wireTabs();
   wireModes();
   wireSpectrumPresets();
