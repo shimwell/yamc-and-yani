@@ -193,7 +193,7 @@ pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
         _ => {}
     }
     let name = REACTION_NAME_BASE.iter().find(|&&(m, _)| m == mt)?.1;
-    let emitted = crate::chain::emitted_particles(name)?;
+    let emitted = crate::chain::reaction_particles(name)?.emitted;
     let mut counts = [0; 5];
     for (nuclide, _, _) in emitted {
         match nuclide {

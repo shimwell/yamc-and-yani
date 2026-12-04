@@ -5848,9 +5848,12 @@ mod tests {
     /// the Xe135_m1 graft to receive anything.
     #[test]
     fn la139_n_d3he_overlay_moves_mass_onto_its_listed_states() {
-        let info = endf::chain::reaction_info("(n,d3He)").unwrap();
-        assert_eq!(57 + info.delta_z, 54, "(n,d3He) on La must land on Xe");
-        let product = format!("Xe{}", 139 + info.delta_a);
+        let (dz, da) = endf::chain::reaction_info("(n,d3He)")
+            .unwrap()
+            .particles()
+            .delta();
+        assert_eq!(57 + dz, 54, "(n,d3He) on La must land on Xe");
+        let product = format!("Xe{}", 139 + da);
 
         let la139 = |product: &str| {
             Arc::new(HashMap::from([(
