@@ -9027,7 +9027,10 @@ class WeightWindowBounds:
           sources and ``asymptotic`` the full-density pass. ``None`` for global
           windows.
         - ``importance``: with ``importance=True``, the full-density pass that
-          estimated the windows' forward importances; ``None`` otherwise.
+          estimated the windows' forward importances, with ``tallies``, the
+          names of the model's tallies it credited (empty when it credited the
+          flux in the window mesh: a model without tallies, or none of whose
+          tallies scored); ``None`` otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
@@ -9234,16 +9237,20 @@ class WeightWindowGeneratorDeGVR:
             make, its photons' included), and both windows are the inverse of
             it, on one scale, within 100-fold of the corridor's neutron
             windows.
-        importance: Build global windows from forward importances instead of
-            the extrapolated flux. None (default) is True with
+        importance: Build windows from forward importances instead of the
+            extrapolated flux. None (default) is True with
             ``energy_bins="auto"`` and False otherwise. After the two passes, one
-            more at full density, under the windows of one group, credits every
-            track's contribution to every voxel's flux, weighted by the inverse
-            of that voxel's flux, to the window bins it and its ancestors
-            entered (a photon's ancestors being the neutrons that made it); each
+            more at full density, under the flux-based windows of the
+            importance's energy groups, credits what the model's tallies score
+            to the window bins the scoring track and its ancestors entered (a
+            photon's ancestors being the neutrons that made it), each score
+            weighted by the inverse of its bin's mean, so every bin of every
+            tally counts for the same relative error. A model without tallies
+            gets windows for the flux in every voxel of the mesh instead. Each
             bin's window is the inverse of its importance. With
             ``energy_bins="auto"`` the groups are chosen from the importances:
-            those of one group per decade or two, merged where they agree.
+            those of one group per decade or two, with the tallies' energy
+            edges, merged where they agree.
             The extra pass runs at most as long as the two before it took,
             for each energy group.
     """

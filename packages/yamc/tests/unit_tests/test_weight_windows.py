@@ -1311,6 +1311,54 @@ def test_importance_windows_report_their_pass_and_keep_the_flux():
 
 
 @requires_data
+def test_importance_windows_serve_the_models_tallies():
+    """The importance pass credits what the model's own tallies score, each
+    bin's scores weighted by the inverse of its mean, and reports which
+    tallies it credited. A model without tallies gets windows for the flux in
+    the window mesh."""
+    model, gen = _degvr_rod_model(density_reduction=4.0, importance=True)
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert windows.generation["importance"]["tallies"] == ["flux"]
+    bare = yamc.Model(geometry=model.geometry, source=model.source)
+    mesh_flux = bare.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert mesh_flux.generation["importance"]["tallies"] == []
+    assert mesh_flux.lower_bounds != windows.lower_bounds
+
+
+@requires_data
+def test_importance_windows_for_a_fast_tally_keep_its_mean():
+    """Windows aimed at the fast flux at the far end of an aluminium rod,
+    with automatic groups: the 0.5 MeV edge of the tally is a group edge,
+    and the windowed fast flux agrees with an analog run's."""
+    mesh = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 50], shape=[1, 1, 10])
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z_far = yamc.Plane(axis="z", offset=45.0)
+    z1 = yamc.Plane(axis="z", offset=50.0, boundary="vacuum")
+    near = yamc.Cell(region=cyl.below & z0.above & z_far.below, material=mat)
+    far = yamc.Cell(name="far", region=cyl.below & z_far.above & z1.below, material=mat)
+    fast = yamc.Tally(scores=["flux"], cells=far, energy_bins=[1e-5, 5e5, 2e6], name="fast")
+    model = yamc.Model(
+        geometry=yamc.Geometry([near, far]),
+        source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
+        tallies=[fast],
+    )
+    gen = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", density_reduction=4.0, energy_bins="auto")
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert windows.generation["importance"]["tallies"] == ["fast"]
+    assert any(abs(e - 5e5) <= 1e-6 * 5e5 for e in windows.energy_bins or []), windows.energy_bins
+    analog = model.simulate_transport(total_particles=40_000, seed=2)["fast"]
+    model.variance_reduction = [windows]
+    windowed = model.simulate_transport(total_particles=4000, seed=3)["fast"]
+    for b in (0, 1):
+        a, ae = analog.mean[b], analog.standard_deviation[b]
+        w, we = windowed.mean[b], windowed.standard_deviation[b]
+        assert abs(a - w) < 4.0 * math.hypot(ae, we), (b, a, ae, w, we)
+
+
+@requires_data
 def test_importance_windows_choose_their_groups():
     """With energy_bins="auto" the windows come from importances unless
     asked not to, in groups merged from about one per decade or two by the
