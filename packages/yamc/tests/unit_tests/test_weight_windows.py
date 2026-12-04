@@ -475,10 +475,30 @@ def test_diagnose_names_the_problem_and_where():
     # The pre-run check sees the steps between voxels, tenfold, at max_split:
     # not more than max_split, so nothing to say there.
     assert "steep_neighbours" not in {f["code"] for f in model.check_weight_windows()}
-    # A run without windows has nothing to say.
+    # Ten histories are too few to judge a tally by.
     bare, _, _ = _rod_with_falling_windows()
     bare.variance_reduction = []
     assert bare.simulate_transport(total_particles=10, seed=1).diagnose() == []
+
+
+@requires_data
+def test_diagnose_suggests_windows_for_a_run_without_them():
+    """A run without windows whose deep bins only a few particles reach says
+    so, and suggests windows rather than how to fix them. Combined results do
+    not say whether their runs had windows, so they say nothing."""
+    model, _, tally = _rod_with_falling_windows()
+    model.variance_reduction = []
+    results = model.simulate_transport(total_particles=400, seed=1)
+    found = results.diagnose()
+    assert [f["code"] for f in found] == ["tally_undersampled"]
+    f = found[0]
+    assert f["tally"] == "flux" and f["severity"] == "warning"
+    vov = results[tally].variance_of_variance
+    assert f["bins"] and all(vov[b] > 0.1 for b in f["bins"])
+    assert "generate_weight_windows" in f["suggest"]
+    assert "weight_window_maps" not in f["suggest"]
+    other = model.simulate_transport(total_particles=400, seed=2)
+    assert yamc.combine_results(results, other).diagnose() == []
 
 
 @requires_data

@@ -1418,12 +1418,14 @@ impl PyTransportResults {
     /// ``tally_undersampled`` for each tally whose scored bins show signs of
     /// under-sampling (a variance of the variance above 0.10, or a large-score
     /// tail slope below 3): a few large scores carry them, and their means can
-    /// sit well below the truth however small their errors look. An empty list
-    /// for a run without windows, and for combined, reloaded or
-    /// transmutation-step results.
+    /// sit well below the truth however small their errors look. A run
+    /// without windows gets only these, suggesting windows. An empty list for
+    /// combined, reloaded or transmutation-step results.
     fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let tallies = if self.weight_window_counts.is_some() {
-            yamc::ww_diagnose::check_tallies(&self.inner)
+        // Only one run's own results: combined and reloaded ones carry no
+        // transport time, and do not say whether their runs had windows.
+        let tallies = if self.transport_secs.is_some() {
+            yamc::ww_diagnose::check_tallies(&self.inner, self.weight_window_counts.is_some())
         } else {
             Vec::new()
         };

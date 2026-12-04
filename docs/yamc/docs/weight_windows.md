@@ -783,7 +783,9 @@ run, come first, then those from what the windows did:
 ``arrive_too_heavy``, ``arrive_too_light`` and ``unchecked_heavy_crossings``
 come only from a run with ``weight_window_maps=True``, and a run without maps
 points at them in its ``suggest``. A ``tally_undersampled`` finding names its
-tally in ``tally``, and its ``bins`` index that tally's ``mean``.
+tally in ``tally``, and its ``bins`` index that tally's ``mean``. It is also the
+one finding a run without windows gives: there, too few particles reach the
+tally at all, and the finding suggests generating windows.
 
 ## Judging windows
 
