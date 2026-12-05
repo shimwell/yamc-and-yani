@@ -66,6 +66,49 @@ impl ImportanceBins {
         f.locate(position, energy).map(|b| (offset + b) as u32)
     }
 
+    /// The distance to the first face between bins along `particle`'s
+    /// flight, beyond [`Self::FACE_GAP`] and within `max_distance`; `None`
+    /// when there is none, or the particle has no field.
+    #[inline]
+    pub fn next_face(&self, particle: &Particle, max_distance: f64) -> Option<f64> {
+        let (f, _) = self.field(particle.particle_type)?;
+        let mut found = None;
+        f.walk_faces(
+            particle.position,
+            particle.direction,
+            particle.energy,
+            max_distance,
+            |face| {
+                if face.distance > Self::FACE_GAP {
+                    found = Some(face.distance);
+                    false
+                } else {
+                    true
+                }
+            },
+        );
+        found
+    }
+
+    /// How far past a face a particle on it is looked up (see
+    /// [`Self::locate_ahead`]), and how close a face must be to be the one
+    /// the particle is on rather than the next (cm).
+    pub const FACE_GAP: f64 = 1e-9;
+
+    /// The bin a `particle` is in, or on a face the one it is heading into:
+    /// looked up [`Self::FACE_GAP`] along its flight.
+    #[inline]
+    pub fn locate_ahead(&self, particle: &Particle) -> Option<u32> {
+        let p = particle.position;
+        let d = particle.direction;
+        let g = Self::FACE_GAP;
+        self.locate(
+            particle.particle_type,
+            [p[0] + d[0] * g, p[1] + d[1] * g, p[2] + d[2] * g],
+            particle.energy,
+        )
+    }
+
     /// Visit, in order, each bin `particle`'s flight of `distance` from where
     /// it is crosses into.
     #[inline]

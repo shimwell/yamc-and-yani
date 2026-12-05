@@ -1618,6 +1618,45 @@ def test_importance_windows_for_a_fast_tally_keep_its_mean():
         assert abs(a - w) < 4.0 * math.hypot(ae, we), (b, a, ae, w, we)
 
 
+@requires_data
+def test_importance_windows_credit_each_voxel_of_a_void_detector():
+    """A void detector cell two window voxels deep, behind a void gap: one
+    flight crosses the whole detector, and each voxel it crosses is credited
+    with the track length scored in it. Both voxels resolve, and the far one,
+    where a particle can score only its own track, keeps a window above the
+    near one's."""
+    mesh = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 50], shape=[1, 1, 10])
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    side = (
+        yamc.Plane(axis="x", offset=-30.0, boundary="vacuum").above
+        & yamc.Plane(axis="x", offset=30.0, boundary="vacuum").below
+        & yamc.Plane(axis="y", offset=-30.0, boundary="vacuum").above
+        & yamc.Plane(axis="y", offset=30.0, boundary="vacuum").below
+    )
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z20 = yamc.Plane(axis="z", offset=20.0)
+    z40 = yamc.Plane(axis="z", offset=40.0)
+    z50 = yamc.Plane(axis="z", offset=50.0, boundary="vacuum")
+    slab = yamc.Cell(region=side & z0.above & z20.below, material=mat)
+    gap = yamc.Cell(region=side & z20.above & z40.below)
+    detector = yamc.Cell(name="detector", region=side & z40.above & z50.below)
+    model = yamc.Model(
+        geometry=yamc.Geometry([slab, gap, detector]),
+        source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
+        tallies=[yamc.Tally(scores=["flux"], cells=detector, particle="neutron", name="flux")],
+    )
+    gen = yamc.WeightWindowGeneratorDeGVR(
+        mesh=mesh, particle="neutron", density_reduction=4.0, importance=True, energy_bins=None
+    )
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert windows.generation["importance"]["unresolved_raised"] == 0
+    lower = windows.lower_bounds
+    # The detector's near voxel is worth the most; its far voxel less.
+    assert lower[8] < lower[7]
+    assert lower[9] > 1.2 * lower[8], lower
+
+
 def test_the_default_generator_is_automatic():
     """With no arguments the generator chooses everything at generation: the
     mesh, the particles, and energy groups with windows from importances

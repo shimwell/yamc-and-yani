@@ -696,6 +696,16 @@ pub(crate) fn transport_particle<T: Tracker>(
         }
         let crossing = next_crossing_check(ctx, particle, dist_collision, !in_void);
         let dist_crossing = crossing.map_or(f64::INFINITY, |(_, c)| c.distance);
+        // While importances are estimated, a flight stops at each face
+        // between importance bins, so that every track-length score lies in
+        // one bin and goes to that bin's entry (the next step enters the bin
+        // it stopped on the face of; see `importance_here`). A flight through
+        // a void, where no window check stops it, would otherwise credit all
+        // it scores to the bin it started in.
+        let importance_stop = ctx.importance.and_then(|bins| {
+            bins.next_face(particle, dist_collision.min(dist_crossing))
+                .filter(|&d| d < dist_crossing)
+        });
 
         if let Some(mut boundary_hit) = geometry.closest_boundary_within(
             cell_index,
@@ -711,7 +721,30 @@ pub(crate) fn transport_particle<T: Tracker>(
             // it without the crossing's bookkeeping.
             let crossing_on_surface = dist_crossing <= dist_surface + SURFACE_TOLERANCE
                 && dist_crossing >= dist_surface - SURFACE_TOLERANCE;
-            if dist_surface < dist_collision
+            if let Some(stop) = importance_stop
+                .filter(|&d| d < dist_surface - SURFACE_TOLERANCE && d < dist_collision)
+            {
+                count_unchecked_crossings(ctx, particle, stop);
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, stop)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    stop,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                particle.move_by(stop);
+            } else if dist_surface < dist_collision
                 && (dist_surface <= dist_crossing || crossing_on_surface)
             {
                 count_unchecked_crossings(ctx, particle, dist_surface);
@@ -1914,7 +1947,7 @@ pub(crate) fn importance_here(
         return;
     };
     state.current = particle.importance_entry;
-    if let Some(bin) = bins.locate(particle.particle_type, particle.position, particle.energy) {
+    if let Some(bin) = bins.locate_ahead(particle) {
         particle.importance_entry = state.enter(particle.importance_entry, bin, particle.weight);
     }
 }
