@@ -41,7 +41,7 @@ model.variance_reduction = windows
   A detector cell's tally gives windows aimed at the detector, a mesh tally
   windows for the mesh, and several tallies windows for all of them at once.
 
-Over the benchmark suite in ``tools/vr_suite`` these defaults gave roughly 10x
+Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) these defaults gave roughly 10x
 one group of flux-based windows, and 200x to 1000x analog on its deep cases
 (water, tungsten, an ISPRA-Fe-sized iron block). Generation takes longer than
 one group of flux-based windows: seconds to minutes. ``max_runtime`` bounds
@@ -169,7 +169,7 @@ and merging never joins groups across it. A tally of the flux above a
 threshold then has windows that follow what it counts. In a thick shield the
 fast flux falls far faster than the total, and windows that lump fast
 neutrons with slower ones never send them deep. On ``n_iron`` of
-``tools/vr_suite``, the flux above 1 MeV at 94 cm in an iron block:
+[``tools/vr_suite``](weight_window_benchmarks.md), the flux above 1 MeV at 94 cm in an iron block:
 
 | Windows | Figure of merit (per CPU second, geometric mean of 4 seeds) |
 |---|---|
@@ -185,7 +185,7 @@ print(windows.energy_bins)                       # the groups chosen
 print(windows.generation["fine_energy_bins"])    # the fine groups they came from
 ```
 
-Over the benchmark suite in ``tools/vr_suite`` (four seeds, figures of merit
+Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (four seeds, figures of merit
 per CPU second against windows of one group, default checks), aligned groups
 gain 1.4x to 2.2x on solid concrete shields and lose in ducts: down to 0.3x
 for a neutron dogleg at an ordinary generation budget, where the groups' flux
@@ -311,7 +311,7 @@ neighbours together. A voxel few histories reached then takes its neighbours'
 ratio rather than its own noise raised fourfold or more, and a resolved voxel
 keeps its own, as it must at a shield's face, where the ratio steps.
 ``window_relative_error`` is the smoothed one. Over the benchmark suite in
-``tools/vr_suite`` (four seeds, figures of merit per CPU second against the
+[``tools/vr_suite``](weight_window_benchmarks.md) (four seeds, figures of merit per CPU second against the
 unsmoothed windows, default checks), smoothing gained 1.10x on a geometric
 average and cost nothing anywhere: 1.48x for a photon offset duct, 1.33x for a
 neutron dogleg, 1.0x to 1.1x on solid shields. Counting the voxel's own ratio
@@ -394,7 +394,7 @@ particle enters them, so their importance is never a chance, and the windows
 are scaled to them. A point source's voxel is often a deep trough, as particles
 leave it in every direction while each neighbour sees only those heading its
 way, and raising it lowered every other window against the source. On the
-suite in ``tools/vr_suite`` (pooled figures of merit per CPU second, 16
+suite in [``tools/vr_suite``](weight_window_benchmarks.md) (pooled figures of merit per CPU second, 16
 threads, 3 seeds of 20 s on each of two generations) keeping it raised the
 neutron straight duct's from 17 and 30 to 31 and 33 (analog's is 32) and the
 tungsten photon shield's from 5.4 and 12 to 16 and 30, with 12 and 42
@@ -417,7 +417,7 @@ group's importance there stays unknown.
 Energy is where flux-based windows go wrong and importance does not: the flux
 of slowed-down neutrons grows with density in the passes, and a flux-shaped
 window says nothing about whether a neutron at that energy will reach anything
-that matters. Over the benchmark suite in ``tools/vr_suite`` (four seeds,
+that matters. Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (four seeds,
 figures of merit per CPU second, against flux-based windows of one group, all
 with the default checks):
 
@@ -515,7 +515,7 @@ starts with the weight of the neutron that made it). A bin entered fewer than
 20 times, or whose entries went on to score fewer than 10 times, keeps that
 reference window: an importance credited by a few scores is mostly noise.
 
-Over a coupled case of the benchmark suite in ``tools/vr_suite`` (14.1 MeV
+Over a coupled case of the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (14.1 MeV
 neutrons, 150 cm of concrete with an offset duct, the photon flux at a
 detector behind it; four seeds, figures of merit per CPU second) and the
 tokamak model of issue #26 at a quarter of its density (``t_tokamak_d25``,
@@ -609,7 +609,7 @@ they would cost their tracking and lower no variance. A check at a face that
 lies on a cell surface only plays roulette too, as the cell beyond may be a
 void. Instead a particle that has just crossed a cell surface into material is
 checked there, where its copies' flights part. On the suite in
-``tools/vr_suite`` (pooled figures of merit per CPU second, 4 threads, 3 seeds
+[``tools/vr_suite``](weight_window_benchmarks.md) (pooled figures of merit per CPU second, 4 threads, 3 seeds
 of 20 s) this raised the coupled offset duct's from 1.6 to 2.6, the neutron
 dogleg's from 22 to 25 and the neutron straight duct's from 18 to 19 under the
 default windows, and on windows falling steeply across voids from 7.0 to 9.2
@@ -622,7 +622,7 @@ D1S decay photon) is also checked where it is born, as at a collision, when its
 window checks at collisions. It starts with its neutron's weight, which the
 photon windows there may put far outside their band: checked at birth, it is
 split or rouletted before its first flight rather than after it. On the
-coupled steel-water shield of ``tools/vr_suite`` this raised the photon
+coupled steel-water shield of [``tools/vr_suite``](weight_window_benchmarks.md) this raised the photon
 detector's figure of merit from 7.3 to 10.5 per CPU second, and the neutron
 detector's from 30 to 39, as fewer photons are transported (6 seeds each, the
 means unchanged). Behind the coupled offset duct, where a few heavy photons
@@ -648,7 +648,7 @@ Delta tracking (``tracking_mode="woodcock"`` or ``"hybrid"``) has no flight
 from face to face to stop at: there, unset checks check at collisions only,
 and checks set to include ``"entry"`` or ``"exit"`` are refused.
 
-The default comes from the benchmark suite in ``tools/vr_suite``: concrete
+The default comes from the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md): concrete
 shields, solid and with straight, offset and dogleg ducts, for 14.1 MeV
 neutrons, 1.25 MeV photons and a coupled run, with DeGVR windows on 10 to 40
 cm voxels. Figures of merit per CPU second, over 4 to 12 seeds, against
@@ -696,7 +696,7 @@ A neighbour without a window drops out of the blend, and beyond the outermost
 voxel centres the window is the outermost voxel's. Crossing checks see the
 blended window at the face, the same from both sides.
 
-Over the benchmark suite in ``tools/vr_suite`` (the same DeGVR windows with
+Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (the same DeGVR windows with
 the default checks, blended or not, four seeds each, figures of merit per CPU
 second), blending gains most where windows fall steeply across coarse voxels
 and costs a little in ducts:
