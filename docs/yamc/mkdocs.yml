@@ -157,6 +157,7 @@ nav:
     - Tallies: tallies.md
     - Models: models.md
     - Weight windows: weight_windows.md
+    - Weight-window benchmarks: weight_window_benchmarks.md
     - Simulate transport: simulate_transport.md
     - Simulate transmutation: simulate_transmutation.md
     - Simulate shutdown dose: simulate_shutdown_dose.md
