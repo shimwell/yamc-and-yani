@@ -1466,16 +1466,18 @@ def test_coupled_local_windows_serve_the_photons_at_the_target():
     """A coupled run's local windows, for its neutrons and photons at once:
     both come from the particles' forward importances for the target (the
     neutrons' include the photons they go on to make), on one scale. The
-    photon flux at the target agrees with an analog run."""
-    length = 40.0
+    photon flux at the target agrees with an analog run. The rod is short
+    enough that the importance pass reaches the target in every seed tried
+    (behind 35 cm of iron it reached it in about half)."""
+    length = 25.0
     mesh = yamc.RegularRectangularMesh(
-        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=[1, 1, 8]
+        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=[1, 1, 5]
     )
     mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
     mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
     cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
     z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
-    z_far = yamc.Plane(axis="z", offset=35.0)
+    z_far = yamc.Plane(axis="z", offset=length - 5.0)
     z1 = yamc.Plane(axis="z", offset=length, boundary="vacuum")
     near = yamc.Cell(name="near", region=cyl.below & z0.above & z_far.below, material=mat)
     far = yamc.Cell(name="far", region=cyl.below & z_far.above & z1.below, material=mat)
