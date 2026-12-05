@@ -1621,12 +1621,13 @@ def test_importance_windows_for_a_fast_tally_keep_its_mean():
 
 
 @requires_data
-def test_importance_windows_credit_each_voxel_of_a_void_detector():
+@pytest.mark.parametrize("tracking", ["surface", "hybrid", "woodcock"])
+def test_importance_windows_credit_each_voxel_of_a_void_detector(tracking):
     """A void detector cell two window voxels deep, behind a void gap: one
     flight crosses the whole detector, and each voxel it crosses is credited
-    with the track length scored in it. Both voxels resolve, and the far one,
-    where a particle can score only its own track, keeps a window above the
-    near one's."""
+    with what is scored in it, whatever the tracking. Both voxels resolve,
+    and the far one, where a particle can score only its own track, keeps a
+    window above the near one's."""
     mesh = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 50], shape=[1, 1, 10])
     mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
     mat.read_nuclear_data({"Al27": str(AL27)})
@@ -1647,6 +1648,7 @@ def test_importance_windows_credit_each_voxel_of_a_void_detector():
         geometry=yamc.Geometry([slab, gap, detector]),
         source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
         tallies=[yamc.Tally(scores=["flux"], cells=detector, particle="neutron", name="flux")],
+        tracking_mode=tracking,
     )
     gen = yamc.WeightWindowGeneratorDeGVR(
         mesh=mesh, particle="neutron", density_reduction=4.0, importance=True, energy_bins=None
@@ -1654,9 +1656,10 @@ def test_importance_windows_credit_each_voxel_of_a_void_detector():
     windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
     assert windows.generation["importance"]["unresolved_raised"] == 0
     lower = windows.lower_bounds
-    # The detector's near voxel is worth the most; its far voxel less.
+    # The detector's near voxel is worth the most; its far voxel less, by
+    # about half (its own track, against its own and the far voxel's).
     assert lower[8] < lower[7]
-    assert lower[9] > 1.2 * lower[8], lower
+    assert 1.2 * lower[8] < lower[9] < 4.0 * lower[8], lower
 
 
 def test_the_default_generator_is_automatic():

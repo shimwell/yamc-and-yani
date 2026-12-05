@@ -355,10 +355,12 @@ credited to the bins on the scoring track's ledger:
   inverse of that voxel's flux as the windows estimate it: every voxel to the
   same relative error.
 
-With surface tracking, a flight in the importance pass stops at every face
-between window bins, voids included, so a track-length score is credited to
-the bin it was scored in: a single flight across a void detector would
-otherwise credit all of it to the bin the flight started in.
+A flight in the importance pass stops at every face between window bins,
+voids included, so a track-length score is credited to the bin it was scored
+in: a single flight across a void detector would otherwise credit all of it
+to the bin the flight started in. Under Woodcock tracking a flight enters the
+bins it crosses before its delta-collision scores, so those scores go to the
+bin the collision is in.
 
 A bin's importance is the score credited to it over the weight that entered
 it, the score a particle there goes on to make, and its window is the
