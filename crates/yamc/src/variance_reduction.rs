@@ -670,7 +670,20 @@ impl WeightWindowBounds {
     /// `ratio` cubed below them is not: it is a flux-based window where a
     /// single light particle crossed during generation, and a particle
     /// entering it splits until its history's copy budget is spent.
-    pub fn clamp_isolated_windows(&mut self, ratio: f64) -> (usize, usize) {
+    ///
+    /// The windows where `births` of this window's particle start are left
+    /// as they are. Every source particle enters them, so their importance
+    /// is never a chance, and the windows are scaled to them (see
+    /// [`Self::normalise_at_births`]): raising one would lower every other
+    /// window against the source. A point source's voxel is often a deep
+    /// trough, as particles leave it in every direction while each
+    /// neighbour sees only those heading its way, most of them away from
+    /// what is scored.
+    pub fn clamp_isolated_windows(
+        &mut self,
+        ratio: f64,
+        births: &[yamc_particle::Particle],
+    ) -> (usize, usize) {
         const MIN_NEIGHBOURS: usize = 3;
         const SWEEPS: usize = 3;
         const TROUGH_POWER: f64 = 3.0;
@@ -680,6 +693,12 @@ impl WeightWindowBounds {
         let below = TROUGH_POWER * above;
         let mut lowered = vec![false; self.lower_bounds.len()];
         let mut raised = vec![false; self.lower_bounds.len()];
+        let mut kept = vec![false; self.lower_bounds.len()];
+        for b in births.iter().filter(|b| b.particle_type == self.particle) {
+            if let Some(bin) = self.locate(b.position, b.energy) {
+                kept[bin] = true;
+            }
+        }
         let mut around = Vec::with_capacity(6);
         for _ in 0..SWEEPS {
             let logs: Vec<f64> = self
@@ -695,7 +714,7 @@ impl WeightWindowBounds {
                     for iy in 0..ny {
                         for ix in 0..nx {
                             let b = base + ix + nx * (iy + ny * iz);
-                            if logs[b].is_nan() {
+                            if logs[b].is_nan() || kept[b] {
                                 continue;
                             }
                             around.clear();
@@ -1912,7 +1931,7 @@ mod tests {
             upper_bounds: upper,
             ..wwb(vec![], vec![], None)
         };
-        assert_eq!(w.clamp_isolated_windows(10.0), (1, 1));
+        assert_eq!(w.clamp_isolated_windows(10.0, &[]), (1, 1));
         assert!((w.lower_bounds[centre] - 10.0).abs() < 1e-9);
         assert!((w.upper_bounds[centre] - 50.0).abs() < 1e-9);
         assert!((w.lower_bounds[deep] - 1e-3).abs() < 1e-15);
@@ -1921,7 +1940,37 @@ mod tests {
         assert_eq!(w.lower_bounds[0], -1.0);
         assert!(w.validate().is_ok());
         // Windows within those limits of their neighbours are not touched.
-        assert_eq!(w.clamp_isolated_windows(10.0), (0, 0));
+        assert_eq!(w.clamp_isolated_windows(10.0, &[]), (0, 0));
+    }
+
+    #[test]
+    fn clamp_isolated_windows_keeps_the_windows_births_start_in() {
+        // The same block with the deep trough where a neutron source sits:
+        // the trough stays, while a photon born there (another particle's
+        // windows) and the peak are no reason to keep anything else.
+        let mesh = RegularRectangularMesh::try_new([0.0; 3], [3.0; 3], [3, 3, 3]).unwrap();
+        let mut lower = vec![1.0; 27];
+        let centre = 1 + 3 * (1 + 3);
+        let deep = 1 + 3; // (1, 1, 0)
+        lower[centre] = 1e4;
+        lower[deep] = 1e-4;
+        let upper: Vec<f64> = lower.iter().map(|&l| 5.0 * l).collect();
+        let mut w = WeightWindowBounds {
+            mesh,
+            lower_bounds: lower,
+            upper_bounds: upper,
+            ..wwb(vec![], vec![], None)
+        };
+        let born = |position: [f64; 3], particle_type| {
+            let mut p = yamc_particle::Particle::new(position, [1.0, 0.0, 0.0], 1e6);
+            p.particle_type = particle_type;
+            p
+        };
+        let source = born([1.5, 1.5, 0.5], ParticleType::Neutron);
+        let photon = born([1.5, 1.5, 1.5], ParticleType::Photon);
+        assert_eq!(w.clamp_isolated_windows(10.0, &[source, photon]), (1, 0));
+        assert_eq!(w.lower_bounds[deep], 1e-4);
+        assert!((w.lower_bounds[centre] - 10.0).abs() < 1e-9);
     }
 
     #[test]
