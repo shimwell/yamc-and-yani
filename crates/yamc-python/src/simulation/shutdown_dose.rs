@@ -81,7 +81,9 @@ use crate::tally::PyTally;
 ///         ``(value, unit)`` tuple such as ``(10, "min")``. Each transport
 ///         stops on its share of the time left. With D1S the first neutron
 ///         run sets the histories the others run, and a photon run that
-///         stops early scores the histories it reached. At least one of
+///         stops early scores the histories it reached. D1S runs in
+///         batches of a few million decay photons, so its memory does not
+///         grow with the run time. At least one of
 ///         ``total_particles`` and ``max_runtime`` is needed.
 ///     seed: Base random seed.
 ///     threads: Worker threads; ``None`` uses all cores.
