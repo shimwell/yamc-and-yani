@@ -9076,6 +9076,16 @@ class WeightWindowBounds:
           source emits (the photons of a coupled run), whose windows stay
           scaled to the flux peak, and for windows saved before it was
           recorded.
+        - ``mesh``: when the generation chose the window mesh (no ``mesh``
+          given), how: ``probe_shape``, the voxels of the coarse mesh a short
+          probe generation ran on (``None`` without a probe: windows not from
+          importances, or with ``targets``), ``probe_seconds``, its wall-clock
+          time, ``gradient``, along x, y and z the importance gradient
+          (e-folds per cm) below which 95% of the response crossed the probe's
+          voxel faces (``None`` without a probe or when it resolved no
+          importance: the mesh is then mean-free-path cubes), and ``widths``,
+          the chosen voxel widths (cm). ``None`` for a mesh the generator was
+          given.
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -9215,13 +9225,22 @@ class WeightWindowGeneratorDeGVR:
     
     Args:
         mesh: RegularRectangularMesh the windows are generated on. None
-            (default): chosen at generation from the model: the geometry's
-            bounding box in voxels about one mean free path of the source
-            particle wide, at the source energy, in its most attenuating
-            material (about 10 cm for 14 MeV neutrons in concrete), with
-            between 1,000 and 250,000 voxels. Photons made in the run follow
-            the neutrons that make them, so a coupled generation's voxels are
-            the neutrons'. The windows' ``mesh`` is the one chosen.
+            (default): chosen at generation, over the geometry's bounding
+            box. With windows from importances (``energy_bins="auto"``, no
+            ``targets``), a short probe generation on about 8,000 cubes first
+            measures, along each axis, how fast the importance changes where
+            the response flows, and each axis gets voxels across which the
+            importance falls about fivefold: thin through a shield, wide across it, narrow
+            across a duct and long along it. No axis's voxels are more than 8
+            times wider than another's, and the mesh has 1,000 to 50,000
+            voxels. The probe takes a fifth of ``max_runtime``. Otherwise
+            (and when the probe resolves no importance) the voxels are cubes
+            about one mean free path of the source particle wide, at the
+            source energy, in its most attenuating material (about 10 cm for
+            14 MeV neutrons in concrete), with the same voxel limits; photons
+            made in the run follow the neutrons that make them, so a coupled
+            generation's cubes are the neutrons'. The windows' ``mesh`` is the
+            one chosen, and ``generation["mesh"]`` says how.
         energy_bins: ``"auto"`` (default), energy group edges in eV,
             ascending, or None for a single group of flux-based windows,
             quicker to generate. Groups' windows are aligned to the

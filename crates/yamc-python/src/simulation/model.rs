@@ -1029,10 +1029,15 @@ impl PyModel {
                 chosen.validate()?;
             }
             if generator.mesh_auto {
-                chosen.mesh = self.inner.default_window_mesh(&chosen)?;
+                self.inner.generate_weight_windows_on_adapted_mesh(
+                    &chosen,
+                    &settings,
+                    relative_error,
+                )
+            } else {
+                self.inner
+                    .generate_weight_windows(&chosen, &settings, relative_error)
             }
-            self.inner
-                .generate_weight_windows(&chosen, &settings, relative_error)
         });
         let (windows, report) = result.map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         let n_windows = windows.len();

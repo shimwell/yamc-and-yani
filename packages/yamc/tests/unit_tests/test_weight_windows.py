@@ -633,9 +633,9 @@ def _degvr_rod_model(**generator_kwargs):
 
 @requires_data
 def test_generation_chooses_a_mesh_when_given_none():
-    """Without a mesh the generator covers the geometry's bounding box, in
-    about a mean free path per voxel within the default's voxel limits, and
-    the windows it makes keep the analog flux."""
+    """Without a mesh the generator covers the geometry's bounding box,
+    within the default's voxel limits, and the windows it makes keep the
+    analog flux."""
     model, _ = _degvr_rod_model()
     gen = yamc.WeightWindowGeneratorDeGVR(particle="neutron", density_reduction=4.0)
     windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
@@ -643,7 +643,7 @@ def test_generation_chooses_a_mesh_when_given_none():
     assert mesh.lower_left == pytest.approx([-3.0, -3.0, 0.0])
     assert mesh.upper_right == pytest.approx([3.0, 3.0, 50.0])
     nx, ny, nz = mesh.shape
-    assert 1_000 <= nx * ny * nz <= 250_000
+    assert 1_000 <= nx * ny * nz <= 50_000
     analog = model.simulate_transport(total_particles=40_000, seed=2)["flux"]
     model.variance_reduction = [windows]
     windowed = model.simulate_transport(total_particles=4000, seed=3)["flux"]
@@ -651,6 +651,42 @@ def test_generation_chooses_a_mesh_when_given_none():
         a, ae = analog.mean[voxel], analog.standard_deviation[voxel]
         b, be = windowed.mean[voxel], windowed.standard_deviation[voxel]
         assert abs(a - b) < 4.0 * math.hypot(ae, be), (voxel, a, ae, b, be)
+
+
+@requires_data
+def test_generation_fits_the_mesh_to_the_importance():
+    """With windows from importances and no mesh, a probe generation on a
+    coarse mesh measures how fast the importance changes along each axis
+    where the response flows, and each axis's voxels are about a fivefold
+    fall of it wide: the steeper axis gets the narrower voxels, within the voxel
+    limits and an aspect of 8. ``generation["mesh"]`` says how; flux-based
+    windows get mean-free-path cubes without a probe."""
+    model, _ = _degvr_rod_model()
+    windows = model.generate_weight_windows(total_particles=4000, seed=1)
+    how = windows.generation["mesh"]
+    assert len(how["probe_shape"]) == 3
+    assert how["probe_seconds"] > 0.0
+    lo, hi, shape = windows.mesh.lower_left, windows.mesh.upper_right, windows.mesh.shape
+    widths = [(top - bottom) / n for bottom, top, n in zip(lo, hi, shape)]
+    assert how["widths"] == pytest.approx(widths)
+    assert 1_000 <= shape[0] * shape[1] * shape[2] <= 50_000
+    # Whole voxels move a width by at most half a voxel's worth of extent.
+    assert max(widths) <= 1.5 * 8.0 * min(widths), widths
+    gradient = how["gradient"]
+    assert gradient is not None and all(g >= 0.0 for g in gradient)
+    steep, flat = max(range(3), key=gradient.__getitem__), min(range(3), key=gradient.__getitem__)
+    if gradient[steep] > 2.0 * gradient[flat]:
+        assert widths[steep] < widths[flat], (gradient, widths)
+
+    model, _ = _degvr_rod_model()
+    flux = yamc.WeightWindowGeneratorDeGVR(particle="neutron", energy_bins=None)
+    windows = model.generate_weight_windows(flux, total_particles=2000, seed=1)
+    how = windows.generation["mesh"]
+    assert how["probe_shape"] is None and how["gradient"] is None
+    assert how["probe_seconds"] == 0.0
+    model, gen = _degvr_rod_model()
+    given = model.generate_weight_windows(gen, total_particles=2000, seed=1)
+    assert given.generation["mesh"] is None
 
 
 @requires_photon_data
@@ -730,9 +766,9 @@ def test_variance_reduction_takes_one_technique_or_a_list():
 
 def test_generated_photons_share_the_neutrons_mesh():
     """Photons made in the run follow the neutrons that make them, so a
-    coupled generation chooses the neutrons' mesh, about a 14 MeV neutron
-    mean free path in iron (5 cm), not one a photon mean free path wide
-    (2 cm)."""
+    coupled generation of flux-based windows chooses the neutrons' mesh,
+    about a 14 MeV neutron mean free path in iron (5 cm), not one a photon
+    mean free path wide (2 cm)."""
     mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
     mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
     planes = [yamc.Plane(axis=a, offset=o, boundary="vacuum") for a in "xyz" for o in (-50.0, 50.0)]
@@ -746,7 +782,7 @@ def test_generated_photons_share_the_neutrons_mesh():
     )
     shapes = []
     for particle in ("neutron", ["neutron", "photon"]):
-        gen = yamc.WeightWindowGeneratorDeGVR(particle=particle, density_reduction=4.0)
+        gen = yamc.WeightWindowGeneratorDeGVR(particle=particle, density_reduction=4.0, energy_bins=None)
         windows = model.generate_weight_windows(gen, total_particles=200, seed=1)
         shapes += [w.mesh.shape for w in (windows if isinstance(windows, list) else [windows])]
     assert shapes[0] == shapes[1] == shapes[2]

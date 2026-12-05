@@ -1665,6 +1665,7 @@ impl Model {
                 peaks_lowered: vec![0; particles.len()],
                 troughs_raised: vec![0; particles.len()],
                 unresolved_raised: vec![0; particles.len()],
+                credit: Vec::new(),
             });
         }
         let k = (sum / count as f64).exp();
@@ -1691,6 +1692,7 @@ impl Model {
         let mut out = Vec::with_capacity(particles.len());
         let mut known_share = Vec::with_capacity(particles.len());
         let mut unresolved_raised = Vec::with_capacity(particles.len());
+        let mut credit_per_particle = Vec::with_capacity(particles.len());
         for (i, &particle) in particles.iter().enumerate() {
             let (field, offset) = bins
                 .field(particle)
@@ -1747,10 +1749,17 @@ impl Model {
             });
             let mut lower = vec![-1.0; merged.len() * nv];
             let mut resolved = vec![false; merged.len() * nv];
+            let mut credit_through = vec![0.0; merged.len() * nv];
+            let mut scored_through = vec![0u64; merged.len() * nv];
             let (mut from_importance, mut windowed) = (0usize, 0usize);
             for (m, &(a, z)) in merged.iter().enumerate() {
                 for v in 0..nv {
                     let fine: Vec<usize> = (a..z).map(|g| offset + g * nv + v).collect();
+                    credit_through[m * nv + v] = fine
+                        .iter()
+                        .map(|&b| tally.score.iter().map(|slot| slot[b]).sum::<f64>())
+                        .sum();
+                    scored_through[m * nv + v] = fine.iter().map(|&b| tally.scored[b]).sum();
                     let l = window(&fine, i, offset);
                     if l > 0.0 {
                         windowed += 1;
@@ -1763,6 +1772,10 @@ impl Model {
                 }
             }
             unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
+            credit_per_particle.push(BinCredit {
+                score: credit_through,
+                scored: scored_through,
+            });
             known_share.push(if windowed > 0 {
                 from_importance as f64 / windowed as f64
             } else {
@@ -1816,6 +1829,7 @@ impl Model {
             peaks_lowered,
             troughs_raised,
             unresolved_raised,
+            credit: credit_per_particle,
         })
     }
 
@@ -2244,6 +2258,112 @@ impl Model {
         yamc_tallies::RegularRectangularMesh::try_new(bb.lower_left, bb.upper_right, shape)
     }
 
+    /// Windows generated on a mesh chosen for them: the importance
+    /// gradients a short generation measures on a coarse probe mesh set
+    /// each axis's voxel width. `generator.mesh` is ignored.
+    ///
+    /// The probe runs [`Self::generate_weight_windows`] on about
+    /// [`WINDOW_MESH_PROBE_VOXELS`] near cubes over the geometry's bounding
+    /// box, with [`WINDOW_MESH_PROBE_SHARE`] of `settings.max_runtime`. Its
+    /// importance pass credits each window bin with the score that passed
+    /// through it, the flux times the importance there: where the response
+    /// flows. Along each axis, across every pair of neighbouring bins in an
+    /// energy group, the windows' change in e-folds per cm is weighed by that
+    /// score (the geometric mean of the two bins'), and the gradient below
+    /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the weight lies sets the
+    /// axis's voxel width: [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds of
+    /// importance per voxel, a fivefold fall. A slab shield gets voxels thin
+    /// through it and wide across it, a duct narrow ones across it and long
+    /// ones along it, and a void the particles stream through wide ones. No
+    /// axis's voxels are more than [`WINDOW_MESH_MAX_ASPECT`] times wider than
+    /// another's, and the widths are then scaled alike to between
+    /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and [`DEFAULT_WINDOW_MESH_MAX_VOXELS`]
+    /// voxels. The windows are generated on that mesh in the time left.
+    ///
+    /// A generator without the importance pass, or with `targets`, gets
+    /// [`Self::default_window_mesh`] without a probe, as does one whose probe
+    /// resolved no importance (after it). The report's `mesh` says which.
+    pub fn generate_weight_windows_on_adapted_mesh(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+        ),
+        String,
+    > {
+        let mut chosen = generator.clone();
+        if !generator.importance || !generator.targets.is_empty() {
+            chosen.mesh = self.default_window_mesh(generator)?;
+            let (windows, mut report) =
+                self.generate_weight_windows(&chosen, settings, relative_error)?;
+            report.mesh = Some(WindowMeshAdaptation {
+                probe_shape: None,
+                probe_seconds: 0.0,
+                gradient: None,
+                widths: chosen.mesh.width(),
+            });
+            return Ok((windows, report));
+        }
+        let start = std::time::Instant::now();
+        let bb = self.geometry.bounding_box();
+        let extent: [f64; 3] = std::array::from_fn(|a| bb.upper_right[a] - bb.lower_left[a]);
+        if !extent.iter().all(|e| e.is_finite() && *e > 0.0) {
+            return Err(
+                "the geometry has no finite bounding box, so no window mesh can be chosen \
+                 for it: give WeightWindowGeneratorDeGVR a mesh"
+                    .to_string(),
+            );
+        }
+        let probe_shape = near_cubes(extent, WINDOW_MESH_PROBE_VOXELS);
+        let mut probe = generator.clone();
+        probe.mesh = yamc_tallies::RegularRectangularMesh::try_new(
+            bb.lower_left,
+            bb.upper_right,
+            probe_shape,
+        )?;
+        let mut probe_settings = settings.clone();
+        probe_settings.max_runtime = settings.max_runtime.map(|t| t * WINDOW_MESH_PROBE_SHARE);
+        let (probe_windows, _, credit) =
+            self.generate_weight_windows_crediting(&probe, &probe_settings, relative_error)?;
+        let probe_seconds = start.elapsed().as_secs_f64();
+        let gradient = (!credit.is_empty()).then(|| {
+            importance_gradients(
+                &probe.mesh,
+                &probe_windows,
+                &credit,
+                WINDOW_MESH_GRADIENT_QUANTILE,
+            )
+        });
+        // A probe that resolved no gradient on any axis says nothing about
+        // the voxels' shape: mean-free-path cubes then.
+        chosen.mesh = match gradient.filter(|g| g.iter().any(|&x| x > 0.0)) {
+            Some(g) => yamc_tallies::RegularRectangularMesh::try_new(
+                bb.lower_left,
+                bb.upper_right,
+                adapted_window_shape(extent, g),
+            )?,
+            None => self.default_window_mesh(generator)?,
+        };
+        // What the probe left, though never under half the rest's share, so
+        // a probe that overran its share leaves the generation time to run.
+        let mut rest = settings.clone();
+        rest.max_runtime = settings
+            .max_runtime
+            .map(|t| (t - probe_seconds).max(0.5 * (1.0 - WINDOW_MESH_PROBE_SHARE) * t));
+        let (windows, mut report) = self.generate_weight_windows(&chosen, &rest, relative_error)?;
+        report.mesh = Some(WindowMeshAdaptation {
+            probe_shape: Some(probe_shape),
+            probe_seconds,
+            gradient,
+            widths: chosen.mesh.width(),
+        });
+        Ok((windows, report))
+    }
+
     /// The importance pass's share of a generation's time, in units of the
     /// fiducial and asymptotic passes' time together: one for each group the
     /// importance is estimated in, as every group's bins need about the
@@ -2318,6 +2438,27 @@ impl Model {
         ),
         String,
     > {
+        self.generate_weight_windows_crediting(generator, settings, relative_error)
+            .map(|(windows, report, _)| (windows, report))
+    }
+
+    /// [`Self::generate_weight_windows`], with, per particle, what the
+    /// importance pass credited to each window bin (see [`BinCredit`]); empty
+    /// without an importance pass or when it resolved no importance.
+    #[allow(clippy::type_complexity)]
+    fn generate_weight_windows_crediting(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        settings: &TransportSettings,
+        relative_error: Option<f64>,
+    ) -> Result<
+        (
+            Vec<crate::variance_reduction::WeightWindowBounds>,
+            DeGVRReport,
+            Vec<BinCredit>,
+        ),
+        String,
+    > {
         use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
         use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
         let clock = GenerationClock::start(settings.max_runtime);
@@ -2354,14 +2495,16 @@ impl Model {
             }
         };
         if !generator.targets.is_empty() {
-            return self.generate_local_weight_windows(
-                generator,
-                settings,
-                &clock,
-                &targets,
-                n,
-                optical_depth,
-            );
+            return self
+                .generate_local_weight_windows(
+                    generator,
+                    settings,
+                    &clock,
+                    &targets,
+                    n,
+                    optical_depth,
+                )
+                .map(|(windows, report)| (windows, report, Vec::new()));
         }
         let nv = generator.mesh.num_voxels();
         let particles = &generator.particles;
@@ -2582,6 +2725,7 @@ impl Model {
         let mut importance_peaks_lowered = Vec::new();
         let mut importance_troughs_raised = Vec::new();
         let mut importance_unresolved_raised = Vec::new();
+        let mut importance_credit = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
             // is estimated in, within what is left of a time budget.
@@ -2600,6 +2744,7 @@ impl Model {
                 peaks_lowered,
                 troughs_raised,
                 unresolved_raised,
+                credit,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -2625,6 +2770,7 @@ impl Model {
                     .collect();
                 source_scale = vec![scale; imp_windows.len()];
                 windows = imp_windows;
+                importance_credit = credit;
             }
             importance_pass = Some(pass);
         }
@@ -2662,8 +2808,9 @@ impl Model {
             window_relative_error,
             source_scale,
             local: None,
+            mesh: None,
         };
-        Ok((windows, report))
+        Ok((windows, report, importance_credit))
     }
 
     /// Local windows for `generator.targets`: the corridor-masked density ramp
@@ -2888,6 +3035,7 @@ impl Model {
             importance_unresolved_raised: Vec::new(),
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
+            mesh: None,
             local: Some(LocalGeneration {
                 targets: generator.targets.clone(),
                 reverse: reverse_pass,
@@ -3084,6 +3232,7 @@ impl Model {
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
+            mesh: None,
         };
         neutron.validate()?;
         photon.validate()?;
@@ -6378,6 +6527,32 @@ pub struct DeGVRReport {
     /// Empty without an importance pass.
     #[serde(default)]
     pub importance_unresolved_raised: Vec<usize>,
+    /// How the window mesh was chosen, when the generation chose it (see
+    /// [`Model::generate_weight_windows_on_adapted_mesh`]); `None` for a mesh
+    /// the generator was given.
+    #[serde(default)]
+    pub mesh: Option<WindowMeshAdaptation>,
+}
+
+/// How [`Model::generate_weight_windows_on_adapted_mesh`] chose the window
+/// mesh.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WindowMeshAdaptation {
+    /// The probe mesh's voxels along x, y and z, near cubes over the
+    /// geometry's bounding box; `None` without a probe (a generation without
+    /// the importance pass, or with `targets`), whose mesh is
+    /// [`Model::default_window_mesh`].
+    pub probe_shape: Option<[usize; 3]>,
+    /// Wall-clock seconds the probe generation took; 0 without one.
+    pub probe_seconds: f64,
+    /// Along x, y and z, the importance gradient (e-folds per cm) below
+    /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the response crossed the
+    /// probe's voxel faces; zero along an axis no response crossed. `None`
+    /// without a probe or when it resolved no importance, and the mesh is
+    /// [`Model::default_window_mesh`].
+    pub gradient: Option<[f64; 3]>,
+    /// The chosen mesh's voxel widths along x, y and z, cm.
+    pub widths: [f64; 3],
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
@@ -6398,11 +6573,49 @@ pub struct LocalGeneration {
     pub importance: Option<DeGVRPass>,
 }
 
-/// Most voxels a default window mesh has (see
-/// `Model::default_window_mesh`): beyond this its voxels are made wider than
-/// a mean free path. A 3 m concrete bioshield's tokamak hall, 42 m across,
-/// then has voxels about 60 cm wide.
-pub const DEFAULT_WINDOW_MESH_MAX_VOXELS: usize = 250_000;
+/// Most voxels a window mesh the generation chooses has (see
+/// `Model::default_window_mesh` and
+/// `Model::generate_weight_windows_on_adapted_mesh`): beyond this its voxels
+/// are made wider. A 3 m concrete bioshield's tokamak hall, 42 m across, then
+/// has cubes about 1 m wide.
+///
+/// The passes that generate windows split particles to fill every voxel
+/// alike, so a history's particles grow with the voxels and, within a time
+/// budget, each voxel's statistics fall as the voxels grow. On the benchmark
+/// suite, meshes of 250,000 voxels (10 cm in a labyrinth, 1.7 cm around a
+/// tungsten shield) ran their importance passes at 7,000 to 10,000 particles
+/// a history, resolved few voxels' importances in 15 minutes, and gave windows
+/// no better than analog; around the tungsten shield, 41,000 to 48,000 voxels
+/// gave about 400 to 500 times analog's figure of merit.
+pub const DEFAULT_WINDOW_MESH_MAX_VOXELS: usize = 50_000;
+
+/// Voxels of the probe mesh
+/// `Model::generate_weight_windows_on_adapted_mesh` measures the importance
+/// gradients on: coarse enough for a short generation to resolve it.
+pub const WINDOW_MESH_PROBE_VOXELS: usize = 8_000;
+
+/// The share of a generation's time budget its probe takes (see
+/// `Model::generate_weight_windows_on_adapted_mesh`).
+pub const WINDOW_MESH_PROBE_SHARE: f64 = 0.2;
+
+/// The share of the response, by the score crossing each voxel face, whose
+/// importance gradient an adapted window mesh resolves to
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (see
+/// `Model::generate_weight_windows_on_adapted_mesh`). Lower shares let the
+/// steep few percent (a shield face, a duct wall) set no voxel width at all.
+pub const WINDOW_MESH_GRADIENT_QUANTILE: f64 = 0.95;
+
+/// The fall of importance, in e-folds, across an adapted window mesh's voxel
+/// along each axis (see `Model::generate_weight_windows_on_adapted_mesh`): a
+/// fivefold fall. An e-fold per voxel gave concrete shields five to ten times
+/// the voxels of mean-free-path cubes, more than a generation's passes could
+/// resolve in their time, and on the benchmark suite lost to them.
+pub const WINDOW_MESH_EFOLDS_PER_VOXEL: f64 = 1.6;
+
+/// Most times wider than its narrowest an adapted window mesh's voxels are
+/// along any axis: a gradient measured on few voxel faces cannot stretch the
+/// mesh into slabs.
+pub const WINDOW_MESH_MAX_ASPECT: f64 = 8.0;
 
 /// Fewest voxels a default window mesh has: a thin or transparent geometry
 /// still gets windows that vary across it.
@@ -6439,6 +6652,132 @@ const IMPORTANCE_MIN_SCORED: u64 = 10;
 /// part in merging automatic groups of windows from importances: at about
 /// 1/sqrt(30) their importances are good to 20%, inside the window ratio.
 const IMPORTANCE_MERGE_MIN_SCORED: u64 = 30;
+
+/// Voxels along each axis for about `voxels` near cubes over `extent` (cm),
+/// at least one per axis.
+fn near_cubes(extent: [f64; 3], voxels: usize) -> [usize; 3] {
+    let h = (extent.iter().product::<f64>() / voxels.max(1) as f64).cbrt();
+    extent.map(|e| ((e / h).round() as usize).max(1))
+}
+
+/// Along x, y and z, the gradient of `windows` on `mesh` (e-folds per cm)
+/// below which `quantile` of the response crosses the voxel faces, from what
+/// an importance pass credited each window's bins (`credit`, one per
+/// window). Each pair of neighbouring bins in an energy group, both with a
+/// window and an importance resting on at least
+/// [`IMPORTANCE_MERGE_MIN_SCORED`] scores, weighs by the geometric mean of
+/// their scores. Its step between the two, in e-folds, is first shortened
+/// by its noise, at least `sqrt(1/n_a + 1/n_b)` for `n` scores each, so a
+/// step within that reads as no gradient. (Split copies make a bin's scores
+/// correlated, so its importance is noisier than that: a probe too short to
+/// resolve its importances overstates their gradients, and the mesh comes
+/// out finer than it needs, within the voxel limit.) Zero along an axis no
+/// response crossed.
+fn importance_gradients(
+    mesh: &yamc_tallies::RegularRectangularMesh,
+    windows: &[crate::variance_reduction::WeightWindowBounds],
+    credit: &[BinCredit],
+    quantile: f64,
+) -> [f64; 3] {
+    let [nx, ny, nz] = mesh.shape();
+    let nv = nx * ny * nz;
+    let width = mesh.width();
+    std::array::from_fn(|axis| {
+        let stride = [1, nx, nx * ny][axis];
+        let along = [nx, ny, nz][axis];
+        let mut pairs: Vec<(f64, f64)> = Vec::new();
+        for (w, c) in windows.iter().zip(credit) {
+            let lower = &w.lower_bounds;
+            if c.score.len() != lower.len() || c.scored.len() != lower.len() || nv == 0 {
+                continue;
+            }
+            for g in 0..lower.len() / nv {
+                for v in 0..nv {
+                    if (v / stride) % along + 1 >= along {
+                        continue;
+                    }
+                    let (a, b) = (g * nv + v, g * nv + v + stride);
+                    let (na, nb) = (c.scored[a], c.scored[b]);
+                    let weight = (c.score[a] * c.score[b]).sqrt();
+                    if lower[a] > 0.0
+                        && lower[b] > 0.0
+                        && na >= IMPORTANCE_MERGE_MIN_SCORED
+                        && nb >= IMPORTANCE_MERGE_MIN_SCORED
+                        && weight > 0.0
+                        && weight.is_finite()
+                    {
+                        let noise = (1.0 / na as f64 + 1.0 / nb as f64).sqrt();
+                        let step = ((lower[b] / lower[a]).ln().abs() - noise).max(0.0);
+                        pairs.push((step / width[axis], weight));
+                    }
+                }
+            }
+        }
+        weighted_quantile(&mut pairs, quantile)
+    })
+}
+
+/// The `quantile` of `(value, weight)` pairs by weight: the least value with
+/// at least that share of the weight at or below it. Zero without weight.
+fn weighted_quantile(pairs: &mut [(f64, f64)], quantile: f64) -> f64 {
+    let total: f64 = pairs.iter().map(|p| p.1).sum();
+    if !(total > 0.0 && total.is_finite()) {
+        return 0.0;
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut below = 0.0;
+    for &(value, weight) in pairs.iter() {
+        below += weight;
+        if below >= quantile * total {
+            return value;
+        }
+    }
+    pairs.last().map_or(0.0, |p| p.0)
+}
+
+/// Voxels along x, y and z for a window mesh over `extent` (cm) whose
+/// importance falls `gradient` e-folds per cm along each axis:
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (the whole extent along
+/// an axis without a gradient), no axis's
+/// voxels more than [`WINDOW_MESH_MAX_ASPECT`] times wider than another's,
+/// then widened or narrowed alike to between
+/// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and [`DEFAULT_WINDOW_MESH_MAX_VOXELS`]
+/// voxels (as near as whole voxels allow).
+fn adapted_window_shape(extent: [f64; 3], gradient: [f64; 3]) -> [usize; 3] {
+    let mut h: [f64; 3] = std::array::from_fn(|a| {
+        if gradient[a] > 0.0 && gradient[a].is_finite() {
+            (WINDOW_MESH_EFOLDS_PER_VOXEL / gradient[a]).min(extent[a])
+        } else {
+            extent[a]
+        }
+    });
+    let narrowest = h.iter().copied().fold(f64::INFINITY, f64::min);
+    for w in h.iter_mut() {
+        *w = w.min(WINDOW_MESH_MAX_ASPECT * narrowest);
+    }
+    let shape_of = |h: &[f64; 3]| -> [usize; 3] {
+        std::array::from_fn(|a| ((extent[a] / h[a]).round() as usize).max(1))
+    };
+    for _ in 0..200 {
+        let shape = shape_of(&h);
+        let n = shape.iter().product::<usize>();
+        let factor = if n > DEFAULT_WINDOW_MESH_MAX_VOXELS {
+            (n as f64 / DEFAULT_WINDOW_MESH_MAX_VOXELS as f64)
+                .cbrt()
+                .max(1.01)
+        } else if n < DEFAULT_WINDOW_MESH_MIN_VOXELS {
+            (n as f64 / DEFAULT_WINDOW_MESH_MIN_VOXELS as f64)
+                .cbrt()
+                .min(0.99)
+        } else {
+            return shape;
+        };
+        for (a, w) in h.iter_mut().enumerate() {
+            *w = (*w * factor).min(extent[a]);
+        }
+    }
+    shape_of(&h)
+}
 
 /// Raise every window of a bin without an importance (`resolved` false) to
 /// the lowest window of a bin with one in the same energy group, where it is
@@ -6494,6 +6833,20 @@ struct ImportanceWindows {
     /// Per particle, the flux-based windows raised to the lowest window an
     /// importance set in their group (see `raise_unresolved_windows`).
     unresolved_raised: Vec<usize>,
+    /// Per particle, what the pass credited to each window bin. Empty when
+    /// no importance was resolved.
+    credit: Vec<BinCredit>,
+}
+
+/// What an importance pass credited to each bin of one particle's windows,
+/// summed over the bin's fine bins.
+struct BinCredit {
+    /// The score that passed through the bin: flux times importance there,
+    /// so where the response flows.
+    score: Vec<f64>,
+    /// The bin's entries that went on to score: its importance is good to
+    /// about one over the square root of this.
+    scored: Vec<u64>,
 }
 
 /// The share of an importance pass's budget spent first measuring the mean of
@@ -6769,6 +7122,166 @@ mod tests {
         let mut lone = vec![1e-9, 1.0];
         assert_eq!(raise_unresolved_windows(&mut lone, &[false, false], 2), 0);
         assert_eq!(lone, vec![1e-9, 1.0]);
+    }
+
+    /// Windows on 1 cm cubes, 4 x 3 x 5, from `lower(ix, iy, iz)`.
+    fn windows_on_cubes(
+        lower: impl Fn(usize, usize, usize) -> f64,
+    ) -> crate::variance_reduction::WeightWindowBounds {
+        let mesh = yamc_tallies::RegularRectangularMesh::try_new(
+            [0.0, 0.0, 0.0],
+            [4.0, 3.0, 5.0],
+            [4, 3, 5],
+        )
+        .unwrap();
+        let mut bounds = Vec::new();
+        for iz in 0..5 {
+            for iy in 0..3 {
+                for ix in 0..4 {
+                    bounds.push(lower(ix, iy, iz));
+                }
+            }
+        }
+        crate::variance_reduction::WeightWindowBounds {
+            mesh,
+            particle: yamc_particle::ParticleType::Neutron,
+            energy_bins: None,
+            upper_bounds: bounds.iter().map(|l| 5.0 * l).collect(),
+            lower_bounds: bounds,
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+        }
+    }
+
+    /// Credit of `score` in every bin, each resting on `scored` scores.
+    fn credit(score: Vec<f64>, scored: u64) -> BinCredit {
+        let n = score.len();
+        BinCredit {
+            score,
+            scored: vec![scored; n],
+        }
+    }
+
+    #[test]
+    fn importance_gradients_follow_the_windows_where_the_response_flows() {
+        // Windows falling three e-folds per cm along z, flat across, every
+        // bin's importance resting on a million scores (noise 0.0014).
+        let w = windows_on_cubes(|_, _, iz| (-3.0 * iz as f64).exp());
+        let everywhere = || credit(vec![1.0; 60], 1_000_000);
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[everywhere()], 0.95);
+        assert_eq!(g[0], 0.0);
+        assert_eq!(g[1], 0.0);
+        assert!((g[2] - 3.0).abs() < 2e-3, "{g:?}");
+        // A steep step along x where no response flows does not count: the
+        // windows jump four e-folds between ix 2 and 3, credited nothing.
+        let w = windows_on_cubes(|ix, _, iz| {
+            (-3.0 * iz as f64 - if ix == 3 { 4.0 } else { 0.0 }).exp()
+        });
+        let off = credit(
+            (0..60)
+                .map(|v| if v % 4 == 3 { 0.0 } else { 1.0 })
+                .collect(),
+            1_000_000,
+        );
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[off], 0.95);
+        assert_eq!(g[0], 0.0, "{g:?}");
+        // Credited, it sets the x gradient: a quarter of the x faces cross
+        // it, above the 5% the quantile leaves out.
+        let g = importance_gradients(&w.mesh, std::slice::from_ref(&w), &[everywhere()], 0.95);
+        assert!((g[0] - 4.0).abs() < 2e-3, "{g:?}");
+        // On 100 scores a bin's importance is good to 10%, a pair's step to
+        // 0.14 e-folds, and steps that small read as no gradient at all.
+        let noisy =
+            windows_on_cubes(|ix, iy, iz| (0.1 * ((ix + 2 * iy + 3 * iz) % 2) as f64).exp());
+        let g = importance_gradients(
+            &noisy.mesh,
+            std::slice::from_ref(&noisy),
+            &[credit(vec![1.0; 60], 100)],
+            0.95,
+        );
+        assert_eq!(g, [0.0; 3]);
+        // Importances on fewer scores than a merge needs take no part.
+        assert_eq!(
+            importance_gradients(
+                &w.mesh,
+                std::slice::from_ref(&w),
+                &[credit(vec![1.0; 60], 29)],
+                0.95
+            ),
+            [0.0; 3]
+        );
+        // Bins without a window, or credit of a different length, add nothing.
+        let mut none = w.clone();
+        none.lower_bounds.fill(-1.0);
+        assert_eq!(
+            importance_gradients(
+                &none.mesh,
+                std::slice::from_ref(&none),
+                &[everywhere()],
+                0.95
+            ),
+            [0.0; 3]
+        );
+        assert_eq!(
+            importance_gradients(
+                &w.mesh,
+                std::slice::from_ref(&w),
+                &[credit(vec![1.0; 7], 1_000_000)],
+                0.95
+            ),
+            [0.0; 3]
+        );
+    }
+
+    #[test]
+    fn weighted_quantile_is_the_least_value_holding_its_share() {
+        let mut pairs = vec![(3.0, 1.0), (1.0, 1.0), (2.0, 2.0)];
+        assert_eq!(weighted_quantile(&mut pairs, 0.25), 1.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.5), 2.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.75), 2.0);
+        assert_eq!(weighted_quantile(&mut pairs, 0.95), 3.0);
+        assert_eq!(weighted_quantile(&mut [], 0.5), 0.0);
+        assert_eq!(weighted_quantile(&mut [(1.0, 0.0)], 0.5), 0.0);
+    }
+
+    #[test]
+    fn an_adapted_window_shape_resolves_each_axis_gradient_within_the_budget() {
+        // A slab: a voxel's worth of e-folds per cm through it (z), a tenth
+        // of that across. Unbounded that is 1,000 x 1,000 x 100 voxels; the
+        // aspect limit brings x and y to 8 cm, and the budget then widens all
+        // alike.
+        let per_cm = WINDOW_MESH_EFOLDS_PER_VOXEL;
+        let shape = adapted_window_shape(
+            [1000.0, 1000.0, 100.0],
+            [0.1 * per_cm, 0.1 * per_cm, per_cm],
+        );
+        let n: usize = shape.iter().product();
+        assert!(n <= DEFAULT_WINDOW_MESH_MAX_VOXELS, "{shape:?}");
+        assert!(n >= DEFAULT_WINDOW_MESH_MAX_VOXELS / 2, "{shape:?}");
+        let widths = [
+            1000.0 / shape[0] as f64,
+            1000.0 / shape[1] as f64,
+            100.0 / shape[2] as f64,
+        ];
+        let aspect = widths[0] / widths[2];
+        assert!((aspect - WINDOW_MESH_MAX_ASPECT).abs() < 1.0, "{widths:?}");
+        // Within the budget each axis gets a voxel's worth of e-folds per
+        // voxel.
+        assert_eq!(
+            adapted_window_shape([40.0, 40.0, 40.0], [0.5 * per_cm, 0.5 * per_cm, per_cm]),
+            [20, 20, 40]
+        );
+        // No gradient along an axis: one voxel there, unless the aspect
+        // limit and the voxel floor need more.
+        let shape = adapted_window_shape([100.0, 100.0, 100.0], [0.0, 0.0, 0.0]);
+        let n: usize = shape.iter().product();
+        assert!(n >= DEFAULT_WINDOW_MESH_MIN_VOXELS, "{shape:?}");
+        assert_eq!(shape[0], shape[2]);
+        assert_eq!(near_cubes([200.0, 100.0, 50.0], 8_000), [40, 20, 10]);
     }
 
     #[test]
