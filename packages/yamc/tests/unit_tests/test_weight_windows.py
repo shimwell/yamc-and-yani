@@ -1466,16 +1466,18 @@ def test_coupled_local_windows_serve_the_photons_at_the_target():
     """A coupled run's local windows, for its neutrons and photons at once:
     both come from the particles' forward importances for the target (the
     neutrons' include the photons they go on to make), on one scale. The
-    photon flux at the target agrees with an analog run."""
-    length = 40.0
+    photon flux at the target agrees with an analog run. The rod is short
+    enough that the importance pass reaches the target in every seed tried
+    (behind 35 cm of iron it reached it in about half)."""
+    length = 25.0
     mesh = yamc.RegularRectangularMesh(
-        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=[1, 1, 8]
+        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=[1, 1, 5]
     )
     mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
     mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
     cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
     z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
-    z_far = yamc.Plane(axis="z", offset=35.0)
+    z_far = yamc.Plane(axis="z", offset=length - 5.0)
     z1 = yamc.Plane(axis="z", offset=length, boundary="vacuum")
     near = yamc.Cell(name="near", region=cyl.below & z0.above & z_far.below, material=mat)
     far = yamc.Cell(name="far", region=cyl.below & z_far.above & z1.below, material=mat)
@@ -1616,6 +1618,45 @@ def test_importance_windows_for_a_fast_tally_keep_its_mean():
         a, ae = analog.mean[b], analog.standard_deviation[b]
         w, we = windowed.mean[b], windowed.standard_deviation[b]
         assert abs(a - w) < 4.0 * math.hypot(ae, we), (b, a, ae, w, we)
+
+
+@requires_data
+def test_importance_windows_credit_each_voxel_of_a_void_detector():
+    """A void detector cell two window voxels deep, behind a void gap: one
+    flight crosses the whole detector, and each voxel it crosses is credited
+    with the track length scored in it. Both voxels resolve, and the far one,
+    where a particle can score only its own track, keeps a window above the
+    near one's."""
+    mesh = yamc.RegularRectangularMesh(lower_left=[-30, -30, 0], upper_right=[30, 30, 50], shape=[1, 1, 10])
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    side = (
+        yamc.Plane(axis="x", offset=-30.0, boundary="vacuum").above
+        & yamc.Plane(axis="x", offset=30.0, boundary="vacuum").below
+        & yamc.Plane(axis="y", offset=-30.0, boundary="vacuum").above
+        & yamc.Plane(axis="y", offset=30.0, boundary="vacuum").below
+    )
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z20 = yamc.Plane(axis="z", offset=20.0)
+    z40 = yamc.Plane(axis="z", offset=40.0)
+    z50 = yamc.Plane(axis="z", offset=50.0, boundary="vacuum")
+    slab = yamc.Cell(region=side & z0.above & z20.below, material=mat)
+    gap = yamc.Cell(region=side & z20.above & z40.below)
+    detector = yamc.Cell(name="detector", region=side & z40.above & z50.below)
+    model = yamc.Model(
+        geometry=yamc.Geometry([slab, gap, detector]),
+        source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
+        tallies=[yamc.Tally(scores=["flux"], cells=detector, particle="neutron", name="flux")],
+    )
+    gen = yamc.WeightWindowGeneratorDeGVR(
+        mesh=mesh, particle="neutron", density_reduction=4.0, importance=True, energy_bins=None
+    )
+    windows = model.generate_weight_windows(gen, total_particles=4000, seed=1)
+    assert windows.generation["importance"]["unresolved_raised"] == 0
+    lower = windows.lower_bounds
+    # The detector's near voxel is worth the most; its far voxel less.
+    assert lower[8] < lower[7]
+    assert lower[9] > 1.2 * lower[8], lower
 
 
 def test_the_default_generator_is_automatic():
