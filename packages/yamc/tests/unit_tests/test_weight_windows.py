@@ -657,8 +657,8 @@ def test_generation_chooses_a_mesh_when_given_none():
 def test_generation_fits_the_mesh_to_the_importance():
     """With windows from importances and no mesh, a probe generation on a
     coarse mesh measures how fast the importance changes along each axis
-    where the response flows, and each axis's voxels are about an e-fold of
-    it wide: the steeper axis gets the narrower voxels, within the voxel
+    where the response flows, and each axis's voxels are about a fivefold
+    fall of it wide: the steeper axis gets the narrower voxels, within the voxel
     limits and an aspect of 8. ``generation["mesh"]`` says how; flux-based
     windows get mean-free-path cubes without a probe."""
     model, _ = _degvr_rod_model()

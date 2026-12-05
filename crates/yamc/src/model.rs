@@ -2271,8 +2271,8 @@ impl Model {
     /// energy group, the windows' change in e-folds per cm is weighed by that
     /// score (the geometric mean of the two bins'), and the gradient below
     /// which [`WINDOW_MESH_GRADIENT_QUANTILE`] of the weight lies sets the
-    /// axis's voxel width: an e-fold of importance per voxel, as a mean free
-    /// path is for the flux in a shield. A slab shield gets voxels thin
+    /// axis's voxel width: [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds of
+    /// importance per voxel, a fivefold fall. A slab shield gets voxels thin
     /// through it and wide across it, a duct narrow ones across it and long
     /// ones along it, and a void the particles stream through wide ones. No
     /// axis's voxels are more than [`WINDOW_MESH_MAX_ASPECT`] times wider than
@@ -6599,10 +6599,18 @@ pub const WINDOW_MESH_PROBE_VOXELS: usize = 8_000;
 pub const WINDOW_MESH_PROBE_SHARE: f64 = 0.2;
 
 /// The share of the response, by the score crossing each voxel face, whose
-/// importance gradient an adapted window mesh resolves to an e-fold per voxel
-/// (see `Model::generate_weight_windows_on_adapted_mesh`). Lower shares let the
+/// importance gradient an adapted window mesh resolves to
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (see
+/// `Model::generate_weight_windows_on_adapted_mesh`). Lower shares let the
 /// steep few percent (a shield face, a duct wall) set no voxel width at all.
 pub const WINDOW_MESH_GRADIENT_QUANTILE: f64 = 0.95;
+
+/// The fall of importance, in e-folds, across an adapted window mesh's voxel
+/// along each axis (see `Model::generate_weight_windows_on_adapted_mesh`): a
+/// fivefold fall. An e-fold per voxel gave concrete shields five to ten times
+/// the voxels of mean-free-path cubes, more than a generation's passes could
+/// resolve in their time, and on the benchmark suite lost to them.
+pub const WINDOW_MESH_EFOLDS_PER_VOXEL: f64 = 1.6;
 
 /// Most times wider than its narrowest an adapted window mesh's voxels are
 /// along any axis: a gradient measured on few voxel faces cannot stretch the
@@ -6728,8 +6736,9 @@ fn weighted_quantile(pairs: &mut [(f64, f64)], quantile: f64) -> f64 {
 }
 
 /// Voxels along x, y and z for a window mesh over `extent` (cm) whose
-/// importance falls `gradient` e-folds per cm along each axis: an e-fold per
-/// voxel (the whole extent along an axis without a gradient), no axis's
+/// importance falls `gradient` e-folds per cm along each axis:
+/// [`WINDOW_MESH_EFOLDS_PER_VOXEL`] e-folds per voxel (the whole extent along
+/// an axis without a gradient), no axis's
 /// voxels more than [`WINDOW_MESH_MAX_ASPECT`] times wider than another's,
 /// then widened or narrowed alike to between
 /// [`DEFAULT_WINDOW_MESH_MIN_VOXELS`] and [`DEFAULT_WINDOW_MESH_MAX_VOXELS`]
@@ -6737,7 +6746,7 @@ fn weighted_quantile(pairs: &mut [(f64, f64)], quantile: f64) -> f64 {
 fn adapted_window_shape(extent: [f64; 3], gradient: [f64; 3]) -> [usize; 3] {
     let mut h: [f64; 3] = std::array::from_fn(|a| {
         if gradient[a] > 0.0 && gradient[a].is_finite() {
-            (1.0 / gradient[a]).min(extent[a])
+            (WINDOW_MESH_EFOLDS_PER_VOXEL / gradient[a]).min(extent[a])
         } else {
             extent[a]
         }
@@ -7241,10 +7250,15 @@ mod tests {
 
     #[test]
     fn an_adapted_window_shape_resolves_each_axis_gradient_within_the_budget() {
-        // A slab: an e-fold per cm through it (z), a tenth of that across.
-        // Unbounded that is 1,000 x 1,000 x 100 voxels; the aspect limit
-        // brings x and y to 8 cm, and the budget then widens all alike.
-        let shape = adapted_window_shape([1000.0, 1000.0, 100.0], [0.1, 0.1, 1.0]);
+        // A slab: a voxel's worth of e-folds per cm through it (z), a tenth
+        // of that across. Unbounded that is 1,000 x 1,000 x 100 voxels; the
+        // aspect limit brings x and y to 8 cm, and the budget then widens all
+        // alike.
+        let per_cm = WINDOW_MESH_EFOLDS_PER_VOXEL;
+        let shape = adapted_window_shape(
+            [1000.0, 1000.0, 100.0],
+            [0.1 * per_cm, 0.1 * per_cm, per_cm],
+        );
         let n: usize = shape.iter().product();
         assert!(n <= DEFAULT_WINDOW_MESH_MAX_VOXELS, "{shape:?}");
         assert!(n >= DEFAULT_WINDOW_MESH_MAX_VOXELS / 2, "{shape:?}");
@@ -7255,9 +7269,10 @@ mod tests {
         ];
         let aspect = widths[0] / widths[2];
         assert!((aspect - WINDOW_MESH_MAX_ASPECT).abs() < 1.0, "{widths:?}");
-        // Within the budget each axis gets an e-fold per voxel.
+        // Within the budget each axis gets a voxel's worth of e-folds per
+        // voxel.
         assert_eq!(
-            adapted_window_shape([40.0, 40.0, 40.0], [0.5, 0.5, 1.0]),
+            adapted_window_shape([40.0, 40.0, 40.0], [0.5 * per_cm, 0.5 * per_cm, per_cm]),
             [20, 20, 40]
         );
         // No gradient along an axis: one voxel there, unless the aspect

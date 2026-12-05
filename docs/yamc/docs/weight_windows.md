@@ -34,7 +34,7 @@ model.variance_reduction = windows
 - **The mesh:** the geometry's bounding box, in voxels as wide along each
   axis as the importance allows: a short probe generation measures how fast
   the importance changes along each axis where the response flows, and each
-  axis gets voxels about one e-fold of it wide (see
+  axis gets voxels across which it falls about fivefold (see
   [the window mesh](#the-window-mesh)).
 - **The particles:** those the sources emit, and photons too when the model
   transports secondary photons and a tally scores them.
@@ -154,14 +154,29 @@ probe generation runs first on about 8,000 cubes, with a fifth of
 passed through it, the flux times the importance there: where the response
 flows. Along each axis, every pair of neighbouring voxels' windows differ by
 some e-folds per cm; weighed by the score through the pair, the gradient below
-which 95% of the response crossed sets that axis's voxel width to an e-fold of
-importance, as a mean free path is for the flux in a shield. A slab shield
-gets voxels thin through it and wide across it, a duct narrow voxels across it
-and long ones along it, where splitting a particle streaming down the duct at
-every voxel would only make correlated copies. No axis's voxels are more than
-8 times wider than another's, and the widths are then scaled alike to between
-1,000 and 50,000 voxels. The windows are generated on that mesh in the time
-left, and ``windows.generation["mesh"]`` records the probe and the gradients.
+which 95% of the response crossed sets that axis's voxel width to a fivefold
+fall of importance (1.6 e-folds). At one e-fold a voxel, concrete shields got
+five to ten times the voxels of mean-free-path cubes, more than the passes
+could resolve. A slab shield gets voxels thin through it and wide across it, a
+duct narrow voxels across it and long ones along it, where splitting a
+particle streaming down the duct at every voxel would only make correlated
+copies. No axis's voxels are more than 8 times wider than another's, and the
+widths are then scaled alike to between 1,000 and 50,000 voxels. The windows
+are generated on that mesh in the time left, and
+``windows.generation["mesh"]`` records the probe and the gradients.
+
+Against the mean-free-path cubes the generation chose before (below), over
+two generations of each on the
+[benchmark suite](weight_window_benchmarks.md), the adapted mesh's figure of
+merit is 13 times higher in the labyrinth; 1.5 to 1.7 times higher on the
+straight neutron duct, the tungsten shield, the shutdown dose behind steel,
+and the offset neutron and photon ducts; 1.1 to 1.2 times higher on water,
+solid concrete and the neutron dogleg; and about the same (0.85 to 0.94) on
+the photon dogleg and the steel and water layers. It is worse behind the
+coupled offset duct, about 0.4 times in a typical run, with one run in six
+dominated by a single history: there the steepest gradients the probe finds
+run across the duct, and the voxels through the shield come out wider than
+the mean-free-path cubes.
 
 Without windows from importances (``energy_bins=None``, or ``targets``), and
 when the probe resolves no importance, the voxels are instead cubes about one

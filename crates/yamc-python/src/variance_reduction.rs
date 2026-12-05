@@ -725,8 +725,8 @@ impl PyWeightWindowBounds {
 ///         box. With windows from importances (``energy_bins="auto"``, no
 ///         ``targets``), a short probe generation on about 8,000 cubes first
 ///         measures, along each axis, how fast the importance changes where
-///         the response flows, and each axis gets voxels about one e-fold of
-///         importance wide: thin through a shield, wide across it, narrow
+///         the response flows, and each axis gets voxels across which the
+///         importance falls about fivefold: thin through a shield, wide across it, narrow
 ///         across a duct and long along it. No axis's voxels are more than 8
 ///         times wider than another's, and the mesh has 1,000 to 50,000
 ///         voxels. The probe takes a fifth of ``max_runtime``. Otherwise
