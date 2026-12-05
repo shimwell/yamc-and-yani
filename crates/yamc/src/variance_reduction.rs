@@ -238,6 +238,14 @@ pub const DEFAULT_CROSSING_FACTOR: f64 = 3.0;
 /// way. Checking as it crosses voxel faces corrects that, at the cost of
 /// stopping the flight there: flights are memoryless, so the rest of the
 /// flight is sampled afresh from the face and the result stays unbiased.
+///
+/// In a void cell a crossing check never splits: the copies would fly the one
+/// path together, scoring alike, until they reached material, so they would
+/// cost their tracking and lower no variance. Nor does a check at a voxel face
+/// on a cell surface, which may lead into a void. Instead a particle starting
+/// a flight in material on the surface it has just crossed is checked there,
+/// where its copies' flights part (see [`WeightWindowBounds::crossing_acts`]).
+/// Roulette at crossings in a void stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WindowChecks {
     /// At collisions.
@@ -325,13 +333,15 @@ impl WeightWindowBounds {
     /// Whether a crossing check of `bin`'s window at `position` (see
     /// [`Self::bounds_near`]) would act on `weight`: the weight is more than
     /// [`Self::crossing_factor`] outside the window, or below the weight
-    /// floor. False for a bin without a window.
+    /// floor. Without `split` (a flight through a void, see [`WindowChecks`])
+    /// only a weight that would play roulette counts. False for a bin without
+    /// a window.
     #[inline]
-    pub fn crossing_acts(&self, bin: usize, position: [f64; 3], weight: f64) -> bool {
+    pub fn crossing_acts(&self, bin: usize, position: [f64; 3], weight: f64, split: bool) -> bool {
         match self.bounds_near(bin, position) {
             Some((lower, upper)) => {
                 let f = self.crossing_factor;
-                weight > upper * f || weight <= lower / f || weight < self.weight_floor
+                (split && weight > upper * f) || weight <= lower / f || weight < self.weight_floor
             }
             None => false,
         }
@@ -341,7 +351,8 @@ impl WeightWindowBounds {
     /// `position` in `direction`, where checking the windows (as
     /// [`Self::checks_for`] surface tracking asks: the window of the voxel
     /// entered, of the voxel left, or both) would act on a particle of
-    /// `energy` and `weight`. `None` when the windows check only at
+    /// `energy` and `weight`, splitting it only with `split` (see
+    /// [`Self::crossing_acts`]). `None` when the windows check only at
     /// collisions, the energy is outside the energy bins, or no face within
     /// the distance needs a check.
     pub fn next_crossing_check(
@@ -351,6 +362,7 @@ impl WeightWindowBounds {
         energy: f64,
         weight: f64,
         max_distance: f64,
+        split: bool,
     ) -> Option<CrossingCheck> {
         let c = self.checks_for(TrackingMode::Surface);
         if !c.at_crossings() {
@@ -359,11 +371,14 @@ impl WeightWindowBounds {
         let mut found = None;
         self.walk_faces(position, direction, energy, max_distance, |face| {
             let at = [0, 1, 2].map(|i| position[i] + direction[i] * face.distance);
-            let exit_acts = c.exit && face.left.is_some_and(|b| self.crossing_acts(b, at, weight));
+            let exit_acts = c.exit
+                && face
+                    .left
+                    .is_some_and(|b| self.crossing_acts(b, at, weight, split));
             let entry_acts = c.entry
                 && face
                     .entered
-                    .is_some_and(|b| self.crossing_acts(b, at, weight));
+                    .is_some_and(|b| self.crossing_acts(b, at, weight, split));
             if exit_acts || entry_acts {
                 found = Some(face);
                 false
@@ -2244,7 +2259,7 @@ mod tests {
         };
         let ww = falling_row(entry, 1.0);
         let at = |pos: f64, dir: f64, w: f64, max: f64, ww: &WeightWindowBounds| {
-            ww.next_crossing_check([pos, 0.5, 0.5], [dir, 0.0, 0.0], 1e6, w, max)
+            ww.next_crossing_check([pos, 0.5, 0.5], [dir, 0.0, 0.0], 1e6, w, max, true)
         };
         // Weight 1 is in voxel 0's window and above voxel 1's: the check is at x = 1.
         assert_eq!(
@@ -2324,9 +2339,34 @@ mod tests {
         );
         // A flight that misses the mesh never checks.
         assert_eq!(
-            ww.next_crossing_check([0.5, 5.0, 0.5], [1.0, 0.0, 0.0], 1e6, 1.0, 10.0),
+            ww.next_crossing_check([0.5, 5.0, 0.5], [1.0, 0.0, 0.0], 1e6, 1.0, 10.0, true),
             None
         );
+    }
+
+    #[test]
+    fn crossing_checks_in_a_void_only_roulette() {
+        use super::WindowChecks;
+        let entry = WindowChecks {
+            entry: true,
+            ..WindowChecks::COLLISIONS
+        };
+        let ww = falling_row(entry, 1.0);
+        let at = |pos: f64, dir: f64, w: f64, split: bool| {
+            ww.next_crossing_check([pos, 0.5, 0.5], [dir, 0.0, 0.0], 1e6, w, 10.0, split)
+                .map(|c| c.distance)
+        };
+        // Weight 1 heading down the falling windows: every face would split
+        // it, and without splits none acts.
+        assert_eq!(at(0.5, 1.0, 1.0, true), Some(0.5));
+        assert_eq!(at(0.5, 1.0, 1.0, false), None);
+        // Weight 1e-4 heading back up them is rouletted either way, entering
+        // voxel 2 (lower 0.005) at x = 3.
+        assert_eq!(at(3.5, -1.0, 1e-4, true), Some(0.5));
+        assert_eq!(at(3.5, -1.0, 1e-4, false), Some(0.5));
+        assert!(!ww.crossing_acts(1, [1.5, 0.5, 0.5], 1.0, false));
+        assert!(ww.crossing_acts(1, [1.5, 0.5, 0.5], 1.0, true));
+        assert!(ww.crossing_acts(1, [1.5, 0.5, 0.5], 1e-3, false));
     }
 
     /// The corridor is the fewest voxels holding half the contributon; outside

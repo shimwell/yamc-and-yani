@@ -587,6 +587,20 @@ acts, and the rest of the flight is sampled afresh: flights are memoryless, so
 the tallies stay unbiased. ``weight_window_stats["crossing_checks"]`` counts
 the checks made at faces.
 
+In a void a face check plays roulette but never splits. Copies made there
+would fly the same straight line, scoring alike, until they reached material:
+they would cost their tracking and lower no variance. A check at a face that
+lies on a cell surface only plays roulette too, as the cell beyond may be a
+void. Instead a particle that has just crossed a cell surface into material is
+checked there, where its copies' flights part. On the suite in
+``tools/vr_suite`` (pooled figures of merit per CPU second, 4 threads, 3 seeds
+of 20 s) this raised the coupled offset duct's from 1.6 to 2.6, the neutron
+dogleg's from 22 to 25 and the neutron straight duct's from 18 to 19 under the
+default windows, and on windows falling steeply across voids from 7.0 to 9.2
+(straight duct) and 53 to 60 (tungsten shield), with 10% to 60% fewer
+particles a history; the photon dogleg's went from 26 to 24, and the photon
+offset duct's median over 35 seeds stayed at 4.6.
+
 A photon made in the run (a secondary photon from a neutron collision, or a
 D1S decay photon) is also checked where it is born, as at a collision, when its
 window checks at collisions. It starts with its neutron's weight, which the

@@ -1721,9 +1721,11 @@ def test_window_checks_settings():
 
 
 @requires_data
-def test_crossing_checks_split_across_a_void_and_stay_unbiased():
-    """Across a void gap, only checks at voxel crossings can split: they do,
-    and the flux beyond the gap agrees with collision-only windows."""
+def test_crossing_checks_across_a_void_split_beyond_it_and_stay_unbiased():
+    """Across a void gap, where no collision checks a window, crossing checks
+    roulette but never split: copies made there would fly the gap together.
+    The split comes as a neutron enters the rod beyond the gap, and the flux
+    there agrees with collision-only windows."""
     plain, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision"])
     entry, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "entry"])
     exit_, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "exit"])
@@ -1739,9 +1741,10 @@ def test_crossing_checks_split_across_a_void_and_stay_unbiased():
         assert s["crossing_checks"] <= s["checks"]
         m = runs[name].weight_window_maps["neutron"]
         assert sum(m["crossing_checks"]) == s["crossing_checks"]
-        # Crossing checks happen in the gap's voxels (z 10 to 30), where
-        # there are no collisions.
-        assert sum(m["crossing_checks"][2:6]) > 0
+        # No copies are made in the gap's voxels (z 10 to 30), where there
+        # are no collisions; neutrons entering the far rod (voxel 6) split.
+        assert sum(m["split_copies"][2:6]) == 0, name
+        assert m["split_copies"][6] > 0, name
     # Collision checks alone let heavy neutrons cross the gap unchecked, and
     # the findings say where; entry checks leave nothing to report there.
     found = {f["code"]: f for f in runs["collision"].diagnose()}
