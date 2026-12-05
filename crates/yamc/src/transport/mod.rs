@@ -1375,13 +1375,47 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 }
             };
 
-            match geometry.closest_boundary_within(
+            let boundary = geometry.closest_boundary_within(
                 cell_index,
                 particle.position,
                 particle.direction,
                 on_surface(particle),
                 dist_collision,
-            ) {
+            );
+            // While importances are estimated, the flight stops at the next
+            // face between importance bins short of the boundary and the
+            // collision, as surface tracking's does (see `transport_particle`).
+            if let Some(stop) = ctx
+                .importance
+                .and_then(|bins| bins.next_face(particle, dist_collision))
+                .filter(|&d| {
+                    boundary
+                        .as_ref()
+                        .is_none_or(|h| d < h.distance - SURFACE_TOLERANCE)
+                })
+            {
+                let segment = ctx.replica.and_then(|r| {
+                    replica::ReplicaSegment::new(r, particle, cell.material_idx, stop)
+                });
+                score_track_length_segment(
+                    particle,
+                    cell,
+                    cell_material,
+                    material_id,
+                    stop,
+                    urr_macro_xs.as_ref(),
+                    ctx.tallies,
+                    ctx.transmutation_tallies,
+                    welford_worker,
+                    segment.as_ref(),
+                );
+                if let Some(segment) = &segment {
+                    segment.apply(particle);
+                }
+                particle.move_by(stop);
+                continue;
+            }
+            match boundary {
                 Some(mut boundary_hit) if boundary_hit.distance < dist_collision => {
                     // Cross the boundary -- no collision this step.
                     if verify_crossing(ctx, particle, cell_index, boundary_hit.distance) {
@@ -1555,6 +1589,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle.direction,
             d_flight,
         ) {
+            importance_flight(ctx, particle, welford_worker, exit_dist);
             particle.move_by(exit_dist);
             if any_tl_mesh && exit_dist > 0.0 {
                 score_woodcock_mesh_track_length(
@@ -1583,7 +1618,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
 
         // Move the particle the full sampled distance -- no boundary
         // check beyond the vacuum-exit truncation above. This is the
-        // structural difference from hybrid tracking.
+        // structural difference from hybrid tracking. While importances are
+        // estimated, the bins the flight crosses are entered first, so that
+        // what the particle scores at the delta-collision is credited to the
+        // bin it lands in (a true track-length mesh tally's segment, to that
+        // bin too).
+        importance_flight(ctx, particle, welford_worker, d_flight);
         particle.move_by(d_flight);
 
         // Locate the post-flight cell starting from the pre-flight one
