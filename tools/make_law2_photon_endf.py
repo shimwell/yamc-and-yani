@@ -38,12 +38,17 @@ def mf3(mt: int, xs, q: float = 0.0) -> list[str]:
     return s.finish()
 
 
+def capture(e: float) -> float:
+    return 0.3326 * math.sqrt(0.0253 / e)
+
+
+def elastic(e: float) -> float:
+    return 20.0 if e < 1e4 else 20.0 * (1e4 / e) ** 0.3
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    capture = lambda e: 0.3326 * math.sqrt(0.0253 / e)
-    elastic = lambda e: 20.0 if e < 1e4 else 20.0 * (1e4 / e) ** 0.3
-
     # No resolved resonances: the scattering radius alone.
     mf2 = Section(MAT, 2, 151)
     mf2.cont(ZA, AWR, 0, 0, 1, 0)
