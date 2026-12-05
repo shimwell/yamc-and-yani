@@ -3946,12 +3946,17 @@ impl Model {
         self.last_importance = None;
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
-        let (mut capture_out, replay, mut replay_out, cell_source) = match staged {
-            None => (None, None, None, None),
-            Some(StagedRun::Capture(out)) => (Some(out), None, None, None),
-            Some(StagedRun::Replay { plan, out }) => (None, Some(plan), Some(out), None),
-            Some(StagedRun::Cells(c)) => (None, None, None, Some(c)),
-        };
+        let (mut capture_out, capture_limit, replay, mut replay_out, cell_source, first_history) =
+            match staged {
+                None => (None, None, None, None, None, 0),
+                Some(StagedRun::Capture { out, first, limit }) => {
+                    (Some(out), limit, None, None, None, first)
+                }
+                Some(StagedRun::Replay { plan, out, first }) => {
+                    (None, None, Some(plan), Some(out), None, first)
+                }
+                Some(StagedRun::Cells(c)) => (None, None, None, None, Some(c), 0),
+            };
         let staged = capture_out.is_some() || replay.is_some() || cell_source.is_some();
         let threads = settings.threads;
         let start_time = crate::util::timer::Timer::start();
@@ -4079,7 +4084,8 @@ impl Model {
         // `settings.convergence` (`until_converged`).
         let until_converged = settings.total_particles.is_none()
             && settings.max_runtime.is_none()
-            && self.convergence_targets.is_empty();
+            && self.convergence_targets.is_empty()
+            && capture_limit.is_none();
         if until_converged && self.tallies.is_empty() {
             return Err(
                 "A run with no stop condition stops once every tally passes its \
@@ -4736,7 +4742,14 @@ impl Model {
                         derive_chunk_size(total, num_chunks, batch)
                     }
                     None => {
-                        let size = uncapped_chunk_size(particles_before_chunk, until_converged);
+                        let mut size = uncapped_chunk_size(particles_before_chunk, until_converged);
+                        // A limited capture never runs past its history limit.
+                        if let Some(max) = capture_limit.and_then(|l| l.histories) {
+                            size = size.min(max.saturating_sub(particles_before_chunk) as usize);
+                            if size == 0 {
+                                break;
+                            }
+                        }
                         match settings.max_runtime {
                             // Each rank reads its own clock, so the root
                             // decides and every rank takes its size.
@@ -4872,8 +4885,9 @@ impl Model {
                                 // where global index = chunk start + index within
                                 // chunk. No batch term: the seed depends only on the
                                 // particle's global identity, not the chunk grouping.
-                                let global_particle_index =
-                                    chunk_start_global.wrapping_add(particle_idx as u64);
+                                let global_particle_index = first_history
+                                    .wrapping_add(chunk_start_global)
+                                    .wrapping_add(particle_idx as u64);
                                 let particle_seed = base_seed.wrapping_add(
                                     global_particle_index.wrapping_mul(PARTICLE_STRIDE),
                                 );
@@ -5522,6 +5536,18 @@ impl Model {
                                 );
                             }
                         }
+                    }
+                }
+
+                // --- A limited capture stops on its births or histories ---
+                // Its births are held until the replay, so their count bounds
+                // its memory (the shutdown dose runs in batches of them).
+                if let (Some(limit), Some(pool)) = (capture_limit, &capture_pool) {
+                    let births: usize = pool.iter().map(|b| b.lock().len()).sum();
+                    if births >= limit.births
+                        || limit.histories.is_some_and(|h| particles_before_chunk >= h)
+                    {
+                        break;
                     }
                 }
 

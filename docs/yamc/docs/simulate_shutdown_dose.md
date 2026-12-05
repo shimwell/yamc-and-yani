@@ -244,6 +244,11 @@ configuration's own pulses. A schedule with two irradiating and four observing
 configurations takes two neutron runs and four photon runs, however many steps
 it has, and every photon is transported once.
 
+The recorded photons wait in memory for their photon runs, so the histories go
+in batches of a few million recorded photons (a few hundred MB): each batch is
+captured, replayed and merged into the statistics before the next starts.
+Memory stays flat however long the run, and the result is that of one batch.
+
 ``std_dev`` is the standard error of the whole calculation. It is the spread of
 the per-history doses, so it covers the neutron transport as well as the photon
 transport, and the correlation one neutron history carries between
