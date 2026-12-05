@@ -176,7 +176,10 @@ the photon dogleg and the steel and water layers. It is worse behind the
 coupled offset duct, about 0.4 times in a typical run, with one run in six
 dominated by a single history: there the steepest gradients the probe finds
 run across the duct, and the voxels through the shield come out wider than
-the mean-free-path cubes.
+the mean-free-path cubes. The probe and the finer meshes cost generation
+time on the quick cases (water 18 s to 3 minutes, the neutron ducts 30 to 40
+s to 2 to 6 minutes) and save it on the slow ones (the steel and water layers
+9.5 minutes to 4.5, tungsten 14 to 10), within the same ``max_runtime``.
 
 Without windows from importances (``energy_bins=None``, or ``targets``), and
 when the probe resolves no importance, the voxels are instead cubes about one
