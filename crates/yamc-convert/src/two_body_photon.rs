@@ -5,12 +5,15 @@
 //! `awr/(awr+1)` of the incident energy, with yield 1 where the yield says so.
 //! NJOY's ACER does not write it that way. CONVR rewrites each incident
 //! energy's record as a line at the shifted energy, and ACELPP then shifts it
-//! back to build a union of lines across incident energies. The 11-character
-//! ENDF fields lose the shift to rounding, so the union picks up a second line
-//! a few tens of eV away, and matching each record's line to the union then
-//! compares the shifted energy against the unshifted one. Above the incident
-//! energy where the shift exceeds the match tolerance, no line matches and
-//! every probability is written as zero.
+//! back to build a union of lines across incident energies, two lines being
+//! one if they agree to 4e-6. Above 100 MeV the 11-character fields of CONVR's
+//! tape hold the shifted energy to 100 eV, so an evaluation that goes that
+//! high gets a second line in the union, up to 50 eV away. With two lines in
+//! the union and one in each record, ACELPP matches the record's line to the
+//! union's comparing the shifted energy against the unshifted one, to 4e-9.
+//! From the incident energy where the shift exceeds that (0.0253 eV for H1),
+//! nothing matches and every probability is written as zero.
+//! `tools/make_law2_photon_endf.py` reproduces it with NJOY 2016.80.
 //!
 //! H1 in JENDL-5 and JEFF-4.0 is the case that showed it: zero probability
 //! from 0.0253 eV up, so `heating-local` lost 2.22 MeV per capture while
