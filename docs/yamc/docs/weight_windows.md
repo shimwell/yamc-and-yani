@@ -383,7 +383,18 @@ window far below its neighbours is often real (a duct one voxel wide really
 is more important than the shield around it), so troughs get more room. A
 window a thousand times (``max_split`` cubed) below them is a flux-based
 window where a single light particle crossed during generation, and a
-particle entering it splits until its history's copy budget is spent. Behind
+particle entering it splits until its history's copy budget is spent. The
+windows where the source particles start are left as they are: every source
+particle enters them, so their importance is never a chance, and the windows
+are scaled to them. A point source's voxel is often a deep trough, as particles
+leave it in every direction while each neighbour sees only those heading its
+way, and raising it lowered every other window against the source. On the
+suite in ``tools/vr_suite`` (pooled figures of merit per CPU second, 16
+threads, 3 seeds of 20 s on each of two generations) keeping it raised the
+neutron straight duct's from 17 and 30 to 31 and 33 (analog's is 32) and the
+tungsten photon shield's from 5.4 and 12 to 16 and 30, with 12 and 42
+particles a history in place of 206 and 146. Windows whose source voxel is not
+that deep a trough are unchanged. Behind
 a 40 cm steel slab the two limits took the automatic windows for the one-day
 shutdown dose from a quarter of analog's figure of merit to 2.1 to 4.7 times
 it on five generations of six, and they are neutral on the suite's shields

@@ -1788,7 +1788,7 @@ impl Model {
             .iter_mut()
             .map(|w| {
                 let ratio = w.max_split as f64;
-                w.clamp_isolated_windows(ratio)
+                w.clamp_isolated_windows(ratio, births)
             })
             .unzip();
         // Every particle scaled to the source together.
@@ -6369,7 +6369,8 @@ pub struct DeGVRReport {
     pub importance_peaks_lowered: Vec<usize>,
     /// Per particle, how many of its windows were raised as isolated
     /// troughs: more than `max_split` cubed below the median of their
-    /// neighbours. Empty without an importance pass.
+    /// neighbours. The windows the source particles start in are never
+    /// moved. Empty without an importance pass.
     #[serde(default)]
     pub importance_troughs_raised: Vec<usize>,
     /// Per particle, how many windows of bins without an importance were

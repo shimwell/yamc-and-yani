@@ -9052,7 +9052,8 @@ class WeightWindowBounds:
           of its windows sat more than ``max_split`` above the median of their
           neighbours and were lowered to that, and ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
-          that; ``None`` otherwise.
+          that (the windows the source particles start in are never moved);
+          ``None`` otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
