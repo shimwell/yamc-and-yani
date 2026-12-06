@@ -760,6 +760,7 @@ fn branching_is_written_and_joins_the_manifest() {
 
     let stats = yani_convert::convert_branching_files(
         &neutron_files,
+        endf::NEUTRON,
         &decay_files,
         &out,
         &provenance(),

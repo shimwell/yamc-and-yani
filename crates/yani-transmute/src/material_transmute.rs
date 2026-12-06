@@ -1,7 +1,7 @@
 use crate::branching_rule::{
-    build_lists, measure_unmodelled_mt5, refuse_clipped_or_held, removal_rate,
-    unmodelled_mt5_warning, Bound, BranchingChannel, BranchingReport, BranchingState, Denominator,
-    DroppedChannel, ListRates, ListRule, Lists, ANYTHING, INELASTIC, MT_ANYTHING, MT_INELASTIC,
+    build_lists, is_anything, is_inelastic, measure_unmodelled_mt5, refuse_clipped_or_held,
+    removal_rate, unmodelled_mt5_warning, Bound, BranchingChannel, BranchingReport, BranchingState,
+    Denominator, DroppedChannel, ListRates, ListRule, Lists, MT_ANYTHING,
 };
 use crate::covariance_fold::{fold_rate_covariance, reachable_mts, FoldSpectrum};
 use crate::covariance_sample::Sampler;
@@ -24,7 +24,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use yamc_materials::material::{DensityUnits, Material};
 use yamc_nuclide::load_scope::LoadScope;
-use yamc_nuclide::nuclide::get_or_load_nuclide;
+use yamc_nuclide::nuclide::{get_or_load_nuclide, get_or_load_nuclide_of};
+use yamc_nuclide::url_cache::DataKind;
 use yani::{per_edge_rates, BranchTable, ChainNuclide, FissionYieldWeights, ReactionRates};
 
 /// One spectrum's collapsed rates, fission-yield weights and folded chain.
@@ -94,8 +95,8 @@ pub fn activation_mts(
     }
     for kinds in branch.curves().values() {
         for kind in kinds.keys() {
-            if kind == INELASTIC {
-                mts.insert(MT_INELASTIC);
+            if let Some(mt) = yani::reactions::inelastic_mt(kind) {
+                mts.insert(mt);
             } else if let Some(mt) = reaction_type_to_mt(kind) {
                 mts.insert(mt);
             }
@@ -265,6 +266,193 @@ pub struct TransmuteCase<'a> {
 /// above, unchanged.
 #[allow(clippy::too_many_arguments)]
 pub fn transmute_materials(
+    cases: Vec<TransmuteCase<'_>>,
+    chain: Arc<HashMap<String, yani::ChainNuclide>>,
+    branch: &BranchTable,
+    parts: yani::ChainParts,
+    uncertainty: Option<&DataUncertainty>,
+    damage: Option<&DamageRequest>,
+    processing: Option<ProcessingRun<'_>>,
+) -> Result<TransmutationResults, Box<dyn std::error::Error>> {
+    transmute_materials_by(
+        endf::NEUTRON,
+        cases,
+        chain,
+        branch,
+        parts,
+        uncertainty,
+        damage,
+        processing,
+    )
+}
+
+/// [`transmute_materials`] for an irradiation by `projectile`: a neutron, or
+/// a proton whose flux in each material is what its steps give.
+///
+/// One call is one projectile's. The chain's reactions must be that
+/// projectile's (`(p,2n)` and not `(n,2n)` for a proton), and are checked,
+/// because the cross sections are looked up by MT under the reaction's name
+/// and an MT is another reaction to another projectile: a neutron chain
+/// folded against proton data would give rates under the wrong names.
+///
+/// A proton's cross sections are read from each material's own proton data
+/// (`Material::proton_data`, loaded from `proton_cross_section_data`), never
+/// its neutron data, and at the one label a proton folder carries: the
+/// material's temperature does not select them and is left as it was.
+///
+/// For a proton this refuses `uncertainty`, `damage`, `processing` and a
+/// self-shielded case. None of them is defined here for a charged particle
+/// yet, and each would otherwise run on neutron assumptions.
+#[allow(clippy::too_many_arguments)]
+pub fn transmute_materials_by(
+    projectile: endf::Projectile,
+    mut cases: Vec<TransmuteCase<'_>>,
+    chain: Arc<HashMap<String, yani::ChainNuclide>>,
+    branch: &BranchTable,
+    parts: yani::ChainParts,
+    uncertainty: Option<&DataUncertainty>,
+    damage: Option<&DamageRequest>,
+    processing: Option<ProcessingRun<'_>>,
+) -> Result<TransmutationResults, Box<dyn std::error::Error>> {
+    check_chain_projectile(&chain, projectile)?;
+    if projectile == endf::NEUTRON {
+        return transmute_materials_of(
+            DataKind::Neutron,
+            cases,
+            chain,
+            branch,
+            parts,
+            uncertainty,
+            damage,
+            processing,
+        );
+    }
+    if projectile != endf::PROTON {
+        return Err(format!(
+            "an irradiation by '{}' is not supported: a neutron's and a proton's are",
+            projectile.symbol
+        )
+        .into());
+    }
+    let refused = [
+        (uncertainty.is_some(), "data_uncertainty"),
+        (damage.is_some(), "displacement_damage"),
+        (processing.is_some(), "processing"),
+        (
+            cases.iter().any(|case| case.shielding.is_some()),
+            "self-shielding",
+        ),
+    ];
+    if let Some((_, what)) = refused.iter().find(|(asked, _)| *asked) {
+        return Err(format!(
+            "{what} is not supported for a proton irradiation: it is defined for neutrons \
+             only, so the run is refused rather than answered on a neutron's assumptions"
+        )
+        .into());
+    }
+
+    // The proton data takes the neutron's place in each material for the
+    // length of the solve, and goes back on every path out of it.
+    let sides: Vec<yamc_materials::NeutronSide> = cases
+        .iter_mut()
+        .map(|case| case.material.enter_proton_data())
+        .collect();
+    let ids: Vec<u32> = cases
+        .iter()
+        .map(|case| case.material.get_material_id().unwrap_or(0))
+        .collect();
+    let inner: Vec<TransmuteCase<'_>> = cases
+        .iter_mut()
+        .map(|case| TransmuteCase {
+            material: &mut *case.material,
+            spectra: std::mem::take(&mut case.spectra),
+            steps: std::mem::take(&mut case.steps),
+            shielding: None,
+            product_threshold: case.product_threshold,
+        })
+        .collect();
+    let mut results = transmute_materials_of(
+        DataKind::Proton,
+        inner,
+        chain,
+        branch,
+        parts,
+        None,
+        None,
+        None,
+    );
+    for ((case, side), id) in cases.iter_mut().zip(sides).zip(ids) {
+        // The states are copies of the material as the solve saw it, holding
+        // proton data where a material holds a neutron's.
+        if let Ok(results) = results.as_mut()
+            && let Some(states) = results.materials.get_mut(&id)
+        {
+            for state in states {
+                state.settle_proton_copy(&side);
+            }
+        }
+        case.material.leave_proton_data(side);
+    }
+    results
+}
+
+/// Refuse a chain whose reactions are not `projectile`'s.
+///
+/// A chain with no reactions at all is any projectile's: a decay-only
+/// schedule loads one, and nothing in it is looked up by MT.
+fn check_chain_projectile(
+    chain: &HashMap<String, yani::ChainNuclide>,
+    projectile: endf::Projectile,
+) -> Result<(), String> {
+    // Every kind of every nuclide, on every call, so the common case is two
+    // byte comparisons: `(p,` opens a proton's.
+    let symbol = projectile.symbol.as_bytes();
+    let own = |kind: &str| {
+        let bytes = kind.as_bytes();
+        bytes.first() == Some(&b'(')
+            && bytes.get(1..1 + symbol.len()) == Some(symbol)
+            && bytes.get(1 + symbol.len()) == Some(&b',')
+    };
+    for (name, nuclide) in chain {
+        for reaction in nuclide.reactions.iter() {
+            if own(&reaction.kind) {
+                continue;
+            }
+            match yani::reactions::projectile_of(&reaction.kind) {
+                Some(of) if of == projectile => {}
+                other => {
+                    let whose = match other {
+                        Some(of) => format!("an incident {}'s", of.name()),
+                        None => "no projectile's that is known".to_string(),
+                    };
+                    let setting = if projectile == endf::PROTON {
+                        "transmutation_proton_reactions"
+                    } else {
+                        "transmutation_reactions"
+                    };
+                    return Err(format!(
+                        "this is an irradiation by {}s, and the chain's reactions are {whose}: \
+                         {name} has the reaction {}. The cross sections are looked up by MT \
+                         under the reaction's name, and an MT is another reaction to another \
+                         projectile, so the two cannot be mixed. Set {setting} to the \
+                         reactions of an incident {}.",
+                        projectile.name(),
+                        reaction.kind,
+                        projectile.name(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The solve behind [`transmute_materials_by`], reading each material's
+/// `nuclide_data` as the cross sections of `kind`'s incident particle and
+/// loading what it lacks from that particle's settings.
+#[allow(clippy::too_many_arguments)]
+fn transmute_materials_of(
+    kind: DataKind,
     mut cases: Vec<TransmuteCase<'_>>,
     chain: Arc<HashMap<String, yani::ChainNuclide>>,
     branch: &BranchTable,
@@ -404,10 +592,15 @@ pub fn transmute_materials(
     let mut case_memos: Vec<Vec<CollapseMemo>> = Vec::with_capacity(cases.len());
     for (c, case) in cases.iter_mut().enumerate() {
         check_chain_drives(case.material, &case.steps, &chain).map_err(|e| named(c, ids[c], e))?;
-        warn_lithium_breeds_nothing(case.material, &case.steps, &chain);
-        check_cross_sections_found(case.material, &case.steps, &chain)
+        // The warning is about the neutron network's (n,t) channels: a proton
+        // network holds none by construction, so it would always fire there.
+        if kind == DataKind::Neutron {
+            warn_lithium_breeds_nothing(case.material, &case.steps, &chain);
+        }
+        check_cross_sections_found(kind, case.material, &case.steps, &chain)
             .map_err(|e| named(c, ids[c], e))?;
         let (screening, memos) = screen_case(
+            kind,
             case.material,
             &case.spectra,
             &case.steps,
@@ -427,7 +620,8 @@ pub fn transmute_materials(
                 .map_err(|e| named(c, ids[c], e))?;
         }
         if !brought[c].is_empty() && case.steps.iter().any(|st| st.irradiation.is_some()) {
-            preload_activation_data(
+            preload_data(
+                kind,
                 case.material,
                 &chain,
                 &activation,
@@ -484,6 +678,12 @@ pub fn transmute_materials(
     let mut case_steps: Vec<Vec<TransmuteStep>> = Vec::with_capacity(cases.len());
     let mut case_shared: Vec<Vec<usize>> = Vec::with_capacity(cases.len());
     let mut case_info: Vec<ShieldingInfo> = Vec::with_capacity(cases.len());
+    // What each material starts with: a spectrum above one of these
+    // nuclides' evaluations is refused, and above a product's is recorded.
+    let given: Vec<HashSet<String>> = initial
+        .iter()
+        .map(|m| m.nuclides.keys().cloned().collect())
+        .collect();
     for (c, case) in cases.iter().enumerate() {
         let current = &initial[c];
         let shielding = case.shielding.as_ref();
@@ -497,6 +697,7 @@ pub fn transmute_materials(
                 None => {
                     let (entry, entry_info, entry_report) = collapse_one(
                         current,
+                        &given[c],
                         s,
                         &chain,
                         &lists,
@@ -708,6 +909,23 @@ pub fn transmute_materials(
             results.add_step_rates(id, rates);
             results.add_step(id, state);
         }
+        // The products this material's spectra reach above the evaluation
+        // of, which the collapse folded as far as their data goes.
+        for s in case
+            .steps
+            .iter()
+            .filter_map(|st| st.irradiation.map(|(idx, _)| &case.spectra[idx]))
+        {
+            for (name, top, share) in products_above_evaluation(
+                &initial[c],
+                &given[c],
+                s,
+                &activation,
+                case.shielding.as_ref(),
+            ) {
+                results.record_above_evaluation(id, &name, top, share);
+            }
+        }
         // One report per step, the one its collapse's fold produced; a
         // decay-only step splits nothing and reports nothing.
         results.branching_report.insert(
@@ -847,7 +1065,7 @@ pub fn transmute_materials(
         .flat_map(|case| case.material.nuclide_data.values())
         .filter_map(|nuclide| nuclide.data_path.as_deref().map(std::path::PathBuf::from))
         .collect();
-    results.data_releases = data_releases_read(parts, branch, &files);
+    results.data_releases = data_releases_of(kind, parts, branch, &files);
     Ok(results)
 }
 
@@ -867,6 +1085,20 @@ pub fn data_releases_read(
     branch: &BranchTable,
     files: &[std::path::PathBuf],
 ) -> std::collections::BTreeMap<String, yamc_nuclide::storage::release::DataRelease> {
+    data_releases_of(DataKind::Neutron, parts, branch, files)
+}
+
+/// [`data_releases_read`] for a solve of `kind`'s incident particle, whose
+/// reactions and branching come from that particle's settings and
+/// subsections.
+fn data_releases_of(
+    kind: DataKind,
+    parts: yani::ChainParts,
+    branch: &BranchTable,
+    files: &[std::path::PathBuf],
+) -> std::collections::BTreeMap<String, yamc_nuclide::storage::release::DataRelease> {
+    let proton = kind == DataKind::Proton;
+    let (reactions, branching) = crate::chain_subsections(proton);
     // Owned, so the settings are not held locked while the releases are read.
     let mut subsections: Vec<(String, &str)> = Vec::new();
     {
@@ -874,10 +1106,15 @@ pub fn data_releases_read(
         if let Some(decay) = &config.transmutation_decay_data {
             subsections.push((decay.clone(), "decay"));
         }
+        let setting = if proton {
+            &config.transmutation_proton_reactions
+        } else {
+            &config.transmutation_reactions
+        };
         if parts.reactions
-            && let Some(source) = config.transmutation_reactions.source()
+            && let Some(source) = setting.source()
         {
-            subsections.push((source.to_string(), "reactions"));
+            subsections.push((source.to_string(), reactions));
         }
         if parts.fission_yields
             && let Some(source) = config.transmutation_fission_yields.source()
@@ -886,7 +1123,7 @@ pub fn data_releases_read(
         }
     }
     for source in branch.sources() {
-        subsections.push((source.name.clone(), "branching"));
+        subsections.push((source.name.clone(), branching));
     }
     let subsections: Vec<(&str, &str)> = subsections
         .iter()
@@ -1131,6 +1368,7 @@ fn check_chain_drives(
 /// since nothing reads the cross sections of the others, and only when a step
 /// irradiates.
 fn check_cross_sections_found(
+    kind: DataKind,
     material: &Material,
     steps: &[TransmuteStep],
     chain: &HashMap<String, ChainNuclide>,
@@ -1146,14 +1384,18 @@ fn check_cross_sections_found(
         .keys()
         .filter(|n| chain.get(*n).is_some_and(|cn| !cn.reactions.is_empty()))
         .filter(|n| !material.nuclide_data.contains_key(*n))
-        .filter(|n| cfg.get_cross_section(n).is_none())
+        .filter(|n| cfg.cross_section_of(kind, n).is_none())
         .map(String::as_str)
         .collect();
     if missing.is_empty() {
         return Ok(());
     }
     missing.sort_unstable();
-    Err(cfg.missing_cross_sections(&missing).into())
+    Err(match kind {
+        DataKind::Proton => cfg.missing_proton_cross_sections(&missing),
+        _ => cfg.missing_cross_sections(&missing),
+    }
+    .into())
 }
 
 /// Everything a collapse reads, so two materials with equal keys collapse to
@@ -1202,10 +1444,34 @@ impl CollapseKey {
     }
 }
 
+/// The products a collapse of `s` on `material` folds short: the nuclides
+/// outside `given`, the composition the run started with, whose evaluation
+/// ends with more than the tolerated share of the flux above it. Each is
+/// `(nuclide, top energy [eV], share of the flux)`.
+fn products_above_evaluation(
+    material: &Material,
+    given: &HashSet<String>,
+    s: &MultigroupSpectrum,
+    activation: &HashSet<i32>,
+    shielding: Option<&Shielding>,
+) -> Vec<(String, f64, f64)> {
+    let mts = collapse_mts(activation, shielding);
+    crate::multigroup::spectrum_above_evaluation(material, &s.masses, &s.boundaries, &mts)
+        .into_iter()
+        .filter(|(name, _, fraction)| {
+            !given.contains(name) && *fraction > crate::multigroup::ABOVE_EVALUATION_TOLERANCE
+        })
+        .collect()
+}
+
 /// One collapse: the rates, yield weights and folded chain for one spectrum
-/// against one material, and what the shielding did.
+/// against one material, and what the shielding did. `given` is the
+/// composition the run started with, which is what a spectrum above an
+/// evaluation is refused for.
+#[allow(clippy::too_many_arguments)]
 fn collapse_one(
     material: &Material,
+    given: &HashSet<String>,
     s: &MultigroupSpectrum,
     chain: &Arc<HashMap<String, ChainNuclide>>,
     lists: &Lists<'_>,
@@ -1223,13 +1489,18 @@ fn collapse_one(
     // (`ensure_derivations_loaded`), and the global cache can hand a later
     // run that wider entry, so a top over every held reaction would let the
     // same spectrum be refused or accepted by what was loaded before.
+    //
+    // The refusal is for what the material starts with. A product whose
+    // evaluation stops short is recorded as a gap in the data instead
+    // ([`products_above_evaluation`]): a product the library has no
+    // evaluation of at all goes unreacted and the run goes on, and one with
+    // an evaluation that ends early is not treated worse than that.
     let mts = collapse_mts(activation, shielding);
     let above =
         crate::multigroup::spectrum_above_evaluation(material, &s.masses, &s.boundaries, &mts);
-    if let Some((name, top, fraction)) = above
-        .iter()
-        .find(|(_, _, fraction)| *fraction > crate::multigroup::ABOVE_EVALUATION_TOLERANCE)
-    {
+    if let Some((name, top, fraction)) = above.iter().find(|(name, _, fraction)| {
+        given.contains(name) && *fraction > crate::multigroup::ABOVE_EVALUATION_TOLERANCE
+    }) {
         return Err(format!(
             "{:.3}% of the spectrum lies above {top:.4e} eV, the last energy point in \
              {name}'s evaluation. No cross section exists there, so the rates on {name} \
@@ -1333,6 +1604,7 @@ fn solve_case(
 ) -> Result<CaseOutcome, Box<dyn std::error::Error>> {
     let stepper = ForwardEulerStepper;
     let no_fission: FissionYieldWeights = HashMap::new();
+    let given: HashSet<String> = initial.nuclides.keys().cloned().collect();
     let mut current_material = initial.clone();
     let mut states = Vec::with_capacity(steps.len());
     let mut edge_rates = Vec::with_capacity(steps.len());
@@ -1348,6 +1620,7 @@ fn solve_case(
                 at.nuclide_data = initial.nuclide_data.clone();
                 let (collapse, info, report) = collapse_one(
                     &at,
+                    &given,
                     &r.spectra[idx],
                     chain,
                     r.lists,
@@ -1475,6 +1748,10 @@ fn solve_processed(
 ) -> Result<(Vec<CaseOutcome>, Vec<Vec<Material>>), Box<dyn std::error::Error>> {
     let no_rates: ReactionRates = HashMap::new();
     let no_fission: FissionYieldWeights = HashMap::new();
+    let given: Vec<HashSet<String>> = initial
+        .iter()
+        .map(|m| m.nuclides.keys().cloned().collect())
+        .collect();
     let mut current: Vec<Material> = initial.iter().chain(receivers).cloned().collect();
     let member_ids: Vec<u32> = ids
         .iter()
@@ -1504,6 +1781,7 @@ fn solve_processed(
                     at.nuclide_data = initial[c].nuclide_data.clone();
                     let (collapse, info, report) = collapse_one(
                         &at,
+                        &given[c],
                         &r.spectra[idx],
                         chain,
                         r.lists,
@@ -1651,6 +1929,30 @@ pub fn preload_activation_data(
     shielding: Option<&Shielding>,
     nuclides: &BTreeSet<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    preload_data(
+        DataKind::Neutron,
+        material,
+        chain,
+        activation,
+        uncertainty,
+        shielding,
+        nuclides,
+    )
+}
+
+/// [`preload_activation_data`] for the cross sections of `kind`'s incident
+/// particle, from that particle's settings, into `material.nuclide_data`,
+/// which the caller has made that particle's (see
+/// [`transmute_materials_by`]).
+fn preload_data(
+    kind: DataKind,
+    material: &mut Material,
+    chain: &HashMap<String, yani::ChainNuclide>,
+    activation: &HashSet<i32>,
+    uncertainty: Option<&DataUncertainty>,
+    shielding: Option<&Shielding>,
+    nuclides: &BTreeSet<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Covariance rides on the same load rather than a second pass over the
     // same directories, and it is its own axis of the scope so the cache
     // can tell an entry loaded for an ordinary transmute apart from one
@@ -1689,7 +1991,10 @@ pub fn preload_activation_data(
                 None => true,
                 Some(nd) => want_covariance && !nd.load_scope.covariance,
             })
-            .filter_map(|name| cfg.get_cross_section(name).map(|path| (name.clone(), path)))
+            .filter_map(|name| {
+                cfg.cross_section_of(kind, name)
+                    .map(|path| (name.clone(), path))
+            })
             .collect()
     };
 
@@ -1745,7 +2050,7 @@ pub fn preload_activation_data(
                 .map(|(name, path)| yamc_nuclide::url_cache::DataRequest {
                     source: path,
                     name,
-                    kind: yamc_nuclide::url_cache::DataKind::Neutron,
+                    kind,
                     scope: &scope,
                 })
                 .collect::<Vec<_>>(),
@@ -1753,7 +2058,7 @@ pub fn preload_activation_data(
         let decoded: Vec<LoadOutcome> = {
             let load_one = |(name, path): (String, String)| {
                 let sources = HashMap::from([(name.clone(), path)]);
-                match get_or_load_nuclide(&name, &sources, &scope) {
+                match get_or_load_nuclide_of(kind, &name, &sources, &scope) {
                     Ok(nd) => Ok(Some((name, nd))),
                     Err(error) if composition.contains(name.as_str()) => {
                         // Just the first line. The underlying error appends the
@@ -1882,6 +2187,7 @@ pub fn screen_activation_products(
 ) -> Result<ProductScreening, Box<dyn std::error::Error>> {
     let lists = build_lists(chain, branch)?;
     screen_case(
+        DataKind::Neutron,
         material,
         spectra,
         steps,
@@ -1901,6 +2207,7 @@ pub fn screen_activation_products(
 /// reuses rather than repeats.
 #[allow(clippy::too_many_arguments)]
 fn screen_case(
+    kind: DataKind,
     material: &mut Material,
     spectra: &[MultigroupSpectrum],
     steps: &[TransmuteStep],
@@ -1925,7 +2232,8 @@ fn screen_case(
         .into());
     }
     if !steps.iter().any(|st| st.irradiation.is_some()) {
-        preload_activation_data(
+        preload_data(
+            kind,
             material,
             chain,
             activation,
@@ -1942,6 +2250,7 @@ fn screen_case(
 
     let memos: Vec<CollapseMemo> = spectra.iter().map(|_| Default::default()).collect();
     let held: HashSet<&String> = composition.iter().collect();
+    let given: HashSet<String> = composition.iter().cloned().collect();
     // The solve reads densities in sum mode, and converting needs only the
     // composition, so it is done once.
     let mut work = material.clone();
@@ -1950,7 +2259,15 @@ fn screen_case(
     }
     let screening =
         crate::screening::screen_products(chain, &composition, threshold, |to_load, loaded| {
-            preload_activation_data(material, chain, activation, uncertainty, shielding, to_load)?;
+            preload_data(
+                kind,
+                material,
+                chain,
+                activation,
+                uncertainty,
+                shielding,
+                to_load,
+            )?;
             // The temperature the first load resolved, which the copy was
             // taken before.
             if work.temperature() != material.temperature() {
@@ -1974,8 +2291,17 @@ fn screen_case(
                 .iter()
                 .zip(&memos)
                 .map(|(s, memo)| {
-                    collapse_one(&work, s, chain, lists, activation, shielding, Some(memo))
-                        .map(|c| c.0)
+                    collapse_one(
+                        &work,
+                        &given,
+                        s,
+                        chain,
+                        lists,
+                        activation,
+                        shielding,
+                        Some(memo),
+                    )
+                    .map(|c| c.0)
                 })
                 .collect::<Result<_, _>>()?;
             // The screening only decides which products to load, against a
@@ -4968,7 +5294,7 @@ pub(crate) fn collapse_and_fold_unchecked(
         let per: Vec<Option<ListRates>> = rules
             .iter()
             .map(|rule| {
-                (rule.kind == INELASTIC).then(|| {
+                is_inelastic(&rule.kind).then(|| {
                     fold_list(
                         &Bound {
                             rule,
@@ -5131,7 +5457,7 @@ fn resolve_list(
     }
     let produced: f64 = per_target.iter().map(|(_, p)| p).sum();
 
-    let reaction_rate = if kind == INELASTIC {
+    let reaction_rate = if is_inelastic(kind) {
         if produced <= 0.0 {
             return;
         }
@@ -5139,7 +5465,7 @@ fn resolve_list(
         rates
             .entry(parent.to_string())
             .or_default()
-            .insert(INELASTIC.to_string(), rate);
+            .insert(kind.to_string(), rate);
         rate
     } else {
         let rate = rates
@@ -5173,11 +5499,11 @@ fn resolve_list(
     // The shares of the reaction this run drives.
     let whole = match rule.denominator {
         Denominator::ListedSum => produced,
-        Denominator::TransportTotal if kind == INELASTIC => produced,
+        Denominator::TransportTotal if is_inelastic(kind) => produced,
         Denominator::TransportTotal => folded.total,
     };
     if whole <= 0.0 {
-        if kind != INELASTIC {
+        if !is_inelastic(kind) {
             dropped.push(drop(
                 None,
                 "the listed states produce nothing under this spectrum where the reaction \
@@ -5206,8 +5532,8 @@ fn resolve_list(
     };
     for (t, f) in &shares {
         if !carried(t) {
-            let went = match (kind, rule.has_remainder()) {
-                (INELASTIC, _) => "it is not produced",
+            let went = match (is_inelastic(kind), rule.has_remainder()) {
+                (true, _) => "it is not produced",
                 (_, true) => "its share stays with the ground state",
                 (_, false) => "its share goes to the other listed states",
             };
@@ -5220,8 +5546,8 @@ fn resolve_list(
     }
     // `(n,X)` has no ground state to take a rest: its residuals are a
     // complete list and its particles are not shares.
-    let remainder = rule.has_remainder() && kind != INELASTIC && kind != ANYTHING;
-    if kind != INELASTIC && kind != ANYTHING {
+    let remainder = rule.has_remainder() && !is_inelastic(kind) && !is_anything(kind);
+    if !is_inelastic(kind) && !is_anything(kind) {
         if remainder {
             let listed: f64 = shares
                 .iter()
@@ -5270,7 +5596,7 @@ fn resolve_list(
 
     // The report: a share of the reaction, for `(n,n')` of the MT=4 total
     // where there is one.
-    let report_whole = if kind == INELASTIC && folded.has_total && folded.total > 0.0 {
+    let report_whole = if is_inelastic(kind) && folded.has_total && folded.total > 0.0 {
         folded.total
     } else {
         whole
@@ -5315,7 +5641,7 @@ fn resolve_list(
                 .flat_map(|c| c.states.iter())
                 .map(|s| s.mt)
                 .next(),
-            file: if kind == ANYTHING {
+            file: if is_anything(kind) {
                 6
             } else if rule.yields {
                 9
@@ -5388,7 +5714,7 @@ fn refine_chain(
         };
         for (kind, split) in kinds {
             let tmap = &split.fractions;
-            if kind.as_str() == INELASTIC {
+            if is_inelastic(kind) {
                 // Grafted self-inelastic channels: the folded fraction is the
                 // share of the total (n,n') rate (the loaded branchings are
                 // 0.0 placeholders), so assign it directly.
@@ -5402,7 +5728,7 @@ fn refine_chain(
                         rx.branching = f;
                     }
                 }
-            } else if kind.as_str() == ANYTHING {
+            } else if is_anything(kind) {
                 // Every `(n,X)` row is assigned outright, from NaN: a residual
                 // its share of the MT=5 rate, a light particle its
                 // multiplicity, and a row the fold made nothing for (the one
@@ -5541,7 +5867,7 @@ fn coupled_list(
             production[k] += p;
         }
     }
-    let total = if kind == INELASTIC {
+    let total = if is_inelastic(kind) {
         diagnostics.and_then(|d| d.inelastic_totals.get(parent).copied())
     } else {
         rates.get(parent).and_then(|r| r.get(kind)).copied()
@@ -5554,7 +5880,7 @@ fn coupled_list(
     // The tally scores a list only where the parent has the transport
     // cross section, so every list but `(n,n')` has its total; a missing
     // rate is a zero one.
-    let has_total = kind != INELASTIC || total.is_some();
+    let has_total = !is_inelastic(kind) || total.is_some();
     ListRates {
         production,
         to_rate: 1.0,
@@ -5672,6 +5998,7 @@ pub fn apply_coupled_branching(
 mod tests {
     use super::*;
     use crate::branching_rule::curve_interp;
+    use crate::branching_rule::ANYTHING;
     use std::collections::HashMap;
     use yamc_materials::material::Material;
     use yamc_nuclide::nuclide::Nuclide;

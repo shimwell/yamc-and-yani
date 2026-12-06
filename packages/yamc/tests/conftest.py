@@ -41,6 +41,8 @@ _TRANSMUTATION_SETTINGS = (
     "transmutation_reactions",
     "transmutation_fission_yields",
     "transmutation_branch_ratios",
+    "transmutation_proton_reactions",
+    "transmutation_proton_branch_ratios",
 )
 
 # `neutron_cross_section_data` is really two fields: a per-nuclide path map and a global
@@ -79,6 +81,7 @@ def _restore_data_settings():
     """
     saved_transport = _cross_section_data_state()
     saved_photon = yamc.photon_cross_section_data
+    saved_proton = yamc.proton_cross_section_data
     saved_transmutation = {n: getattr(yamc, n) for n in _TRANSMUTATION_SETTINGS}
 
     yield
@@ -103,3 +106,5 @@ def _restore_data_settings():
             yamc.set_neutron_cross_section_data_entry(saved_keyword)
     if yamc.photon_cross_section_data != saved_photon:
         yamc.photon_cross_section_data = saved_photon
+    if yamc.proton_cross_section_data != saved_proton:
+        yamc.proton_cross_section_data = saved_proton

@@ -1667,13 +1667,17 @@ impl PyMaterial {
             })?;
         let sched = sched.borrow();
         // Each irradiation pulse carries its spectrum (a Histogram-energy
-        // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
-        let (spectra, steps) = sched.transmute_plan(py)?;
+        // NeutronSource, or a ProtonSource) and a magnitude (rate); cooldowns
+        // are decay-only.
+        let plan = sched.transmute_plan(py)?;
+        let projectile = plan.projectile;
 
-        let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
-            steps.iter().any(|step| step.irradiation.is_some()),
+        let loaded = crate::distribution::resolve_chain_by(
+            projectile,
+            plan.irradiates(),
             self.internal.nuclides.keys().map(String::as_str),
-        ))?;
+        )?;
+        let (spectra, steps) = plan.case(&self.internal)?;
         let shielding = shielding_request(
             &self.internal,
             self_shielding_chord,
@@ -1692,7 +1696,8 @@ impl PyMaterial {
         let uncertainty = data_uncertainty.map(|u| u.inner);
         let material = &mut self.internal;
         let results = py.detach(move || {
-            yani_transmute::transmute_materials(
+            yani_transmute::transmute_materials_by(
+                projectile,
                 vec![yani_transmute::TransmuteCase {
                     material,
                     spectra,
@@ -1737,6 +1742,66 @@ impl PyMaterial {
     #[pyo3(text_signature = "(self)")]
     fn release_nuclear_data(&mut self) {
         self.internal.release_nuclear_data();
+    }
+
+    /// Electronic stopping power of this material for a proton, in eV/cm.
+    ///
+    /// The energy a proton of ``energy`` loses to the material's electrons
+    /// per centimetre of path. Divide by the mass density for the mass
+    /// stopping power in eV cm²/g.
+    ///
+    /// Each element's stopping cross section is the ICRU Report 49
+    /// parametrisation up to 1 MeV and, from 2 MeV, the Bethe formula with
+    /// shell, Barkas, Bloch and Mott corrections, blended between the two;
+    /// the material's is their sum weighted by atom density (Bragg
+    /// additivity), so chemical binding and phase are not modelled. Against
+    /// NIST PSTAR above 3 MeV it is within 1% for most elements (tungsten
+    /// and gadolinium within 4%), and about 1.5% high for water and 3% for
+    /// alumina, whose bound electrons are held tighter than the free
+    /// elements'.
+    ///
+    /// Args:
+    ///     energy (float): Proton kinetic energy in eV, up to 250 MeV.
+    ///
+    /// Returns:
+    ///     float: The stopping power in eV/cm.
+    ///
+    /// Raises:
+    ///     ValueError: If the material has no density, has an element above
+    ///         uranium, or ``energy`` is not positive or is above 250 MeV.
+    #[pyo3(text_signature = "(self, energy)")]
+    fn proton_stopping_power(&self, energy: f64) -> PyResult<f64> {
+        self.internal
+            .proton_stopping_power(energy)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Range of a proton in this material, in cm.
+    ///
+    /// The path a proton of ``energy`` travels before it stops, in the
+    /// continuous slowing down approximation (the integral of one over
+    /// ``proton_stopping_power`` from rest). It is what a
+    /// ``ProtonSource(thickness=...)`` compares the thickness with, and the
+    /// thickness that takes a beam from one energy to another is the
+    /// difference of the two ranges.
+    ///
+    /// Args:
+    ///     energy (float): Proton kinetic energy in eV, up to 250 MeV.
+    ///
+    /// Returns:
+    ///     float: The range in cm.
+    ///
+    /// Raises:
+    ///     ValueError: As ``proton_stopping_power``.
+    ///
+    /// Examples:
+    ///     >>> # the molybdenum that takes a 16 MeV beam down to 10 MeV
+    ///     >>> moly.proton_range(16e6) - moly.proton_range(10e6)
+    #[pyo3(text_signature = "(self, energy)")]
+    fn proton_range(&self, energy: f64) -> PyResult<f64> {
+        self.internal
+            .proton_range(energy)
+            .map_err(PyValueError::new_err)
     }
 
     /// Return the average molar mass of this material (g/mol).

@@ -33,7 +33,6 @@ use crate::chain::{
     FissionYieldSet, SourceCovariance, YieldInterpolation,
 };
 use crate::continuum::Interpolation;
-use crate::reactions::ANYTHING;
 
 #[cfg(test)]
 fn read_arrow_bytes(bytes: &[u8]) -> Result<Vec<RecordBatch>, Box<dyn Error>> {
@@ -559,11 +558,12 @@ fn anything_curve(
     share: Option<bool>,
 ) -> Result<Option<BranchCurve>, Box<dyn Error>> {
     let here = || format!("reactions/reactions.arrow: {parent} {kind} -> {target:?}");
-    if kind != ANYTHING {
+    if !crate::reactions::is_anything(kind) {
         if energy.is_some() || values.is_some() || lip.is_some() || share.is_some() {
             return Err(format!(
-                "{} carries a multiplicity, which only {ANYTHING} rows have",
-                here()
+                "{} carries a multiplicity, which only {} rows have",
+                here(),
+                endf::PROJECTILES.map(|p| p.anything).join(" and ")
             )
             .into());
         }
@@ -638,7 +638,7 @@ fn should_graft(
     target_is_nuclide: bool,
     kind_present: bool,
 ) -> bool {
-    target != parent && target_is_nuclide && (kind == "(n,n')" || kind_present)
+    target != parent && target_is_nuclide && (crate::reactions::is_inelastic(kind) || kind_present)
 }
 
 /// The nuclide a decay mode of `parent` leaves in the chain, or `None` where
@@ -1094,7 +1094,7 @@ pub fn parse_chain_parts_from_bytes(
     // The `(n,X)` rows' multiplicities are collected here and become curves of
     // the branching table below, which is what the solve folds; see
     // `anything_curve`.
-    let mut anything_curves: Vec<(String, BranchCurve)> = Vec::new();
+    let mut anything_curves: Vec<(String, String, BranchCurve)> = Vec::new();
     if let Some(bytes) = parts.reactions.get("reactions.arrow") {
         for batch in read_section_bytes(
             bytes,
@@ -1127,7 +1127,7 @@ pub fn parse_chain_parts_from_bytes(
                 )?
                 .map(Arc::new);
                 if let Some(curve) = &multiplicity {
-                    anything_curves.push((parent.to_string(), (**curve).clone()));
+                    anything_curves.push((parent.to_string(), kind.to_string(), (**curve).clone()));
                 }
                 let nuc = ensure_nuclide(&mut chain, parent);
                 Arc::make_mut(&mut nuc.reactions).push(ChainReaction {
@@ -1245,12 +1245,12 @@ pub fn parse_chain_parts_from_bytes(
     let mut branch_table: BranchTable = BranchTable::new();
     // MT=5's products, from the reactions subsection: the same evaluation as
     // the topology, whatever branching subsection is or is not loaded.
-    for (parent, curve) in anything_curves {
+    for (parent, kind, curve) in anything_curves {
         branch_table
             .curves_mut()
             .entry(parent)
             .or_default()
-            .entry(ANYTHING.to_string())
+            .entry(kind)
             .or_default()
             .push(curve);
     }
@@ -1331,9 +1331,9 @@ fn overlay_branching(
                 continue;
             }
             let kind = reactions.value(i).to_string();
-            if kind == ANYTHING {
+            if crate::reactions::is_anything(&kind) {
                 return Err(format!(
-                    "branching.arrow has an {ANYTHING} row for {parent}. MT=5's \
+                    "branching.arrow has an {kind} row for {parent}. MT=5's \
                      products are read from the reactions subsection, the same \
                      evaluation as the chain's topology, and a second source for \
                      them would mix two libraries in one reaction"
@@ -3921,7 +3921,7 @@ mod tests {
         use crate::chain::{ChainNuclide, ChainReaction};
         use std::collections::HashMap;
 
-        use super::ANYTHING;
+        use crate::reactions::ANYTHING;
         use arrow_array::StringArray;
 
         let nuclide = |name: &str, reactions: Vec<ChainReaction>| ChainNuclide {

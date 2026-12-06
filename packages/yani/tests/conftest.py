@@ -25,6 +25,8 @@ _TRANSMUTATION_SETTINGS = (
     "transmutation_reactions",
     "transmutation_fission_yields",
     "transmutation_branch_ratios",
+    "transmutation_proton_reactions",
+    "transmutation_proton_branch_ratios",
 )
 
 # Reading `neutron_cross_section_data` cannot tell "per-nuclide map set" from "global
@@ -53,6 +55,7 @@ def _restore_data_settings():
 
     saved_transport = _cross_section_data_state(yani)
     saved_photon = yani.photon_cross_section_data
+    saved_proton = yani.proton_cross_section_data
     saved_transmutation = {n: getattr(yani, n) for n in _TRANSMUTATION_SETTINGS}
 
     yield
@@ -71,3 +74,5 @@ def _restore_data_settings():
             yani.set_neutron_cross_section_data_entry(saved_keyword)
     if yani.photon_cross_section_data != saved_photon:
         yani.photon_cross_section_data = saved_photon
+    if yani.proton_cross_section_data != saved_proton:
+        yani.proton_cross_section_data = saved_proton

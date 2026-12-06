@@ -107,6 +107,12 @@ fn extract_one_source(item: &Bound<'_, PyAny>) -> PyResult<ParticleSource> {
     if let Ok(ps) = item.extract::<PyPhotonSource>() {
         return Ok(ps.inner);
     }
+    if item.is_instance_of::<crate::distribution::PyProtonSource>() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "a ProtonSource is not a transport source: protons are not transported. Give it \
+             to a Pulse, for Material.transmute or yamc.transmute to irradiate with",
+        ));
+    }
     Err(pyo3::exceptions::PyTypeError::new_err(
         "source must be a NeutronSource, PhotonSource, or iterable of them",
     ))
@@ -114,6 +120,11 @@ fn extract_one_source(item: &Bound<'_, PyAny>) -> PyResult<ParticleSource> {
 
 /// Extract sources from a PyAny: accepts a single source or an iterable of them.
 fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
+    // A proton beam is refused by name, before the shapes a source may come
+    // in are tried and the refusal is lost to the last one's.
+    if source.is_instance_of::<crate::distribution::PyProtonSource>() {
+        extract_one_source(source)?;
+    }
     // Try single source first
     if let Ok(src) = extract_one_source(source) {
         if (src.strength() - 1.0).abs() > f64::EPSILON {
@@ -2111,6 +2122,7 @@ impl PyModel {
                 pyo3::exceptions::PyTypeError::new_err("schedule must be a PulseSchedule")
             })?;
         let sched = sched.borrow();
+        sched.refuse_protons("simulate_transmutation")?;
         if sched.distinct_source_count(py) > 1 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "simulate_transmutation uses the model's configured source for all pulses; a \

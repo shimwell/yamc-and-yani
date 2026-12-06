@@ -279,6 +279,7 @@ impl LocalRelease {
     pub(crate) fn particle(&self, kind: DataKind, name: &str) -> Result<PathBuf, String> {
         let entry = match kind {
             DataKind::Neutron => format!("neutron/{name}.arrow"),
+            DataKind::Proton => format!("proton/{name}.arrow"),
             DataKind::Photon => format!("photon/{name}.arrow"),
             DataKind::Thermal => format!("thermal/{name}.arrow"),
         };

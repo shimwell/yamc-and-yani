@@ -182,6 +182,7 @@ fn tapes_convert_to_what_their_split_files_convert_to() {
         .expect("chain conversion succeeds");
         yani_convert::convert_branching_files(
             neutron,
+            endf::NEUTRON,
             decay,
             out,
             &provenance(),

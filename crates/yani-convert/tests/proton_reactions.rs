@@ -103,7 +103,7 @@ fn convert_reactions(test: &str, fixtures: &[(&str, &[u8])]) -> (PathBuf, usize)
         "",
         None,
         None,
-        Some(&["reactions".to_string()]),
+        Some(&["proton_reactions".to_string()]),
         &out,
         &provenance(),
     )
@@ -118,7 +118,7 @@ fn convert_reactions(test: &str, fixtures: &[(&str, &[u8])]) -> (PathBuf, usize)
 #[test]
 fn a_tendl_proton_evaluation_gives_the_protons_reactions() {
     let (out, _) = convert_reactions("mo100", &[("p-Mo100.endf", MO100)]);
-    let rows = reactions(&out.join("reactions/reactions.arrow"));
+    let rows = reactions(&out.join("proton_reactions/reactions.arrow"));
     let mo100 = &rows["Mo100"];
 
     let explicit: Vec<(&str, Option<&str>, f64)> = mo100
@@ -158,7 +158,7 @@ fn a_tendl_proton_evaluation_gives_the_protons_reactions() {
     // The balance is of the target plus a proton, so a list that conserves is
     // not reported as losing a unit of charge.
     let record: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out.join("reactions/provenance.json")).unwrap(),
+        &std::fs::read_to_string(out.join("proton_reactions/provenance.json")).unwrap(),
     )
     .unwrap();
     let mt5 = &record["mt5"];
@@ -179,7 +179,7 @@ fn a_tendl_proton_evaluation_gives_the_protons_reactions() {
 #[test]
 fn a_light_targets_levels_are_the_reaction_they_are_levels_of() {
     let (out, _) = convert_reactions("li7", &[("p-Li7.endf", LI7)]);
-    let rows = reactions(&out.join("reactions/reactions.arrow"));
+    let rows = reactions(&out.join("proton_reactions/reactions.arrow"));
     let explicit: Vec<(&str, Option<&str>, f64)> = rows["Li7"]
         .iter()
         .filter(|r| r.0 != "(p,X)")
@@ -201,13 +201,20 @@ fn a_light_targets_levels_are_the_reaction_they_are_levels_of() {
 fn a_proton_reactions_isomers_are_filed_under_its_own_name() {
     let (dir, files) = scratch("branching", &[("p-Mo100.endf", MO100)]);
     let out = dir.join("out");
-    let stats =
-        yani_convert::convert_branching_files(&files, &[], &out, &provenance(), 3000.0, 1e-3)
-            .expect("converts");
+    let stats = yani_convert::convert_branching_files(
+        &files,
+        endf::PROTON,
+        &[],
+        &out,
+        &provenance(),
+        3000.0,
+        1e-3,
+    )
+    .expect("converts");
     assert_eq!(stats.parents, 1);
 
     let reader = arrow_ipc::reader::FileReader::try_new(
-        std::fs::File::open(out.join("branching/branching.arrow")).unwrap(),
+        std::fs::File::open(out.join("proton_branching/branching.arrow")).unwrap(),
         None,
     )
     .unwrap();
@@ -243,6 +250,53 @@ fn a_proton_reactions_isomers_are_filed_under_its_own_name() {
     // the isomer, a run names it against the decay data it is given.
     let targets: Vec<&str> = rows.iter().map(|r| r.2.as_str()).collect();
     assert_eq!(targets, ["Tc99", "Tc99@L2"]);
+
+    // Named as a neutron's, the same file is refused: its MT=16 would be
+    // filed as `(n,2n)`.
+    let error = yani_convert::convert_branching_files(
+        &files,
+        endf::NEUTRON,
+        &[],
+        &dir.join("as-neutron"),
+        &provenance(),
+        3000.0,
+        1e-3,
+    )
+    .expect_err("a proton evaluation among a neutron's is refused")
+    .to_string();
+    assert!(
+        error.contains("an incident proton evaluation among an incident neutron's"),
+        "{error}"
+    );
+    assert!(!dir.join("as-neutron/branching").exists());
+}
+
+/// A proton's reactions are written to a subsection of their own, and the
+/// neutron's name for its is refused rather than taken to mean it: a folder
+/// named `reactions` is what a neutron irradiation reads.
+#[test]
+fn a_protons_reactions_are_not_written_under_the_neutrons_name() {
+    let (dir, files) = scratch("named", &[("p-Mo100.endf", MO100)]);
+    let convert = |subsections: Option<&[String]>| {
+        yani_convert::convert_transmutation_files(
+            &[],
+            &[],
+            &files,
+            &[],
+            "",
+            None,
+            None,
+            subsections,
+            &dir.join("out"),
+            &provenance(),
+        )
+    };
+    let message = convert(Some(&["reactions".to_string()]))
+        .expect_err("the neutron's subsection is refused")
+        .to_string();
+    assert!(message.contains("incident neutron"), "{message}");
+    assert!(message.contains("\"proton_reactions\""), "{message}");
+    assert!(!dir.join("out/reactions").exists());
 }
 
 /// An MT means a different reaction to each projectile, so one subsection
@@ -262,7 +316,7 @@ fn neutron_and_proton_evaluations_are_not_mixed() {
         "",
         None,
         None,
-        Some(&["reactions".to_string()]),
+        Some(&["proton_reactions".to_string()]),
         &dir.join("out"),
         &provenance(),
     )

@@ -71,13 +71,16 @@ use yani::{BranchCurve, BranchQuantity};
 /// ([`crate::multigroup::ABOVE_EVALUATION_TOLERANCE`]) and remains a refusal.
 pub const BRANCHING_RATE_TOLERANCE: f64 = 1.0e-3;
 
-/// The reaction kind whose ground state is the parent itself.
+pub(crate) use yani::reactions::{is_anything, is_inelastic, MT_ANYTHING};
+
+/// A neutron's reaction kind whose ground state is the parent itself. A
+/// transport tally's, where the projectile is a neutron; the flux-given fold
+/// asks [`is_inelastic`], which is true of any projectile's.
 pub(crate) const INELASTIC: &str = "(n,n')";
 /// The transport MT of `(n,n')`, the total its partials are shares of.
 pub(crate) const MT_INELASTIC: i32 = 4;
-/// MT=5, `(n,anything)`: the transport total of the `(n,X)` kind.
-pub(crate) const MT_ANYTHING: i32 = 5;
-/// The chain's name for MT=5 (see [`yani::reactions::ANYTHING`]).
+/// A neutron chain's name for MT=5 (see [`yani::reactions::ANYTHING`]);
+/// [`is_anything`] is true of any projectile's.
 pub(crate) const ANYTHING: &str = yani::reactions::ANYTHING;
 
 /// What a list's shares are taken over.
@@ -250,12 +253,8 @@ impl<'a> ListRule<'a> {
             }
         }
         let complete = complete.unwrap_or(false);
-        let inelastic = kind == INELASTIC;
-        let mt = if inelastic {
-            Some(MT_INELASTIC)
-        } else {
-            crate::reaction_type_to_mt(kind)
-        };
+        let inelastic = is_inelastic(kind);
+        let mt = yani::reactions::inelastic_mt(kind).or_else(|| crate::reaction_type_to_mt(kind));
         let denominator = if (inelastic && !is_yield) || !complete {
             Denominator::TransportTotal
         } else {
@@ -290,7 +289,7 @@ impl<'a> ListRule<'a> {
         let bounds = chosen
             .iter()
             .map(|c| {
-                if kind == ANYTHING {
+                if is_anything(kind) {
                     nucleon_bound(parent, &c.target)
                 } else {
                     f64::INFINITY
@@ -390,7 +389,7 @@ impl<'a> ListRule<'a> {
         source: Option<ListSource>,
     ) -> Result<Vec<ListRule<'a>>, String> {
         let mut out: Vec<ListRule<'a>> = ListRule::new(parent, kind, curves)?.into_iter().collect();
-        if kind == ANYTHING {
+        if is_anything(kind) {
             out.extend(ListRule::particles(parent, kind, curves));
         }
         for rule in &mut out {
@@ -990,7 +989,12 @@ fn unmodelled_reason(
     carries_anything: bool,
 ) -> Option<&'static str> {
     let rows: Vec<&yani::ChainReaction> = nuclide
-        .map(|n| n.reactions.iter().filter(|r| r.kind == ANYTHING).collect())
+        .map(|n| {
+            n.reactions
+                .iter()
+                .filter(|r| is_anything(&r.kind))
+                .collect()
+        })
         .unwrap_or_default();
     if rows.is_empty() {
         return Some(if carries_anything {
@@ -1034,7 +1038,7 @@ pub(crate) fn measure_unmodelled_mt5(
 ) -> Vec<UnmodelledRate> {
     let carries_anything = chain
         .values()
-        .any(|n| n.reactions.iter().any(|r| r.kind == ANYTHING));
+        .any(|n| n.reactions.iter().any(|r| is_anything(&r.kind)));
     let mut out: Vec<UnmodelledRate> = mt5
         .iter()
         .filter(|(_, r)| **r > 0.0)
@@ -1063,7 +1067,7 @@ fn removal_without_anything(rates: &yani::ReactionRates, parent: &str) -> f64 {
         .map(|kinds| {
             kinds
                 .iter()
-                .filter(|(k, r)| k.as_str() != ANYTHING && r.is_finite())
+                .filter(|(k, r)| !is_anything(k) && r.is_finite())
                 .map(|(_, r)| r)
                 .sum()
         })

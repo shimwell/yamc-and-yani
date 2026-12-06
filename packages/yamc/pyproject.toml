@@ -15,7 +15,9 @@ requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 # Ship the project's own licenses plus the generated third-party license
 # bundle (regenerated and license-gated in CI by .github/workflows/licenses.yml).
-license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.html"]
+# LICENSE-GEANT4 covers the proton stopping power model, which is ported from
+# Geant4 (crates/yamc-materials/src/stopping_power.rs).
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "LICENSE-GEANT4", "THIRD-PARTY-LICENSES.html"]
 dependencies = ["numpy"]
 keywords = ["nuclear", "monte-carlo", "neutronics", "transport", "fusion", "shielding"]
 classifiers = [

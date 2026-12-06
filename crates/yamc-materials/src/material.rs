@@ -282,6 +282,15 @@ impl FractionType {
 /// Serialization goes via [`MaterialSerde`] -- only the user-supplied
 /// fields persist. Loaded nuclide data and macroscopic XS caches are
 /// rebuilt on demand via `read_nuclear_data` / `calculate_macroscopic_xs`.
+/// What a material sets aside while it is read as a proton target
+/// ([`Material::enter_proton_data`]): its neutron data and its temperature.
+#[derive(Debug)]
+pub struct NeutronSide {
+    nuclide_data: HashMap<String, Arc<Nuclide>>,
+    temperature: String,
+    temperature_k: f64,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(into = "MaterialSerde", try_from = "MaterialSerde")]
 pub struct Material {
@@ -338,6 +347,12 @@ pub struct Material {
     temperature_k: f64,
     /// Loaded nuclide data (name -> `Arc<Nuclide>`) shared for this material instance
     pub nuclide_data: HashMap<String, Arc<Nuclide>>,
+    /// Loaded incident-proton data (name -> `Arc<Nuclide>`), kept apart from
+    /// `nuclide_data`, which is an incident neutron's: the two hold different
+    /// reactions under the same nuclide names and MT numbers. Filled by a
+    /// proton transmutation and left for the next one, as `nuclide_data` is
+    /// (see [`Material::enter_proton_data`]).
+    pub proton_data: HashMap<String, Arc<Nuclide>>,
     /// Macroscopic cross sections for different MT numbers (neutron only for now)
     /// Map of MT number (i32) -> cross sections
     pub macroscopic_xs_neutron: HashMap<i32, Vec<f64>>,
@@ -734,6 +749,7 @@ impl Material {
             temperature: String::new(),
             temperature_k: yamc_nuclide::temperature::DEFAULT_TEMPERATURE_K,
             nuclide_data: HashMap::new(),
+            proton_data: HashMap::new(),
             macroscopic_xs_neutron: HashMap::new(),
             unified_energy_grid_neutron: Vec::new(),
             macroscopic_xs_neutron_total_by_nuclide: None,
@@ -811,6 +827,7 @@ impl Material {
             temperature: template.temperature.clone(),
             temperature_k: template.temperature_k,
             nuclide_data,
+            proton_data: HashMap::new(),
             macroscopic_xs_neutron: HashMap::new(),
             unified_energy_grid_neutron: Vec::new(),
             macroscopic_xs_neutron_total_by_nuclide: None,
@@ -928,7 +945,52 @@ impl Material {
     /// data loads it again.
     pub fn release_nuclear_data(&mut self) {
         self.nuclide_data.clear();
+        self.proton_data.clear();
         self.invalidate_xs_cache();
+    }
+
+    /// Read this material as a proton target: its proton data takes the place
+    /// of the neutron's in `nuclide_data`, and its temperature is unset.
+    ///
+    /// The rate fold reads `nuclide_data` at the material's temperature. A
+    /// proton run is the same fold over the other particle's data, so the
+    /// data is exchanged rather than the fold taught a second map. The
+    /// temperature goes with it: proton cross sections are the evaluation's
+    /// own under one label, which an unset temperature resolves to, where the
+    /// neutron label (294 K, say) names nothing they carry.
+    ///
+    /// Returns what was set aside, for [`Material::leave_proton_data`], which
+    /// must follow on every path.
+    pub fn enter_proton_data(&mut self) -> NeutronSide {
+        let side = NeutronSide {
+            nuclide_data: std::mem::replace(
+                &mut self.nuclide_data,
+                std::mem::take(&mut self.proton_data),
+            ),
+            temperature: std::mem::take(&mut self.temperature),
+            temperature_k: self.temperature_k,
+        };
+        self.temperature_k = yamc_nuclide::temperature::DEFAULT_TEMPERATURE_K;
+        side
+    }
+
+    /// Undo [`Material::enter_proton_data`]: the proton data loaded meanwhile
+    /// is kept in `proton_data` for the next proton run, and the neutron data
+    /// and the temperature are as they were.
+    pub fn leave_proton_data(&mut self, side: NeutronSide) {
+        self.proton_data = std::mem::replace(&mut self.nuclide_data, side.nuclide_data);
+        self.temperature = side.temperature;
+        self.temperature_k = side.temperature_k;
+    }
+
+    /// For a material copied from one that was read as a proton target, a
+    /// step of its transmutation: its `nuclide_data` is proton data and is
+    /// filed as such, leaving no neutron data, and its temperature is the one
+    /// `side` set aside.
+    pub fn settle_proton_copy(&mut self, side: &NeutronSide) {
+        self.proton_data = std::mem::take(&mut self.nuclide_data);
+        self.temperature = side.temperature.clone();
+        self.temperature_k = side.temperature_k;
     }
 
     /// Clear all cached cross section data

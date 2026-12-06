@@ -228,6 +228,11 @@ pub struct Config {
     pub photon_cross_sections: HashMap<String, String>,
     /// Optional photon source, independent of the neutron source.
     pub default_photon_cross_section: Option<String>,
+    /// Map of nuclide name to its explicitly selected incident-proton data.
+    pub proton_cross_sections: HashMap<String, String>,
+    /// Optional proton source, independent of the neutron source: the
+    /// library a proton irradiation's reaction rates are folded from.
+    pub default_proton_cross_section: Option<String>,
     /// Source (library keyword or path to a `decay/` subsection) for the decay
     /// part of the transmutation network. `None` is unset: there is no
     /// default library.
@@ -244,6 +249,15 @@ pub struct Config {
     /// a library keyword or a path. None at all means no branching overlay is
     /// applied.
     pub transmutation_branch_ratios: BranchSources,
+    /// Source for the reactions of an incident proton (a
+    /// `proton_reactions/` subsection): which nuclide each proton reaction
+    /// makes. Read by a proton irradiation in place of
+    /// `transmutation_reactions`, and unset by default like it.
+    pub transmutation_proton_reactions: SubsectionSource,
+    /// Sources for the isomeric branching of proton reactions
+    /// (`proton_branching/` subsections), in order, as
+    /// `transmutation_branch_ratios` is for a neutron's.
+    pub transmutation_proton_branch_ratios: BranchSources,
 }
 
 impl Default for Config {
@@ -260,10 +274,14 @@ impl Config {
             default_neutron_cross_section: None,
             photon_cross_sections: HashMap::new(),
             default_photon_cross_section: None,
+            proton_cross_sections: HashMap::new(),
+            default_proton_cross_section: None,
             transmutation_decay_data: None,
             transmutation_reactions: SubsectionSource::Unset,
             transmutation_fission_yields: SubsectionSource::Unset,
             transmutation_branch_ratios: BranchSources::Unset,
+            transmutation_proton_reactions: SubsectionSource::Unset,
+            transmutation_proton_branch_ratios: BranchSources::Unset,
         }
     }
 
@@ -309,6 +327,67 @@ impl Config {
             .get(element)
             .cloned()
             .or_else(|| self.default_photon_cross_section.clone())
+    }
+
+    /// Resolve a nuclide from the proton settings only.
+    pub fn get_proton_cross_section(&self, nuclide: &str) -> Option<String> {
+        self.proton_cross_sections
+            .get(nuclide)
+            .cloned()
+            .or_else(|| self.default_proton_cross_section.clone())
+    }
+
+    /// The source of `nuclide`'s cross sections for `kind`'s particle, from
+    /// that particle's own settings.
+    pub fn cross_section_of(
+        &self,
+        kind: crate::url_cache::DataKind,
+        nuclide: &str,
+    ) -> Option<String> {
+        match kind {
+            crate::url_cache::DataKind::Proton => self.get_proton_cross_section(nuclide),
+            _ => self.get_cross_section(nuclide),
+        }
+    }
+
+    /// Replace the proton selection without consulting or modifying neutron
+    /// data.
+    pub fn set_proton_cross_section_data(
+        &mut self,
+        source: CrossSectionSource,
+    ) -> Result<(), String> {
+        source.validate("proton_cross_section_data")?;
+        (
+            self.proton_cross_sections,
+            self.default_proton_cross_section,
+        ) = source.into_parts();
+        Ok(())
+    }
+
+    /// Why `nuclides` have no proton cross-section source, saying how to give
+    /// them one. `neutron_cross_section_data` does not select proton data.
+    pub fn missing_proton_cross_sections(&self, nuclides: &[&str]) -> String {
+        let named = nuclides
+            .iter()
+            .map(|n| format!("'{n}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.default_proton_cross_section.is_none() && self.proton_cross_sections.is_empty() {
+            format!(
+                "no proton cross-section library is configured, so there is no data for \
+                 {named}. Set one with `proton_cross_section_data`, e.g. \
+                 `yamc.proton_cross_section_data = \"tendl-2025\"` (or `yani.`): a library \
+                 keyword, a local release directory, or a {{nuclide: path}} dict. \
+                 `neutron_cross_section_data` does not select proton data."
+            )
+        } else {
+            format!(
+                "no proton cross sections for {named}: `proton_cross_section_data` maps {} \
+                 nuclide(s) and names no library for the rest. Add them to the mapping, or \
+                 set a library keyword or local release directory as the default.",
+                self.proton_cross_sections.len(),
+            )
+        }
     }
 
     /// Replace the neutron selection after validating every supplied source.
@@ -439,6 +518,53 @@ impl Config {
         }
     }
 
+    /// The transmutation sources a proton irradiation loads, or why it cannot
+    /// run: the decay data every calculation reads, the proton's reactions in
+    /// place of the neutron's, and the proton's isomeric branching. No fission
+    /// yields: no library evaluates them for an incident proton.
+    ///
+    /// As [`Config::transmutation_sources`], a setting the calculation reads
+    /// that is unset refuses it before anything is resolved. A schedule that
+    /// only cools reads the decay data alone.
+    pub fn proton_transmutation_sources(
+        &self,
+        irradiates: bool,
+    ) -> Result<TransmutationSources, String> {
+        if !irradiates {
+            return self.transmutation_sources(ChainUse::Decay);
+        }
+        let mut unset = Vec::new();
+        if self.transmutation_decay_data.is_none() {
+            unset.push("transmutation_decay_data");
+        }
+        if self.transmutation_proton_reactions == SubsectionSource::Unset {
+            unset.push("transmutation_proton_reactions");
+        }
+        match &self.transmutation_decay_data {
+            Some(decay) if unset.is_empty() => Ok(TransmutationSources {
+                decay: decay.clone(),
+                reactions: self
+                    .transmutation_proton_reactions
+                    .source()
+                    .map(str::to_string),
+                fission_yields: None,
+                branching: self.transmutation_proton_branch_ratios.sources(),
+            }),
+            _ => Err(unset_transmutation_message(&unset, ChainUse::Activation)),
+        }
+    }
+
+    /// Set the sources of the isomeric branching of proton reactions, as
+    /// [`Config::set_transmutation_branch_ratios`] does a neutron's.
+    pub fn set_transmutation_proton_branch_ratios(
+        &mut self,
+        setting: BranchSources,
+    ) -> Result<(), String> {
+        check_branch_sources(&setting, "transmutation_proton_branch_ratios")?;
+        self.transmutation_proton_branch_ratios = setting;
+        Ok(())
+    }
+
     /// The branching overlay's sources, in order; empty when none is set (no
     /// branching overlay is applied). [`Config::transmutation_branch_ratios`]
     /// keeps the shape they were set in.
@@ -457,22 +583,7 @@ impl Config {
         &mut self,
         setting: BranchSources,
     ) -> Result<(), String> {
-        let sources = setting.sources();
-        for (i, source) in sources.iter().enumerate() {
-            if source.trim().is_empty() {
-                return Err(format!(
-                    "transmutation_branch_ratios entry {i} is empty: each source is a library \
-                     keyword or a path"
-                ));
-            }
-            if sources[..i].contains(source) {
-                return Err(format!(
-                    "'{source}' is listed twice in transmutation_branch_ratios: a channel takes \
-                     its split from the first source that evaluates it, so a second entry of \
-                     the same source could never supply one"
-                ));
-            }
-        }
+        check_branch_sources(&setting, "transmutation_branch_ratios")?;
         self.transmutation_branch_ratios = setting;
         Ok(())
     }
@@ -483,11 +594,37 @@ impl Config {
         self.default_neutron_cross_section = None;
         self.photon_cross_sections.clear();
         self.default_photon_cross_section = None;
+        self.proton_cross_sections.clear();
+        self.default_proton_cross_section = None;
         self.transmutation_decay_data = None;
         self.transmutation_reactions = SubsectionSource::Unset;
         self.transmutation_fission_yields = SubsectionSource::Unset;
         self.transmutation_branch_ratios = BranchSources::Unset;
+        self.transmutation_proton_reactions = SubsectionSource::Unset;
+        self.transmutation_proton_branch_ratios = BranchSources::Unset;
     }
+}
+
+/// Refuse an empty name and a source given twice in the branching sources of
+/// `setting_name`.
+fn check_branch_sources(setting: &BranchSources, setting_name: &str) -> Result<(), String> {
+    let sources = setting.sources();
+    for (i, source) in sources.iter().enumerate() {
+        if source.trim().is_empty() {
+            return Err(format!(
+                "{setting_name} entry {i} is empty: each source is a library \
+                 keyword or a path"
+            ));
+        }
+        if sources[..i].contains(source) {
+            return Err(format!(
+                "'{source}' is listed twice in {setting_name}: a channel takes \
+                 its split from the first source that evaluates it, so a second entry of \
+                 the same source could never supply one"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Why a calculation of `chain_use` cannot run with the transmutation settings
@@ -498,6 +635,9 @@ fn unset_transmutation_message(unset: &[&str], chain_use: ChainUse) -> String {
             "transmutation_decay_data" => ("decay data", "decay"),
             "transmutation_reactions" => ("reactions", "reactions"),
             "transmutation_fission_yields" => ("fission yields", "fission_yields"),
+            "transmutation_proton_reactions" => {
+                ("the reactions of an incident proton", "proton_reactions")
+            }
             other => (other, other),
         }
     }
@@ -544,6 +684,22 @@ pub fn missing_cross_section_message(nuclide: &str) -> String {
             "no neutron cross-section source for '{nuclide}'. Set one with \
              `neutron_cross_section_data`, or load the material's data with \
              `Material.read_nuclear_data`."
+        ),
+    }
+}
+
+/// [`Config::missing_proton_cross_sections`] for one nuclide, against the
+/// global configuration, without waiting on its lock (see
+/// [`missing_cross_section_message`]).
+pub fn missing_proton_cross_section_message(nuclide: &str) -> String {
+    match CONFIG.try_lock() {
+        Ok(config) => config.missing_proton_cross_sections(&[nuclide]),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned
+            .into_inner()
+            .missing_proton_cross_sections(&[nuclide]),
+        Err(std::sync::TryLockError::WouldBlock) => format!(
+            "no proton cross-section source for '{nuclide}'. Set one with \
+             `proton_cross_section_data`."
         ),
     }
 }

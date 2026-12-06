@@ -19,27 +19,31 @@
 //! so a rename on either side is a test failure here rather than a silent
 //! vocabulary drift.
 
-use endf::{transmutation_reactions, NEUTRON};
+use endf::{transmutation_reactions, Projectile, PROJECTILES};
 
-/// Every reaction name this crate can write into `reactions/reactions.arrow`.
+/// Every reaction name this crate can write into `reactions/reactions.arrow`
+/// for `projectile`.
 ///
-/// `endf::chain` emits `ReactionInfo::name` for a neutron-induced path, plus
-/// the bare `"fission"` for a fissionable nuclide (see the `FISSION_MTS` arm of
-/// `Chain::from_endf`), and this crate adds MT=5's `(n,X)` rows itself
-/// (`yani_convert::anything`). Those three sources are the whole vocabulary.
-fn writer_vocabulary() -> Vec<&'static str> {
+/// `endf::chain` emits `ReactionInfo::name` for a path the projectile induces,
+/// plus its fission kind for a fissionable nuclide (the bare `"fission"` for a
+/// neutron, see the `FISSION_MTS` arm of `Chain::from_endf`), and this crate
+/// adds MT=5's rows itself (`yani_convert::anything`). Those three sources are
+/// the whole vocabulary.
+fn writer_vocabulary(projectile: Projectile) -> Vec<String> {
     // Asserted rather than assumed: if the table ever gains a "fission" entry
     // of its own, this list would quietly grow a duplicate and the reason for
     // the special case would be lost.
     assert!(
-        !transmutation_reactions(NEUTRON).iter().any(|r| r.name == "fission"),
-        "transmutation_reactions now carries \"fission\" itself, so the special case below is stale"
+        !transmutation_reactions(projectile)
+            .iter()
+            .any(|r| r.name.contains("fission")),
+        "transmutation_reactions now carries fission itself, so the special case below is stale"
     );
-    transmutation_reactions(NEUTRON)
+    transmutation_reactions(projectile)
         .iter()
-        .map(|r| r.name)
-        .chain(std::iter::once("fission"))
-        .chain(std::iter::once(yani_convert::anything::ANYTHING))
+        .map(|r| r.name.to_string())
+        .chain(std::iter::once(endf::fission_kind(projectile)))
+        .chain(std::iter::once(projectile.anything.to_string()))
         .collect()
 }
 
@@ -51,13 +55,17 @@ fn the_anything_kind_is_the_readers_mt5() {
         yani::reaction_type_to_mt(yani_convert::anything::ANYTHING),
         Some(5)
     );
+    for projectile in PROJECTILES {
+        assert_eq!(yani::reaction_type_to_mt(projectile.anything), Some(5));
+    }
 }
 
 /// Every name the writer can emit must resolve to an MT on the reader's side.
 #[test]
 fn every_name_the_writer_can_emit_resolves_on_the_reader_side() {
-    let unresolvable: Vec<&str> = writer_vocabulary()
+    let unresolvable: Vec<String> = PROJECTILES
         .into_iter()
+        .flat_map(writer_vocabulary)
         .filter(|name| yani::reaction_type_to_mt(name).is_none())
         .collect();
 
@@ -80,11 +88,13 @@ fn every_name_the_writer_can_emit_resolves_on_the_reader_side() {
 #[test]
 fn a_shared_name_means_the_same_mt_on_both_sides() {
     let mut disagreements = Vec::new();
-    for info in transmutation_reactions(NEUTRON) {
-        if let Some(mt) = yani::reaction_type_to_mt(info.name)
-            && !info.mts.contains(&mt)
-        {
-            disagreements.push((info.name, mt, &info.mts));
+    for projectile in PROJECTILES {
+        for info in transmutation_reactions(projectile) {
+            if let Some(mt) = yani::reaction_type_to_mt(info.name)
+                && !info.mts.contains(&mt)
+            {
+                disagreements.push((info.name, mt, &info.mts));
+            }
         }
     }
 

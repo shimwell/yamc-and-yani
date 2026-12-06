@@ -159,6 +159,7 @@ pub fn build(
         chain.branching_parents = parents.len();
         yani_convert::convert_branching_files(
             &strings(&inputs),
+            endf::NEUTRON,
             &strings(&decay),
             &staging,
             &provenance,

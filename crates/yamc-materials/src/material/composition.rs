@@ -20,6 +20,38 @@ fn in_name_order(nuclides: &HashMap<String, f64>) -> Vec<(&str, f64)> {
 }
 
 impl Material {
+    /// The material's elements as (atomic number, atoms per cm3), each the
+    /// sum of its isotopes, in order of atomic number.
+    ///
+    /// What a charged particle's stopping power reads: an electron cloud does
+    /// not know which isotope it surrounds. Errors as
+    /// [`Material::get_atoms_per_barn_cm`], so a material with no density has
+    /// none.
+    pub fn element_atom_densities(&self) -> Result<Vec<(u32, f64)>, String> {
+        let per_nuclide = self.get_atoms_per_barn_cm()?;
+        let mut elements: std::collections::BTreeMap<u32, f64> = std::collections::BTreeMap::new();
+        for (name, per_barn_cm) in in_name_order(&per_nuclide) {
+            let z = yamc_nuclide::composition::atomic_number(name)?;
+            *elements.entry(z).or_default() += per_barn_cm * 1e24;
+        }
+        Ok(elements.into_iter().collect())
+    }
+
+    /// Electronic stopping power of the material for a proton of kinetic
+    /// energy `energy` (eV), in eV/cm (see [`crate::stopping_power`] for the
+    /// model and its accuracy).
+    pub fn proton_stopping_power(&self, energy: f64) -> Result<f64, String> {
+        crate::stopping_power::proton_stopping_power(&self.element_atom_densities()?, energy)
+    }
+
+    /// Range in cm of a proton slowing from `energy` (eV) to rest in the
+    /// material, in the continuous slowing down approximation: the path it
+    /// travels, which for a proton of a few MeV or more is within a few
+    /// percent of the depth it reaches.
+    pub fn proton_range(&self, energy: f64) -> Result<f64, String> {
+        crate::stopping_power::proton_csda_range(&self.element_atom_densities()?, energy)
+    }
+
     /// Convert material to 'sum' mode (absolute atom densities).
     ///
     /// Returns a new Material where nuclide values are absolute atom densities

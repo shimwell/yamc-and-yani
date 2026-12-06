@@ -25,6 +25,7 @@ __all__ = [
     "PhotonCoefficients",
     "PhotonContinuum",
     "Processing",
+    "ProtonSource",
     "Pulse",
     "PulseSchedule",
     "Reaction",
@@ -37,6 +38,7 @@ __all__ = [
     "convert_neutron_xs",
     "convert_photon",
     "convert_photonuclear",
+    "convert_proton_xs",
     "convert_transmutation",
     "cooldown_steps",
     "cooldown_to",
@@ -45,9 +47,12 @@ __all__ = [
     "generate_library",
     "get_neutron_cross_section_data",
     "get_photon_cross_section_data",
+    "get_proton_cross_section_data",
     "get_transmutation_branch_ratios",
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
+    "get_transmutation_proton_branch_ratios",
+    "get_transmutation_proton_reactions",
     "get_transmutation_reactions",
     "get_verbose",
     "group_structure",
@@ -63,9 +68,12 @@ __all__ = [
     "set_neutron_cross_section_data",
     "set_neutron_cross_section_data_entry",
     "set_photon_cross_section_data",
+    "set_proton_cross_section_data",
     "set_transmutation_branch_ratios",
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
+    "set_transmutation_proton_branch_ratios",
+    "set_transmutation_proton_reactions",
     "set_transmutation_reactions",
     "set_verbose",
     "transmute",
@@ -2060,6 +2068,58 @@ class Material:
             ...     results = mat.transmute(schedule=sched)
             ...     mat.release_nuclear_data()
         """
+    def proton_stopping_power(self, energy: builtins.float) -> builtins.float:
+        r"""
+        Electronic stopping power of this material for a proton, in eV/cm.
+        
+        The energy a proton of ``energy`` loses to the material's electrons
+        per centimetre of path. Divide by the mass density for the mass
+        stopping power in eV cm²/g.
+        
+        Each element's stopping cross section is the ICRU Report 49
+        parametrisation up to 1 MeV and, from 2 MeV, the Bethe formula with
+        shell, Barkas, Bloch and Mott corrections, blended between the two;
+        the material's is their sum weighted by atom density (Bragg
+        additivity), so chemical binding and phase are not modelled. Against
+        NIST PSTAR above 3 MeV it is within 1% for most elements (tungsten
+        and gadolinium within 4%), and about 1.5% high for water and 3% for
+        alumina, whose bound electrons are held tighter than the free
+        elements'.
+        
+        Args:
+            energy (float): Proton kinetic energy in eV, up to 250 MeV.
+        
+        Returns:
+            float: The stopping power in eV/cm.
+        
+        Raises:
+            ValueError: If the material has no density, has an element above
+                uranium, or ``energy`` is not positive or is above 250 MeV.
+        """
+    def proton_range(self, energy: builtins.float) -> builtins.float:
+        r"""
+        Range of a proton in this material, in cm.
+        
+        The path a proton of ``energy`` travels before it stops, in the
+        continuous slowing down approximation (the integral of one over
+        ``proton_stopping_power`` from rest). It is what a
+        ``ProtonSource(thickness=...)`` compares the thickness with, and the
+        thickness that takes a beam from one energy to another is the
+        difference of the two ranges.
+        
+        Args:
+            energy (float): Proton kinetic energy in eV, up to 250 MeV.
+        
+        Returns:
+            float: The range in cm.
+        
+        Raises:
+            ValueError: As ``proton_stopping_power``.
+        
+        Examples:
+            >>> # the molybdenum that takes a 16 MeV beam down to 10 MeV
+            >>> moly.proton_range(16e6) - moly.proton_range(10e6)
+        """
     def average_molar_mass(self) -> builtins.float:
         r"""
         Return the average molar mass of this material (g/mol).
@@ -2933,6 +2993,87 @@ class Processing:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class ProtonSource:
+    r"""
+    A proton beam that irradiates a material in ``Material.transmute``.
+    
+    Give it to a ``Pulse``, whose ``rate`` is then the proton flux through the
+    material in protons/cm²/s. The material's proton reactions are read from
+    ``yani.proton_cross_section_data`` and ``yani.transmutation_proton_reactions``.
+    
+    Without a ``thickness`` the material is a thin target: every atom sees the
+    beam at the energy it arrives with. With one, the material is a slab that
+    slows the beam, and its atoms see every energy the protons pass through
+    on the way (see ``thickness``).
+    
+    Protons are not transported: a ``Model`` refuses this source, and so does
+    everything that runs transport from a schedule.
+    """
+    @property
+    def energy(self) -> builtins.float | sources.Histogram:
+        r"""
+        The beam energy: a float in eV, or the ``Histogram`` it was given.
+        """
+    @property
+    def thickness(self) -> typing.Optional[builtins.float]:
+        r"""
+        The thickness in cm of the material along the beam, or ``None`` for a
+        thin target.
+        """
+    def __new__(cls, *, energy: builtins.float | sources.Histogram, thickness: typing.Optional[builtins.float] = None) -> ProtonSource:
+        r"""
+        Create a proton beam.
+        
+        Args:
+            energy: The beam energy. A float in eV for a beam of one energy
+                (``16e6`` for a 16 MeV cyclotron), or a
+                ``yani.sources.Histogram`` for a beam with a spread, or for a
+                proton spectrum computed elsewhere. There is no default.
+            thickness: The thickness in cm of the material along the beam, for
+                a target thick enough to slow it. The beam enters at
+                ``energy`` and loses energy to the material's electrons as it
+                goes, so the material's atoms see the spectrum of a slowing
+                proton: the path covered per unit energy, one over the
+                stopping power, between the entry energy and the energy the
+                beam leaves with (``Material.proton_range`` gives the range
+                the thickness is compared with). The pulse ``rate`` stays the
+                flux of the beam entering the slab, and the material is the
+                whole slab: set its ``volume`` to the beam's area times this
+                thickness for totals such as activity in Bq. A slab thicker
+                than the range stops the beam, and the part beyond the range
+                sees nothing, which the result's rates per atom, averaged
+                over the slab, account for.
+        
+                The stopping power is the material's own, from its elements
+                and density (Bragg additivity, protons up to 250 MeV). The
+                continuous slowing down approximation is used: straggling,
+                the bending of paths by scattering and the protons lost to
+                nuclear reactions on the way are left out, the last about 1%
+                per g/cm² of path. Needs a single ``energy``. Defaults to
+                ``None``, a thin target.
+        
+        Returns:
+            ProtonSource: A proton beam.
+        
+        Raises:
+            ValueError: If ``energy`` is not a positive finite number, or
+                ``thickness`` is not, is given with a ``Histogram`` energy,
+                or is given with an energy above 250 MeV.
+            TypeError: If ``energy`` is neither a number nor a ``Histogram``.
+        
+        Examples:
+            >>> beam = yani.ProtonSource(energy=16e6)
+            >>> sched = yani.PulseSchedule([
+            ...     yani.Pulse(rate=6.2e12, duration=(1, "h"), source=beam),
+            ...     yani.Cooldown(duration=(2, "h")),
+            ... ])
+            >>> results = moly.transmute(schedule=sched)
+            >>> # the same beam on a 0.3 mm foil, which slows it
+            >>> beam = yani.ProtonSource(energy=16e6, thickness=0.03)
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Pulse:
     r"""
     One irradiation campaign: a neutron source held at a constant `rate` (n/s)
@@ -2946,7 +3087,8 @@ class Pulse:
     @property
     def source(self) -> typing.Optional[typing.Any]:
         r"""
-        The neutron source active during this pulse, or ``None`` if sourceless.
+        The ``NeutronSource`` or ``ProtonSource`` active during this pulse, or
+        ``None`` if sourceless.
         """
     @property
     def flux_std_dev(self) -> typing.Optional[builtins.list[builtins.float]]:
@@ -2976,7 +3118,8 @@ class Pulse:
             rate: For ``Model.simulate_transmutation``, the source emission rate
                 in particles/second (n/s). For ``Material.transmute``, the total
                 flux magnitude [n/cm^2/s] (the source's ``Histogram`` energy gives
-                the spectrum shape).
+                the spectrum shape), or with a ``ProtonSource`` the proton flux
+                through the material [p/cm^2/s].
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(1, "a")`` or ``(30, "d")``. Units: s (and ms, us, ns), min, h,
                 d, and a for a year (annum, 365.25 days).
@@ -2984,6 +3127,10 @@ class Pulse:
                 which ``Model.simulate_transmutation`` accepts (transport uses the
                 model's source); ``Material.transmute`` requires a source whose
                 energy is a ``Histogram`` and ignores its position/direction.
+                A ``ProtonSource`` makes the pulse a proton irradiation, which
+                only ``Material.transmute`` and ``yani.transmute`` run: protons
+                are not transported. Every pulse of one schedule irradiates
+                with the same particle.
             flux_std_dev: Per-bin standard deviation of the flux, in the same
                 units and the same order as the ``Histogram`` values. Optional,
                 and omitting it is the common case: a spectrum taken from a
@@ -3026,7 +3173,7 @@ class PulseSchedule:
     @property
     def sources(self) -> builtins.list[typing.Any]:
         r"""
-        The distinct neutron sources used by the pulses, in first-appearance
+        The distinct sources used by the pulses, in first-appearance
         order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
         mapping each of these to its transport run's tally result.
         """
@@ -5412,10 +5559,11 @@ def cache_dir() -> builtins.str:
         RuntimeError: If the platform resolves no home directory.
     """
 
-def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001) -> dict:
+def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, tol_ev: builtins.float = 3000.0, linearize_tol: builtins.float = 0.001, proton_files: typing.Sequence[builtins.str] = []) -> dict:
     r"""
     Extract isomeric branching from neutron evaluations and write the
-    ``branching/`` subsection.
+    ``branching/`` subsection, or from proton evaluations and write
+    ``proton_branching/``.
     
     Separate from :func:`convert_transmutation` because the branching curves and
     the decay data routinely come from different libraries: TENDL branching
@@ -5433,6 +5581,13 @@ def convert_branching(neutron_files: typing.Sequence[builtins.str], decay_files:
         metastable ones suffice. A tape is read whole, as for the neutron files.
     output_path : str
         The transmutation directory to write ``branching/`` into.
+    proton_files : list[str], optional
+        Incident-proton evaluations, in place of ``neutron_files`` (pass that
+        empty): their isomeric branching, Mo100(p,2n) to Tc99 and Tc99m, is
+        written to ``proton_branching/``, which a proton irradiation reads
+        through ``yani.transmutation_proton_branch_ratios``. One call
+        converts one projectile's evaluations, since the statistics returned
+        describe one sublibrary.
     library, data_version, created_utc
         As for :func:`convert_transmutation`. The library here is the branching
         source, which need not match the chain's.
@@ -5646,7 +5801,41 @@ def convert_photonuclear(input_path: builtins.str, output_dir: builtins.str, lib
     ``library``, ``data_version`` and ``created_utc`` are recorded in version.json.
     """
 
-def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files: typing.Sequence[builtins.str], neutron_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, reactions: typing.Optional[typing.Sequence[builtins.str]] = None, branch_ratios: typing.Optional[builtins.str] = None, subsections: typing.Optional[typing.Sequence[builtins.str]] = None, decay_fill_files: typing.Sequence[builtins.str] = [], decay_fill_library: builtins.str = '') -> builtins.int:
+def convert_proton_xs(input_path: builtins.str, output_dir: builtins.str, library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None) -> builtins.str:
+    r"""
+    Convert an incident-proton ENDF evaluation into the cross sections a
+    proton irradiation folds against its beam.
+    
+    Writes ``{nuclide}.arrow/`` in the layout :func:`convert_neutron_xs`
+    writes: every MF=3 reaction cross section of the evaluation, linearised to
+    0.1% and put on one energy grid. No NJOY: a charged particle has no
+    resolved resonances to reconstruct, and the thermal motion of the target
+    is nothing beside a beam's energy, so the tables are the evaluation's own.
+    Elastic scattering is left out (it is not a reaction of the chain, and its
+    MF=3 holds a nuclear-interference term rather than a cross section). Where
+    the evaluation gives a reaction only as levels, ``(p,n)`` as MT=50 to 91,
+    their sum is written under the reaction's own MT.
+    
+    Point ``yani.proton_cross_section_data`` at ``output_dir``, or at one
+    nuclide's folder in a ``{nuclide: path}`` dict.
+    
+    Parameters
+    ----------
+    input_path : str
+        An incident-proton evaluation (NSUB=10010). One of another projectile
+        is refused, since the same MT names a different reaction.
+    output_dir : str
+        Directory to write ``{nuclide}.arrow/`` into.
+    library, data_version, created_utc
+        Recorded in ``version.json``.
+    
+    Returns
+    -------
+    str
+        Path to the directory written.
+    """
+
+def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files: typing.Sequence[builtins.str], neutron_files: typing.Sequence[builtins.str], output_path: builtins.str, library: builtins.str = '', decay_library: builtins.str = '', data_version: builtins.str = '', created_utc: typing.Optional[builtins.str] = None, reactions: typing.Optional[typing.Sequence[builtins.str]] = None, branch_ratios: typing.Optional[builtins.str] = None, subsections: typing.Optional[typing.Sequence[builtins.str]] = None, decay_fill_files: typing.Sequence[builtins.str] = [], decay_fill_library: builtins.str = '', proton_files: typing.Sequence[builtins.str] = []) -> builtins.int:
     r"""
     Convert ENDF decay, fission product yield and neutron evaluations into a
     transmutation Arrow directory.
@@ -5679,8 +5868,10 @@ def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files:
         ``(n,gamma)`` gives its whole rate to the ground state and the
         metastable product is absent from the network entirely.
     subsections : list[str], optional
-        Which of ``decay``, ``reactions`` and ``fission_yields`` to write.
-        Defaults to all three. A caller assembling a chain from more than one
+        Which of ``decay``, ``reactions``, ``fission_yields`` and
+        ``proton_reactions`` to write. Defaults to the first three, and
+        ``proton_reactions`` as well when ``proton_files`` is given. A caller
+        assembling a chain from more than one
         library writes each subsection from the library that has it, and the
         manifest merges rather than being overwritten.
     reactions : list[str], optional
@@ -5702,6 +5893,16 @@ def convert_transmutation(decay_files: typing.Sequence[builtins.str], fpy_files:
     decay_fill_library : str, optional
         The library ``decay_fill_files`` came from, e.g. ``"jendl-5.0"``.
         Required with ``decay_fill_files``.
+    proton_files : list[str], optional
+        Incident-proton evaluations (NSUB=10010), whose reactions are written
+        to a subsection of their own, ``proton_reactions/``: ``(p,n)``,
+        ``(p,2n)`` and the rest, which a proton irradiation reads through
+        ``yani.transmutation_proton_reactions``. Kept apart from
+        ``neutron_files`` because the same MT number is a different reaction
+        to each projectile; a file given under the wrong keyword is refused.
+        Every reaction the evaluations give is followed, whatever
+        ``reactions`` names, and ``branch_ratios`` is not applied (use
+        :func:`convert_branching` with ``proton_files``).
     
     Returns
     -------
@@ -6008,6 +6209,14 @@ def get_photon_cross_section_data() -> typing.Any:
     Get the explicitly selected photon library or element-to-source mapping.
     """
 
+def get_proton_cross_section_data() -> typing.Any:
+    r"""
+    Get the proton cross-section data selection.
+    
+    Returns ``None`` if nothing has been set, a string if a single library
+    keyword or directory is in use, or a dict mapping nuclide names to sources.
+    """
+
 def get_transmutation_branch_ratios() -> builtins.str | list[builtins.str] | None:
     r"""
     Get the isomeric-branching sources of the transmutation network.
@@ -6027,6 +6236,22 @@ def get_transmutation_decay_data() -> typing.Optional[builtins.str]:
 def get_transmutation_fission_yields() -> typing.Optional[builtins.str | typing.Literal[False]]:
     r"""
     Get the fission-yields source for the transmutation network, as it was
+    assigned: the source, ``False`` when it is turned off, or ``None`` when it
+    is unset.
+    """
+
+def get_transmutation_proton_branch_ratios() -> builtins.str | list[builtins.str] | None:
+    r"""
+    Get the isomeric-branching sources of an incident proton's reactions.
+    
+    Returns:
+        What was assigned: one source as a string, a list of sources in order
+        as a list, or ``None`` when nothing is set.
+    """
+
+def get_transmutation_proton_reactions() -> typing.Optional[builtins.str | typing.Literal[False]]:
+    r"""
+    Get the source of the reactions an incident proton induces, as it was
     assigned: the source, ``False`` when it is turned off, or ``None`` when it
     is unset.
     """
@@ -6357,6 +6582,17 @@ def set_photon_cross_section_data(value: builtins.str | dict[builtins.str, built
     Select photon data explicitly; neutron settings are never used as a fallback.
     """
 
+def set_proton_cross_section_data(value: builtins.str | dict[builtins.str, builtins.str] | None) -> None:
+    r"""
+    Select the cross sections of an incident proton, which a proton
+    irradiation (a ``Pulse`` carrying a ``ProtonSource``) folds against the
+    beam. Neutron settings are never used as a fallback: the same MT number
+    names a different reaction for each projectile.
+    
+    Accepts ``None`` to clear, a string for a library keyword or a directory
+    of ``<Nuclide>.arrow`` folders, or a dict mapping nuclide names to sources.
+    """
+
 def set_transmutation_branch_ratios(value: typing.Optional[builtins.str | typing.Sequence[builtins.str]]) -> None:
     r"""
     Set the isomeric-branching sources of the transmutation network.
@@ -6416,6 +6652,39 @@ def set_transmutation_fission_yields(value: typing.Optional[builtins.str | typin
     yields of its own. A non-zero fission rate that then needs them is refused
     when the burnup matrix is built, naming the nuclide, rather than losing its
     fission products while still burning it.
+    """
+
+def set_transmutation_proton_branch_ratios(value: typing.Optional[builtins.str | typing.Sequence[builtins.str]]) -> None:
+    r"""
+    Set the isomeric-branching sources of an incident proton's reactions: how
+    a reaction's product is shared between its ground state and its isomers,
+    such as Mo100(p,2n) between Tc99 and Tc99m.
+    
+    A source is a library keyword or a path to a ``proton_branching``
+    subsection. Give one, or several in order, as
+    ``transmutation_branch_ratios`` takes a neutron's. Without one, every
+    proton reaction leaves its product in the state the reactions source
+    names, usually the ground state.
+    
+    Args:
+        value: A source, a list of sources in order, or ``None`` (or an empty
+            list) for no isomeric-branching overlay.
+    
+    Raises:
+        ValueError: If a source is empty or is listed twice.
+    """
+
+def set_transmutation_proton_reactions(value: typing.Optional[builtins.str | typing.Literal[False]]) -> None:
+    r"""
+    Set the source of the reactions an incident proton induces: what each
+    ``(p,...)`` reaction of each nuclide makes.
+    
+    Pass a library keyword or a path to choose one. A proton irradiation reads
+    it in place of ``transmutation_reactions``, and there is no default
+    library, so one with it unset is refused before any work, naming the
+    setting. Pass ``None`` to unset it, or ``False`` to turn the subsection
+    off. The decay data is ``transmutation_decay_data``, whatever the
+    projectile.
     """
 
 def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Literal[False]]) -> None:

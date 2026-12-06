@@ -859,12 +859,15 @@ pub fn convert_transmutation(
 
     std::fs::create_dir_all(out)?;
     let wants = |name: &str| subsections.contains(&name);
+    // The projectile's own subsection: a proton's reactions are not written
+    // where a neutron's are read from.
+    let reactions_name = nuclear_data_schema::projectile_subsections(inputs.projectile.symbol).0;
     if wants("decay") {
         write_decay(&chain, &sources, &out.join("decay"))?;
     }
     // MT=5's products, for the parents the chain carries, named as every
     // other reaction's are: as the evaluation gives them.
-    let named = if wants("reactions") {
+    let named = if wants(reactions_name) {
         let parents: std::collections::BTreeSet<String> =
             chain.nuclides.iter().map(|n| n.name.clone()).collect();
         anything::name_all(inputs.anything, &parents)
@@ -876,12 +879,12 @@ pub fn convert_transmutation(
         "mt5".to_string(),
         serde_json::Value::Object(named.record.clone()),
     );
-    if wants("reactions") {
+    if wants(reactions_name) {
         write_reactions(
             &chain,
             inputs.projectile,
             &named.rows,
-            &out.join("reactions"),
+            &out.join(reactions_name),
         )?;
     }
     if wants("fission_yields") {
@@ -895,7 +898,7 @@ pub fn convert_transmutation(
             provenance,
             match *subsection {
                 "decay" => Some(&decay_record),
-                "reactions" => Some(&reactions_record),
+                name if name == reactions_name => Some(&reactions_record),
                 _ => None,
             },
         )?;
@@ -1181,9 +1184,13 @@ pub fn convert_transmutation_files(
     };
     let names: Vec<&str> = owned.iter().map(String::as_str).collect();
 
+    // A projectile's reactions have their own subsection, and the other's
+    // name is refused rather than taken to mean it: a folder called
+    // `reactions` holding a proton's would be read as a neutron's.
+    let reactions_name = nuclear_data_schema::projectile_subsections(projectile.symbol).0;
     let default_subsections = [
         "decay".to_string(),
-        "reactions".to_string(),
+        reactions_name.to_string(),
         "fission_yields".to_string(),
     ];
     let wanted: Vec<&str> = subsections
@@ -1192,10 +1199,23 @@ pub fn convert_transmutation_files(
         .map(String::as_str)
         .collect();
     for s in &wanted {
-        if !["decay", "reactions", "fission_yields"].contains(s) {
+        if let Some(other) = endf::PROJECTILES
+            .into_iter()
+            .filter(|p| *p != projectile)
+            .find(|p| nuclear_data_schema::projectile_subsections(p.symbol).0 == *s)
+        {
             return Err(format!(
-                "unknown subsection {s:?}; expected decay, reactions or fission_yields. \
-                 Branching is written by convert_branching, not here"
+                "the subsection {s:?} holds the reactions of an incident {}, and these \
+                 evaluations are an incident {}'s: theirs is {reactions_name:?}",
+                other.name(),
+                projectile.name(),
+            )
+            .into());
+        }
+        if !["decay", reactions_name, "fission_yields"].contains(s) {
+            return Err(format!(
+                "unknown subsection {s:?}; expected decay, {reactions_name} or \
+                 fission_yields. Branching is written by convert_branching, not here"
             )
             .into());
         }
@@ -1229,11 +1249,14 @@ pub fn convert_transmutation_files(
 /// provenance and merged into the same manifest.
 ///
 /// Every material in each file is read, as for
-/// [`convert_transmutation_files`]. Each evaluation's reactions are named for
-/// its own projectile, so a proton sublibrary's rows are `(p,2n)` and the
-/// like.
+/// [`convert_transmutation_files`]. `reaction_files` are `projectile`'s
+/// evaluations, and one of another projectile among them is refused: an MT
+/// means a different reaction to each. The rows are named for the projectile,
+/// a proton sublibrary's `(p,2n)` and the like, and so is the subsection they
+/// are written to (see [`nuclear_data_schema::projectile_subsections`]).
 pub fn convert_branching_files(
     reaction_files: &[String],
+    projectile: endf::Projectile,
     decay_files: &[String],
     out: &Path,
     provenance: &Provenance,
@@ -1256,10 +1279,22 @@ pub fn convert_branching_files(
     let extractor = branching::BranchingExtractor::new(&decay, tol_ev, linearize_tol);
     type PerFile = Vec<branching::BranchingPartial>;
     let extract = |path: &String| -> Result<PerFile, String> {
-        Ok(read_materials(Path::new(path))?
+        read_materials(Path::new(path))?
             .iter()
-            .map(|material| extractor.extract_one(material))
-            .collect())
+            .map(|material| {
+                let own = endf::Projectile::of(material);
+                if own != projectile {
+                    return Err(format!(
+                        "{path} is an incident {} evaluation among an incident {}'s: an MT \
+                         means a different reaction to each projectile, so one branching \
+                         subsection holds one projectile's",
+                        own.name(),
+                        projectile.name()
+                    ));
+                }
+                Ok(extractor.extract_one(material))
+            })
+            .collect()
     };
     #[cfg(not(target_arch = "wasm32"))]
     let partials: Vec<PerFile> = {
@@ -1284,7 +1319,10 @@ pub fn convert_branching_files(
         covariance,
         stats,
     } = extractor.finish();
-    let dir = out.join("branching");
+    // One subsection holds one projectile's branching: a proton
+    // sublibrary's goes to its own folder.
+    let subsection = nuclear_data_schema::projectile_subsections(projectile.symbol).1;
+    let dir = out.join(subsection);
     branching::write_branching(&rows, &dir)?;
     branching::write_branching_covariance(&covariance, &dir)?;
     // What of MF=40 the covariance file does not show, beside the data rather
@@ -1303,13 +1341,13 @@ pub fn convert_branching_files(
     ] {
         mf40_gaps.insert(key.to_string(), serde_json::json!(lines));
     }
-    write_provenance(&dir, "branching", provenance, Some(&mf40_gaps))?;
+    write_provenance(&dir, subsection, provenance, Some(&mf40_gaps))?;
     let parents: Vec<String> = rows
         .iter()
         .map(|r| r.nuclide.clone())
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    merge_manifest(out, provenance, &["branching"], &parents)?;
+    merge_manifest(out, provenance, &[subsection], &parents)?;
     Ok(stats)
 }

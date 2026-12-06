@@ -63,6 +63,26 @@ impl Projectile {
             .unwrap_or(NEUTRON)
     }
 
+    /// The projectile's name, as a message spells it.
+    pub fn name(self) -> &'static str {
+        match self.symbol {
+            "n" => "neutron",
+            "p" => "proton",
+            _ => "particle",
+        }
+    }
+
+    /// The projectile whose reaction `kind` is, by the name it opens with:
+    /// `(p,2n)` is a proton's. A neutron's for the bare `fission`, which only
+    /// a neutron chain writes, and `None` for a name no projectile owns.
+    pub fn of_reaction(kind: &str) -> Option<Projectile> {
+        if kind == "fission" {
+            return Some(NEUTRON);
+        }
+        let symbol = kind.strip_prefix('(')?.split_once(',')?.0;
+        PROJECTILES.into_iter().find(|p| p.symbol == symbol)
+    }
+
     /// The MT of this projectile's inelastic scattering, the sum over its
     /// levels: 4 for a neutron and 103, a proton out, for a proton.
     pub fn inelastic_mt(self) -> i32 {

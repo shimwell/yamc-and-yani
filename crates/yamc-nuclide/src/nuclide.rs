@@ -1785,21 +1785,83 @@ pub fn get_or_load_nuclide(
     path_map: &HashMap<String, String>,
     scope: &LoadScope,
 ) -> Result<Arc<Nuclide>, Box<dyn std::error::Error>> {
+    get_or_load_nuclide_of(
+        crate::url_cache::DataKind::Neutron,
+        nuclide_name,
+        path_map,
+        scope,
+    )
+}
+
+/// The particle a nuclide folder's `version.json` says its cross sections
+/// are for, or `None` where it says nothing: an incident neutron's folder,
+/// whose marker has always gone without one.
+fn folder_particle(dir: &str) -> Option<String> {
+    let marker = Path::new(dir).join("version.json");
+    if !crate::storage::exists(&marker) {
+        return None;
+    }
+    let text = crate::storage::read_to_string(&marker).ok()?;
+    let version: serde_json::Value = serde_json::from_str(&text).ok()?;
+    version
+        .get("particle")
+        .and_then(|p| p.as_str())
+        .map(str::to_string)
+}
+
+/// Refuse a folder whose cross sections are another incident particle's than
+/// `kind` asks for. An MT is another reaction to another projectile (MT=103
+/// is `(n,p)` and a proton's inelastic scattering), so a proton folder read
+/// as a neutron's would fold plausible numbers under the wrong names.
+fn check_folder_particle(
+    kind: crate::url_cache::DataKind,
+    name: &str,
+    dir: &str,
+) -> Result<(), String> {
+    use crate::url_cache::DataKind;
+    let particle = folder_particle(dir);
+    match (kind, particle.as_deref()) {
+        (DataKind::Proton, Some("proton")) => Ok(()),
+        (DataKind::Proton, other) => Err(format!(
+            "'{dir}' was named as the proton cross sections of {name}, and it holds {}: its \
+             version.json does not say \"particle\": \"proton\"",
+            match other {
+                Some(p) => format!("{p} data"),
+                None => "an incident neutron's".to_string(),
+            }
+        )),
+        (_, Some("proton")) => Err(format!(
+            "'{dir}' was named as the neutron cross sections of {name}, and it holds an \
+             incident proton's. Name it with `proton_cross_section_data`"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// [`get_or_load_nuclide`] for the cross sections of `kind`'s incident
+/// particle: a neutron's from a `neutron/` folder, a proton's from a
+/// `proton/` one. The cache is keyed by the folder, so the two never share
+/// an entry.
+pub fn get_or_load_nuclide_of(
+    kind: crate::url_cache::DataKind,
+    nuclide_name: &str,
+    path_map: &HashMap<String, String>,
+    scope: &LoadScope,
+) -> Result<Arc<Nuclide>, Box<dyn std::error::Error>> {
     // Get path/keyword from map
-    let path_or_keyword = path_map
-        .get(nuclide_name)
-        .ok_or_else(|| crate::config::missing_cross_section_message(nuclide_name))?;
+    let path_or_keyword = path_map.get(nuclide_name).ok_or_else(|| match kind {
+        crate::url_cache::DataKind::Proton => {
+            crate::config::missing_proton_cross_section_message(nuclide_name)
+        }
+        _ => crate::config::missing_cross_section_message(nuclide_name),
+    })?;
 
     // Resolve keywords/URLs to local paths (when download feature is enabled).
     // This is also the download: only the sections `scope` needs are fetched.
     #[cfg(feature = "download")]
     let resolved_path = {
-        let resolved = crate::url_cache::resolve_path_or_url(
-            path_or_keyword,
-            nuclide_name,
-            crate::url_cache::DataKind::Neutron,
-            scope,
-        )?;
+        let resolved =
+            crate::url_cache::resolve_path_or_url(path_or_keyword, nuclide_name, kind, scope)?;
         resolved.to_string_lossy().to_string()
     };
 
@@ -1855,14 +1917,10 @@ pub fn get_or_load_nuclide(
     // pulls the sections that are genuinely missing.
     #[cfg(feature = "download")]
     if !scope.covers(&load_at) {
-        crate::url_cache::resolve_path_or_url(
-            path_or_keyword,
-            nuclide_name,
-            crate::url_cache::DataKind::Neutron,
-            &load_at,
-        )?;
+        crate::url_cache::resolve_path_or_url(path_or_keyword, nuclide_name, kind, &load_at)?;
     }
 
+    check_folder_particle(kind, nuclide_name, &resolved_path)?;
     let mut nuclide = crate::nuclide_loader::load_nuclide(&resolved_path, &load_at)?;
     nuclide.data_path = Some(resolved_path.clone());
     nuclide.data_source = Some(path_or_keyword.to_string());

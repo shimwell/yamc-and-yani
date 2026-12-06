@@ -27,7 +27,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pyme
 
 #[cfg(feature = "transport")]
 use super::decay_photons::resolve_chain;
-use super::source::PyNeutronSource;
+use super::source::{PyNeutronSource, PyProtonSource};
 #[cfg(feature = "transport")]
 use yamc_nuclide::config::ChainUse;
 #[cfg(feature = "transport")]
@@ -133,10 +133,11 @@ fn layout_dict(layout: &Option<Layout>) -> Option<BTreeMap<String, Option<[[f64;
 #[gen_stub_pyclass]
 #[pyclass(name = "Pulse")]
 pub struct PyPulse {
-    /// The neutron source for this campaign (kept by identity so a schedule can
-    /// group steps that share a source). `None` is allowed for
-    /// `Model.simulate_transmutation` (transport uses the model's source);
-    /// `Material.transmute` requires a source whose energy is a `Histogram`.
+    /// The source for this campaign, a `NeutronSource` or a `ProtonSource`
+    /// (kept by identity so a schedule can group steps that share a source).
+    /// `None` is allowed for `Model.simulate_transmutation` (transport uses
+    /// the model's source); `Material.transmute` requires a `NeutronSource`
+    /// whose energy is a `Histogram`, or a `ProtonSource`.
     source: Option<Py<PyAny>>,
     rate: f64,
     duration_seconds: f64,
@@ -169,7 +170,8 @@ impl PyPulse {
     ///     rate: For ``Model.simulate_transmutation``, the source emission rate
     ///         in particles/second (n/s). For ``Material.transmute``, the total
     ///         flux magnitude [n/cm^2/s] (the source's ``Histogram`` energy gives
-    ///         the spectrum shape).
+    ///         the spectrum shape), or with a ``ProtonSource`` the proton flux
+    ///         through the material [p/cm^2/s].
     ///     duration: A number of seconds, or a ``(value, unit)`` tuple such as
     ///         ``(1, "a")`` or ``(30, "d")``. Units: s (and ms, us, ns), min, h,
     ///         d, and a for a year (annum, 365.25 days).
@@ -177,6 +179,10 @@ impl PyPulse {
     ///         which ``Model.simulate_transmutation`` accepts (transport uses the
     ///         model's source); ``Material.transmute`` requires a source whose
     ///         energy is a ``Histogram`` and ignores its position/direction.
+    ///         A ``ProtonSource`` makes the pulse a proton irradiation, which
+    ///         only ``Material.transmute`` and ``yamc.transmute`` run: protons
+    ///         are not transported. Every pulse of one schedule irradiates
+    ///         with the same particle.
     ///     flux_std_dev: Per-bin standard deviation of the flux, in the same
     ///         units and the same order as the ``Histogram`` values. Optional,
     ///         and omitting it is the common case: a spectrum taken from a
@@ -217,12 +223,22 @@ impl PyPulse {
         layout: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let layout = parse_layout(layout)?;
-        // Validate any source is a neutron source (activation is by neutrons),
-        // but keep the original object so identity grouping works across steps.
+        // Validate the source's type, but keep the original object so
+        // identity grouping works across steps.
+        let protons = source.is_some_and(|s| s.is_instance_of::<PyProtonSource>());
         if let Some(s) = source
+            && !protons
             && !s.is_instance_of::<PyNeutronSource>()
         {
-            return Err(PyTypeError::new_err("Pulse source must be a NeutronSource"));
+            return Err(PyTypeError::new_err(
+                "Pulse source must be a NeutronSource or a ProtonSource",
+            ));
+        }
+        if protons && (flux_std_dev.is_some() || flux_covariance.is_some()) {
+            return Err(PyValueError::new_err(
+                "a flux error is not supported for a ProtonSource: nuclear-data \
+                 uncertainty is not propagated through a proton irradiation",
+            ));
         }
         if rate < 0.0 {
             return Err(PyValueError::new_err("rate must be non-negative"));
@@ -269,7 +285,8 @@ impl PyPulse {
         layout_dict(&self.layout)
     }
 
-    /// The neutron source active during this pulse, or ``None`` if sourceless.
+    /// The ``NeutronSource`` or ``ProtonSource`` active during this pulse, or
+    /// ``None`` if sourceless.
     #[getter]
     fn source(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.source.as_ref().map(|s| s.clone_ref(py))
@@ -860,11 +877,14 @@ impl PyDoseResult {
 pub struct PyPulseSchedule {
     /// The core numeric `(rate, dt)` timeline that drives transmutation.
     schedule: yani_transmute::Schedule,
-    /// Per-step neutron source (by Python identity), aligned 1:1 with
+    /// Per-step source (by Python identity), aligned 1:1 with
     /// `schedule.steps()`. `None` for a cooldown or a sourceless pulse. Held
     /// here (not in the core) because source identity is only needed for the
     /// decay-photon SDR grouping in `time_correct_tally`.
     sources: Vec<Option<Py<PyAny>>>,
+    /// Whether the pulses carry `ProtonSource`s. One schedule irradiates with
+    /// one particle, so this is a property of the schedule.
+    protons: bool,
     /// Per-step flux error, parallel to `sources`.
     flux_error: Vec<Option<FluxErrorInput>>,
     /// Per-step layout as given, parallel to `sources`.
@@ -910,15 +930,26 @@ impl PyPulseSchedule {
             }
         }
         let schedule = yani_transmute::Schedule::new(core_steps).map_err(PyValueError::new_err)?;
+        let py = steps.py();
+        let is_proton = |s: &Py<PyAny>| s.bind(py).is_instance_of::<PyProtonSource>();
+        let protons = sources.iter().flatten().any(is_proton);
+        if protons && !sources.iter().flatten().all(is_proton) {
+            return Err(PyValueError::new_err(
+                "a schedule irradiates with one particle: this one has pulses with a \
+                 NeutronSource and pulses with a ProtonSource. Run the two irradiations as \
+                 separate schedules",
+            ));
+        }
         Ok(PyPulseSchedule {
             schedule,
             sources,
+            protons,
             flux_error,
             layouts,
         })
     }
 
-    /// The distinct neutron sources used by the pulses, in first-appearance
+    /// The distinct sources used by the pulses, in first-appearance
     /// order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
     /// mapping each of these to its transport run's tally result.
     #[getter]
@@ -1027,6 +1058,7 @@ impl PyPulseSchedule {
                  use yamc.simulate_shutdown_dose(model, schedule, tallies=...) instead",
             ));
         }
+        self.refuse_protons("time_correct_tally")?;
         let distinct = self.distinct_sources(py);
         if distinct.is_empty() {
             return Err(PyValueError::new_err(
@@ -1354,26 +1386,32 @@ impl PyPulseSchedule {
         self.distinct_sources(py).len()
     }
 
+    /// Refuse a proton schedule where `what` transports the pulses' particles.
+    pub fn refuse_protons(&self, what: &str) -> PyResult<()> {
+        if self.protons {
+            return Err(PyValueError::new_err(format!(
+                "{what} does not take a schedule whose pulses carry a ProtonSource: protons \
+                 are not transported. A proton irradiation is run by Material.transmute or \
+                 yamc.transmute, from the proton flux each Pulse states"
+            )));
+        }
+        Ok(())
+    }
+
     /// Build the per-spectrum / per-step plan for `Material.transmute`.
     ///
     /// Each irradiation `Pulse` must carry a `NeutronSource` whose energy is a
-    /// `Histogram` (the spectrum); its `rate` is the total flux magnitude
-    /// [n/cm^2/s]. Distinct sources (by Python identity) become distinct
-    /// spectra, collapsed once each (and again at every later step's
-    /// starting composition when self-shielded). A `Cooldown` is a decay-only
-    /// step. A sourceless `Pulse` is rejected (irradiation needs a spectrum
-    /// source).
+    /// `Histogram` (the spectrum), or a `ProtonSource`; its `rate` is the
+    /// total flux magnitude [particles/cm^2/s]. Distinct sources (by Python
+    /// identity) become distinct spectra, collapsed once each (and again at
+    /// every later step's starting composition when self-shielded). A
+    /// `Cooldown` is a decay-only step. A sourceless `Pulse` is rejected
+    /// (irradiation needs a spectrum source).
     /// The source's position/direction are unused here (no transport runs).
-    pub fn transmute_plan(
-        &self,
-        py: Python<'_>,
-    ) -> PyResult<(
-        Vec<yani_transmute::MultigroupSpectrum>,
-        Vec<yani_transmute::TransmuteStep>,
-    )> {
+    pub fn transmute_plan(&self, py: Python<'_>) -> PyResult<TransmutePlan> {
         use yani_transmute::TransmuteStep;
         let core_steps = self.schedule.steps();
-        let mut spectra: Vec<yani_transmute::MultigroupSpectrum> = Vec::new();
+        let mut spectra: Vec<PlanSpectrum> = Vec::new();
         let mut distinct: Vec<(Py<PyAny>, Option<FluxErrorInput>)> = Vec::new();
         let mut steps: Vec<TransmuteStep> = Vec::with_capacity(self.sources.len());
 
@@ -1393,7 +1431,10 @@ impl PyPulseSchedule {
                     {
                         Some(j) => j,
                         None => {
-                            spectra.push(histogram_spectrum(src_b, sigma)?);
+                            spectra.push(match src_b.cast::<PyProtonSource>() {
+                                Ok(beam) => PlanSpectrum::Beam(beam.get().beam.clone()),
+                                Err(_) => PlanSpectrum::Given(histogram_spectrum(src_b, sigma)?),
+                            });
                             distinct.push((src.clone_ref(py), sigma.cloned()));
                             spectra.len() - 1
                         }
@@ -1407,8 +1448,8 @@ impl PyPulseSchedule {
                     if core_steps[i].is_pulse {
                         return Err(PyValueError::new_err(
                             "Material.transmute irradiation pulses must carry a NeutronSource \
-                             whose energy is a Histogram (the spectrum); use Cooldown for \
-                             decay-only steps",
+                             whose energy is a Histogram (the spectrum), or a ProtonSource; use \
+                             Cooldown for decay-only steps",
                         ));
                     }
                     steps.push(TransmuteStep {
@@ -1418,7 +1459,15 @@ impl PyPulseSchedule {
                 }
             }
         }
-        Ok((spectra, steps))
+        Ok(TransmutePlan {
+            projectile: if self.protons {
+                endf::PROTON
+            } else {
+                endf::NEUTRON
+            },
+            spectra,
+            steps,
+        })
     }
 
     /// True when a step gives a layout (a schedule that moves bodies, for
@@ -1512,6 +1561,84 @@ impl PyPulseSchedule {
             }
             Ok(vec![results.clone()])
         }
+    }
+}
+
+/// What `Material.transmute` runs from a schedule: the particle the pulses
+/// irradiate with, the distinct spectra they carry, and the timeline.
+pub struct TransmutePlan {
+    /// The particle every pulse irradiates with. A schedule of cooldowns
+    /// alone reads no reactions, and is a neutron's by default.
+    pub projectile: endf::Projectile,
+    /// Distinct spectra the steps reference.
+    spectra: Vec<PlanSpectrum>,
+    /// The timeline, each irradiation naming its spectrum and flux.
+    steps: Vec<yani_transmute::TransmuteStep>,
+}
+
+/// A spectrum of a plan: one that is the same in every material, or a proton
+/// beam, whose spectrum inside a thick target depends on what the target is
+/// made of.
+enum PlanSpectrum {
+    Given(yani_transmute::MultigroupSpectrum),
+    Beam(yani_transmute::ProtonBeam),
+}
+
+impl TransmutePlan {
+    /// Whether any step irradiates, which is whether reactions are read.
+    pub fn irradiates(&self) -> bool {
+        self.steps.iter().any(|step| step.irradiation.is_some())
+    }
+
+    /// The spectra and timeline `material` is solved with. A proton beam on
+    /// a thick target is slowed by the material's own stopping power, and
+    /// where it stops inside the target the flux averaged over the target is
+    /// below the beam's, which the step's rate carries.
+    pub fn case(
+        &self,
+        material: &yamc_materials::material::Material,
+    ) -> PyResult<(
+        Vec<yani_transmute::MultigroupSpectrum>,
+        Vec<yani_transmute::TransmuteStep>,
+    )> {
+        let mut factors = Vec::with_capacity(self.spectra.len());
+        let mut spectra = Vec::with_capacity(self.spectra.len());
+        for spectrum in &self.spectra {
+            match spectrum {
+                PlanSpectrum::Given(given) => {
+                    spectra.push(given.clone());
+                    factors.push(1.0);
+                }
+                PlanSpectrum::Beam(beam) => {
+                    let target = beam
+                        .spectrum_in(|| material.element_atom_densities())
+                        .map_err(|e| {
+                            let named = material
+                                .name
+                                .as_ref()
+                                .map(|name| format!(" '{name}'"))
+                                .unwrap_or_default();
+                            PyValueError::new_err(format!(
+                                "the proton beam's spectrum inside the material{named} \
+                                 could not be worked out: {e}"
+                            ))
+                        })?;
+                    spectra.push(target.spectrum);
+                    factors.push(target.flux_factor);
+                }
+            }
+        }
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| yani_transmute::TransmuteStep {
+                dt: step.dt,
+                irradiation: step
+                    .irradiation
+                    .map(|(index, rate)| (index, rate * factors[index])),
+            })
+            .collect();
+        Ok((spectra, steps))
     }
 }
 

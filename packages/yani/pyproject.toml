@@ -13,7 +13,9 @@ description = "Yet Another Nuclide Inventory: transmutation and activation calcu
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
-license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.html"]
+# LICENSE-GEANT4 covers the proton stopping power model, which is ported from
+# Geant4 (crates/yamc-materials/src/stopping_power.rs).
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "LICENSE-GEANT4", "THIRD-PARTY-LICENSES.html"]
 dependencies = []
 keywords = ["nuclear", "transmutation", "activation", "inventory", "fusion", "neutronics"]
 classifiers = [

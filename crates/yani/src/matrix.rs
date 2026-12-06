@@ -206,24 +206,35 @@ fn check_parts_cover_rates(
         n => format!("{n} nuclides ({listed}, ...)"),
     };
 
-    Err(if parts.reactions {
-        format!(
-            "the fission-yields subsection is not loaded, but {subject} in this \
+    let other_projectile = demanded
+        .iter()
+        .find(|(_, kind)| crate::reactions::projectile_of(kind) != Some(endf::NEUTRON));
+    Err(
+        if let (true, Some((name, kind))) = (parts.reactions, other_projectile) {
+            format!(
+                "{name} has a non-zero {kind} rate, and no fission yields are evaluated for \
+             that projectile, so its fission products would be lost while it still burns. \
+             The run is refused rather than answered without them"
+            )
+        } else if parts.reactions {
+            format!(
+                "the fission-yields subsection is not loaded, but {subject} in this \
              material {} a non-zero fission rate, so those fission products would \
              be lost while their parents still burn. Set \
              yamc.transmutation_fission_yields to a library keyword or a chain \
              directory",
-            if demanded.len() == 1 { "has" } else { "have" }
-        )
-    } else {
-        format!(
-            "the reactions subsection is not loaded, but {subject} in this material \
+                if demanded.len() == 1 { "has" } else { "have" }
+            )
+        } else {
+            format!(
+                "the reactions subsection is not loaded, but {subject} in this material \
              {} a non-zero reaction rate. Set yamc.transmutation_reactions to a \
              library keyword or a chain directory, or drive this material with no \
              reaction rates for a decay-only calculation",
-            if demanded.len() == 1 { "has" } else { "have" }
-        )
-    })
+                if demanded.len() == 1 { "has" } else { "have" }
+            )
+        },
+    )
 }
 
 /// Encodes the shared logic for both `build_matrix()` (dense) and

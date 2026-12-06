@@ -444,6 +444,8 @@ pub fn publishers_of(subsection: &str) -> String {
         "reactions" => "reactions",
         "fission_yields" => "fission yields",
         "branching" => "isomeric branching",
+        "proton_reactions" => "the reactions of an incident proton",
+        "proton_branching" => "the isomeric branching of proton reactions",
         other => other,
     };
     format!(
@@ -553,6 +555,9 @@ pub fn chain_only_error(keyword: &str, role: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataKind {
     Neutron,
+    /// An incident proton's cross sections (`proton/<name>.arrow/`), which a
+    /// transmutation reads and nothing transports with.
+    Proton,
     Photon,
     /// A thermal scattering table (`thermal/<name>.arrow/`), named for its
     /// material (`c_H_in_H2O`).
@@ -564,6 +569,7 @@ pub enum DataKind {
 fn data_role(kind: DataKind) -> &'static str {
     match kind {
         DataKind::Neutron => "the neutron cross-section library",
+        DataKind::Proton => "the proton cross-section library",
         DataKind::Photon => "the photon cross-section library",
         DataKind::Thermal => "the thermal scattering library",
     }
@@ -607,13 +613,15 @@ pub(crate) fn transmutation_sections(subsection: &str) -> &'static [(&'static st
             ("sources.arrow", false),
             ("provenance.json", false),
         ],
-        "reactions" => &[("reactions.arrow", true), ("provenance.json", false)],
+        "reactions" | "proton_reactions" => {
+            &[("reactions.arrow", true), ("provenance.json", false)]
+        }
         "fission_yields" => &[
             ("fission_yields.arrow", true),
             ("evaluated_yields.arrow", false),
             ("provenance.json", false),
         ],
-        "branching" => &[
+        "branching" | "proton_branching" => &[
             ("branching.arrow", true),
             ("branching_covariance.arrow", false),
             ("provenance.json", false),
@@ -906,6 +914,9 @@ pub(crate) fn sections_for(
         }
         DataKind::Neutron if scope.covariance => NEUTRON_SECTIONS_WITH_COVARIANCE,
         DataKind::Neutron => NEUTRON_SECTIONS,
+        // A proton folder is the cross sections a rate fold reads and nothing
+        // else, whatever the scope: there is no proton transport data.
+        DataKind::Proton => NEUTRON_XS_ONLY_SECTIONS,
         DataKind::Photon => PHOTON_SECTIONS,
         DataKind::Thermal => THERMAL_SECTIONS,
     };
@@ -1020,7 +1031,7 @@ pub(super) fn ranged(kind: DataKind, scope: &crate::load_scope::LoadScope) -> Ra
             .temperatures
             .as_ref()
             .map_or(Ranged::Whole, Ranged::Temperatures),
-        DataKind::Neutron if !scope.wants_transport_sections() => {
+        DataKind::Neutron | DataKind::Proton if !scope.wants_transport_sections() => {
             match (scope.mts.as_ref(), scope.temperatures.as_ref()) {
                 (Some(mts), Some(temperatures)) => Ranged::MtsAt { mts, temperatures },
                 (Some(mts), None) => Ranged::Mts(mts),

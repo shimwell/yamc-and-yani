@@ -2092,7 +2092,7 @@ pub(crate) fn per_group_list_rates(
             None => rules
                 .iter()
                 .map(|rule| {
-                    (rule.kind == crate::branching_rule::INELASTIC).then(|| {
+                    crate::branching_rule::is_inelastic(&rule.kind).then(|| {
                         let bound = Bound {
                             rule,
                             total: None,

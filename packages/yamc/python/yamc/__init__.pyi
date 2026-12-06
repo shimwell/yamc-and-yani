@@ -49,3 +49,10 @@ transmutation_branch_ratios: str | list[str] | None
 # What the data side prints: any of "progress", "eta", "summary",
 # "nuclear_data", "data_gaps"; reads back in that order.
 verbose: list[str]
+# A proton irradiation (a `Pulse` carrying a `ProtonSource`) reads these three
+# and never the neutron's: the same MT is a different reaction to each
+# projectile. `transmutation_proton_reactions` accepts `False` as
+# `transmutation_reactions` does.
+proton_cross_section_data: str | dict[str, str] | None
+transmutation_proton_reactions: str | typing.Literal[False] | None
+transmutation_proton_branch_ratios: str | list[str] | None
