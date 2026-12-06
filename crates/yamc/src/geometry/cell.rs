@@ -334,6 +334,19 @@ impl Cell {
     pub fn in_mesh_fill(&self) -> bool {
         self.fill_role.is_some()
     }
+
+    /// The cell's exact volume (cm³) where its region has a provable closed
+    /// form ([`Region::exact_volume`](crate::geo::Region::exact_volume)),
+    /// `None` otherwise. A cell in a mesh fill has none: a host's material
+    /// fills its region minus the mesh body, and an embedded cell is a mesh
+    /// volume, not its region.
+    pub fn exact_volume(&self) -> Option<f64> {
+        #[cfg(feature = "mesh")]
+        if self.in_mesh_fill() {
+            return None;
+        }
+        self.region.exact_volume()
+    }
 }
 
 /// `bx` grown by far more than the round-off in its coordinates (a box

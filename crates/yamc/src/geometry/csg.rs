@@ -359,6 +359,30 @@ impl Geometry {
             }
         }
 
+        // --- Exact volumes -----------------------------------------------------
+        // A cell with no volume given takes its exact one where its region
+        // has a proven closed form, and a material with no volume takes the
+        // total of its cells' once every cell holding it has one, so a
+        // transmutable material in such cells needs no volume calculation.
+        for cell in cells.iter_mut().filter(|c| c.volume.is_none()) {
+            cell.volume = cell.exact_volume();
+        }
+        for (slot, material) in materials.iter_mut().enumerate() {
+            if material.volume.is_some() {
+                continue;
+            }
+            let held: Option<Vec<f64>> = cells
+                .iter()
+                .filter(|c| c.material_idx == Some(slot as u32))
+                .map(|c| c.volume)
+                .collect();
+            if let Some(held) = held.filter(|v| !v.is_empty()) {
+                let mut m = (**material).clone();
+                m.volume = Some(held.iter().sum());
+                *material = Arc::new(m);
+            }
+        }
+
         // --- Build BVH over cell bounding boxes ---------------------------------
         let items: Vec<(u32, yamc_geo::BoundingBox)> = cells
             .iter()
@@ -601,6 +625,25 @@ impl Geometry {
             found
         }
     }
+    /// Every cell located by point search (not a mesh fill's embedded
+    /// cells) whose region holds `point`, into `out`: more than one where
+    /// cells overlap.
+    pub fn cells_containing(&self, point: (f64, f64, f64), out: &mut Vec<usize>) {
+        out.clear();
+        self.bvh.find([point.0, point.1, point.2], |idx| {
+            if self.cells[idx as usize].contains(point) {
+                out.push(idx as usize);
+            }
+            false
+        });
+    }
+
+    /// Whether point search finds cell `index` itself (a mesh fill's
+    /// embedded cells are found through their host).
+    pub fn in_bvh(&self, index: usize) -> bool {
+        !is_embedded_fill_cell(&self.cells[index])
+    }
+
     /// Compute the bounding box of the entire geometry (enclosing all cells' regions)
     pub fn bounding_box(&self) -> crate::geo::BoundingBox {
         let mut bbox_opt: Option<crate::geo::BoundingBox> = None;
