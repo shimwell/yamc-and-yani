@@ -1,13 +1,16 @@
-//! MT=5, `(n,anything)`: the products of the part of a reaction an
-//! evaluation does not split into reactions of its own.
+//! MT=5, `(n,anything)` or another projectile's `(p,anything)`: the products
+//! of the part of a reaction an evaluation does not split into reactions of
+//! its own.
 //!
 //! Where every other chain reaction names one residual, MT=5 is a total with
 //! several products, each with a multiplicity against incident energy, given
 //! in the evaluation's MF=6 MT=5. ENDF/B-VIII.1, JEFF-4.0 and FENDL-3.2d put
 //! reactions there well inside a fusion spectrum (Fe54's (n,np) and most of
 //! its (n,alpha), 0.54 b of MT=5 at 14 MeV); TENDL starts it at about 30 MeV.
-//! This module reads those products into `(n,X)` rows of
-//! `reactions/reactions.arrow`: one per residual nucleus and one per light
+//! JENDL-5's proton evaluations give almost every product there, over their
+//! whole range. This module reads those products into `(n,X)` rows of
+//! `reactions/reactions.arrow` (`(p,X)` for a proton evaluation, the
+//! projectile's [`endf::Projectile::anything`]): one per residual nucleus and one per light
 //! particle (H1, H2, H3, He3, He4), each carrying its multiplicity linearized
 //! exactly as the branching subsection linearizes its curves. Neutrons and
 //! photons are products too, but not inventory, and are read only to check
@@ -30,7 +33,7 @@
 //!
 //! * `not_conserving`: where the products, neutrons included and weighted by
 //!   multiplicity, do not give back the charge and mass number of the target
-//!   plus the projectile (the neutron), by more than
+//!   plus the projectile, by more than
 //!   [`CONSERVATION_TOLERANCE`] averaged over MT=5. ENDF/B-VIII.1's Cr50 to Cr54 are the large ones: their
 //!   V51 (Cr52) and similar "multiplicities" run to 1e9, a cross section in
 //!   barns divided by a vanishing MT=5. Every parent's worst imbalance is
@@ -119,7 +122,7 @@ pub struct Product {
 
 /// One evaluation's MT=5, read but not yet named against a decay library.
 ///
-/// What [`read`] takes from a neutron evaluation, so a converter streaming
+/// What [`read`] takes from a reaction evaluation, so a converter streaming
 /// the sublibrary holds this and not the evaluation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
@@ -127,9 +130,10 @@ pub struct Evaluation {
     pub parent: String,
     pub z: i64,
     pub a: i64,
-    /// The particle that induces the reaction. Only neutron evaluations are
-    /// read, but the balances below are of target plus projectile, so they
-    /// hold for any.
+    /// The particle that induces the reaction, which the evaluation's
+    /// sublibrary names ([`endf::Projectile::of`]). The balances below are of
+    /// target plus projectile, and the rows are its
+    /// [`endf::Projectile::anything`].
     pub projectile: endf::Projectile,
     /// MT=5's QI, the Q every other reaction row carries.
     pub q_value: f64,
@@ -233,7 +237,7 @@ pub fn read(material: &Material) -> Option<Evaluation> {
         parent,
         z,
         a,
-        projectile: endf::NEUTRON,
+        projectile: endf::Projectile::of(material),
         q_value: mf3.qi,
         sigma: mf3.sigma.clone(),
         products,
@@ -514,7 +518,7 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
             };
             rows.push(BranchingRow {
                 nuclide: parent.clone(),
-                reaction: ANYTHING.to_string(),
+                reaction: evaluation.projectile.anything.to_string(),
                 target,
                 quantity: "yield".to_string(),
                 energy: p.energy.clone(),

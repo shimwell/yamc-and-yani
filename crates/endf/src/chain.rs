@@ -30,6 +30,11 @@ pub struct Projectile {
     /// The chain's name for its MT=5, `(z,anything)`: the symbol and `X`.
     /// What such a row holds is described at [`ANYTHING`].
     pub anything: &'static str,
+    /// The name the isomeric branching gives its inelastic scattering, which
+    /// leaves the target's Z and A as they were and can leave it in an
+    /// isomeric state: `(n,n')`. It is not a transmutation reaction, so
+    /// [`reaction_particles`] does not read it.
+    pub inelastic: &'static str,
 }
 
 impl Projectile {
@@ -46,6 +51,25 @@ impl Projectile {
     pub fn of_nsub(nsub: i64) -> Option<Projectile> {
         PROJECTILES.into_iter().find(|p| p.nsub() == nsub)
     }
+
+    /// The projectile of an evaluation, from the sublibrary its MF=1 MT=451
+    /// names, and a neutron where it names none of [`PROJECTILES`]: a tape
+    /// with no header, or one cut down for a test that never had the field
+    /// set.
+    pub fn of(material: &Material) -> Projectile {
+        material
+            .nsub()
+            .and_then(Projectile::of_nsub)
+            .unwrap_or(NEUTRON)
+    }
+
+    /// The MT of this projectile's inelastic scattering, the sum over its
+    /// levels: 4 for a neutron and 103, a proton out, for a proton.
+    pub fn inelastic_mt(self) -> i32 {
+        let level = format!("({},level)", self.symbol);
+        self.reaction_mt(&level)
+            .unwrap_or_else(|| panic!("{level} names no MT"))
+    }
 }
 
 /// The neutron.
@@ -54,6 +78,7 @@ pub const NEUTRON: Projectile = Projectile {
     a: 1,
     z: 0,
     anything: "(n,X)",
+    inelastic: "(n,n')",
 };
 
 /// The proton.
@@ -62,6 +87,7 @@ pub const PROTON: Projectile = Projectile {
     a: 1,
     z: 1,
     anything: "(p,X)",
+    inelastic: "(p,p')",
 };
 
 /// The chain's name for a neutron's MT=5, `(n,anything)`: [`NEUTRON`]'s
@@ -237,6 +263,19 @@ pub fn transmutation_reactions(projectile: Projectile) -> &'static [ReactionInfo
     &tables[index]
 }
 
+/// The chain's name for `projectile`'s fission: `"fission"` for a neutron,
+/// as every published chain spells it, and the projectile's own for any
+/// other (`"(p,fission)"`), so the two cannot be taken for each other where a
+/// run holds both. The products are the fission yields' to give, and no
+/// library read here has a proton's.
+pub fn fission_kind(projectile: Projectile) -> String {
+    if projectile == NEUTRON {
+        "fission".to_string()
+    } else {
+        format!("({},fission)", projectile.symbol)
+    }
+}
+
 /// The neutron reactions a chain includes unless told otherwise. Fission is
 /// always included where the evaluation has it.
 pub const DEFAULT_REACTIONS: [&str; 6] =
@@ -340,7 +379,7 @@ pub struct DecayPath {
 /// One reaction path out of a nuclide: what a projectile turns it into.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReactionPath {
-    /// The reaction's name, or `"fission"`.
+    /// The reaction's name, or the projectile's [`fission_kind`].
     pub kind: String,
     /// The nuclide left behind. `None` for fission, which has no single one.
     pub target: Option<String>,
@@ -564,13 +603,9 @@ pub fn collect_q_values(material: &Material, into: &mut QValues) {
 /// (MT=601-649 for a proton) may carry flags too, and there LR=33 would be
 /// `(p,pt)`, MT=116: those are not read.
 ///
-/// The projectile is the one the evaluation's sublibrary names, and a neutron
-/// where it names none.
+/// The projectile is the evaluation's ([`Projectile::of`]).
 pub fn breakup_levels(material: &Material) -> BTreeMap<i32, Vec<i32>> {
-    let projectile = material
-        .nsub()
-        .and_then(Projectile::of_nsub)
-        .unwrap_or(NEUTRON);
+    let projectile = Projectile::of(material);
     let first = if projectile == NEUTRON { 51 } else { 50 };
     let mut out: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
     for mt in first..=91 {
@@ -720,13 +755,16 @@ impl Chain {
     }
 
     /// Build a chain from decay and fission product yield evaluations, and the
-    /// Q values of the neutron set.
+    /// Q values of one projectile's reaction evaluations.
     ///
-    /// `reactions` names the transmutation reactions to follow; pass
-    /// [`DEFAULT_REACTIONS`] for the usual set. Fission is always followed
-    /// where an evaluation has it.
+    /// `projectile` is the one whose evaluations `q_values` was collected
+    /// from, and `reactions` names its transmutation reactions to follow; pass
+    /// [`DEFAULT_REACTIONS`] for a neutron's usual set. A name that is another
+    /// projectile's is not followed: its MTs mean other reactions in this
+    /// map. Fission is always followed where an evaluation has it, under the
+    /// projectile's [`fission_kind`].
     ///
-    /// The neutron half arrives as [`QValues`] rather than as [`Material`]s
+    /// The reactions half arrives as [`QValues`] rather than as [`Material`]s
     /// because that is all of it this reads, and because a whole neutron
     /// sublibrary held in memory does not fit on an ordinary machine. Build the
     /// map with [`q_values`] from a slice, or with [`collect_q_values`] one
@@ -735,6 +773,7 @@ impl Chain {
         decay: &[Material],
         fpy: &[Material],
         q_values: &QValues,
+        projectile: Projectile,
         reactions: &[&str],
     ) -> Result<Chain> {
         let mut decay_data: BTreeMap<String, Decay> = BTreeMap::new();
@@ -829,6 +868,9 @@ impl Chain {
                     let Some(info) = reaction_info(name) else {
                         continue;
                     };
+                    if info.particles().projectile != projectile {
+                        continue;
+                    }
                     if !info.mts.iter().any(|mt| available.contains_key(mt)) {
                         continue;
                     }
@@ -860,7 +902,7 @@ impl Chain {
 
                 if FISSION_MTS.iter().any(|mt| available.contains_key(mt)) {
                     nuclide.reactions.push(ReactionPath {
-                        kind: "fission".to_string(),
+                        kind: fission_kind(projectile),
                         target: None,
                         q_value: available.get(&18).copied().unwrap_or(0.0),
                         branching_ratio: 1.0,
@@ -1032,7 +1074,7 @@ mod tests {
         assert_eq!(q["Li7"][&33], -2467000.0);
         assert!(!q["Li7"].contains_key(&39));
 
-        let chain = Chain::from_endf(&[], &[], &q, &["(n,nt)", "(n,gamma)"]).unwrap();
+        let chain = Chain::from_endf(&[], &[], &q, NEUTRON, &["(n,nt)", "(n,gamma)"]).unwrap();
         let li7 = chain.get("Li7").unwrap();
         let nt = li7.reactions.iter().find(|r| r.kind == "(n,nt)").unwrap();
         assert_eq!(nt.target.as_deref(), Some("He4"));
@@ -1063,7 +1105,7 @@ mod tests {
 
         // The reaction is the proton's, so the residual is: Li7 takes a
         // proton and loses a neutron and a triton.
-        let chain = Chain::from_endf(&[], &[], &q, &["(p,nt)", "(n,nt)"]).unwrap();
+        let chain = Chain::from_endf(&[], &[], &q, PROTON, &["(p,nt)", "(n,nt)"]).unwrap();
         let li7 = chain.get("Li7").unwrap();
         let nt = li7.reactions.iter().find(|r| r.kind == "(p,nt)").unwrap();
         assert_eq!(nt.target.as_deref(), Some("Li4"));
@@ -1139,6 +1181,21 @@ mod tests {
     }
 
     #[test]
+    fn inelastic_scattering_is_the_projectile_out_again() {
+        assert_eq!(NEUTRON.inelastic_mt(), 4);
+        assert_eq!(PROTON.inelastic_mt(), 103);
+        for projectile in PROJECTILES {
+            let s = projectile.symbol;
+            assert_eq!(projectile.inelastic, format!("({s},{s}')"));
+            assert!(reaction_particles(projectile.inelastic).is_none());
+            // No transmutation reaction is filed under its MT.
+            assert!(transmutation_reactions(projectile)
+                .iter()
+                .all(|r| !r.mts.contains(&projectile.inelastic_mt())));
+        }
+    }
+
+    #[test]
     fn a_projectile_is_known_by_its_sublibrary() {
         assert_eq!(NEUTRON.nsub(), 10);
         assert_eq!(PROTON.nsub(), 10010);
@@ -1194,6 +1251,37 @@ mod tests {
         let neutron = transmutation_reactions(NEUTRON);
         assert!(neutron.iter().all(|r| !r.mts.contains(&4)));
         assert_eq!(neutron.len(), proton.len());
+    }
+
+    /// A proton evaluation's fission is the proton's, and a neutron's name
+    /// asked of a proton's Q values is not followed: MT=103 is `(n,p)` to a
+    /// neutron and the inelastic scattering of a proton.
+    #[test]
+    fn a_chain_follows_its_own_projectiles_reactions() {
+        let q = QValues::from([(
+            "U238".to_string(),
+            BTreeMap::from([(4, -1.0e6), (18, 1.9e8), (103, 0.0)]),
+        )]);
+        let chain = Chain::from_endf(&[], &[], &q, PROTON, &["(p,n)", "(n,p)"]).unwrap();
+        let kinds: Vec<(&str, Option<&str>)> = chain
+            .get("U238")
+            .unwrap()
+            .reactions
+            .iter()
+            .map(|r| (r.kind.as_str(), r.target.as_deref()))
+            .collect();
+        assert_eq!(kinds, [("(p,n)", Some("Np238")), ("(p,fission)", None)]);
+
+        // The same map read as a neutron's is another set of reactions.
+        let chain = Chain::from_endf(&[], &[], &q, NEUTRON, &["(p,n)", "(n,p)"]).unwrap();
+        let kinds: Vec<(&str, Option<&str>)> = chain
+            .get("U238")
+            .unwrap()
+            .reactions
+            .iter()
+            .map(|r| (r.kind.as_str(), r.target.as_deref()))
+            .collect();
+        assert_eq!(kinds, [("(n,p)", Some("Pa238")), ("fission", None)]);
     }
 
     /// Each projectile's names open with its own symbol, so a name belongs to

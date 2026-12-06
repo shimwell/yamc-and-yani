@@ -149,7 +149,14 @@ fn a_chain_can_be_built_from_materials() {
         .collect();
     let neutron = vec![Material::from_str(&read_text("n-049_In-115_trimmed.endf.xz")).unwrap()];
 
-    let chain = Chain::from_endf(&decay, &[], &q_values(&neutron), &["(n,gamma)"]).unwrap();
+    let chain = Chain::from_endf(
+        &decay,
+        &[],
+        &q_values(&neutron),
+        endf::NEUTRON,
+        &["(n,gamma)"],
+    )
+    .unwrap();
     assert!(!chain.nuclides.is_empty());
 }
 
@@ -158,7 +165,7 @@ fn a_chain_can_be_built_from_materials() {
 #[test]
 fn placeholder_decay_energies_are_labelled_and_fillable() {
     let decay = vec![Material::from_str(&read_text("dec-050_Sn_111.endf.xz")).unwrap()];
-    let mut chain = Chain::from_endf(&decay, &[], &QValues::new(), &[]).unwrap();
+    let mut chain = Chain::from_endf(&decay, &[], &QValues::new(), endf::NEUTRON, &[]).unwrap();
     let sn111 = chain.get("Sn111").unwrap();
     assert_eq!(
         sn111.decay_energy_source.as_deref(),
@@ -208,7 +215,7 @@ fn placeholder_decay_energies_are_labelled_and_fillable() {
         }
     );
     let evaluated = vec![Material::from_str(&read_text("dec-049_In_116m1.endf.xz")).unwrap()];
-    let chain = Chain::from_endf(&evaluated, &[], &QValues::new(), &[]).unwrap();
+    let chain = Chain::from_endf(&evaluated, &[], &QValues::new(), endf::NEUTRON, &[]).unwrap();
     assert_eq!(
         chain
             .get("In116_m1")
@@ -245,7 +252,7 @@ fn a_chain_keeps_the_yield_evaluation_it_was_built_from() {
     let mut q = QValues::new();
     q.entry("U235".to_string()).or_default().insert(18, 1.9e8);
 
-    let chain = Chain::from_endf(&decay, &fpy, &q, &[]).unwrap();
+    let chain = Chain::from_endf(&decay, &fpy, &q, endf::NEUTRON, &[]).unwrap();
     let u235 = chain.get("U235").unwrap();
     let tape = FissionProductYields::from_material(&fpy[0]).unwrap();
     assert_eq!(u235.yield_evaluation.as_ref(), Some(&tape));

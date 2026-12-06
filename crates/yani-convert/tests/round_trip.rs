@@ -79,15 +79,26 @@ fn convert(name: &str) -> Converted {
     let neutron = materials(NEUTRON);
 
     let q_values = endf::chain::q_values(&neutron);
-    let chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
-        .expect("chain builds from the fixtures");
+    let chain = Chain::from_endf(
+        &decay,
+        &fpy,
+        &q_values,
+        endf::NEUTRON,
+        &endf::chain::DEFAULT_REACTIONS,
+    )
+    .expect("chain builds from the fixtures");
     let sources = yani_convert::decay_sources(&decay).expect("decay sources read");
 
     let dir = std::env::temp_dir().join(format!("yani-convert-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     yani_convert::write_decay(&chain, &sources, &dir.join("decay")).expect("decay written");
-    yani_convert::write_reactions(&chain, &Default::default(), &dir.join("reactions"))
-        .expect("reactions written");
+    yani_convert::write_reactions(
+        &chain,
+        endf::NEUTRON,
+        &Default::default(),
+        &dir.join("reactions"),
+    )
+    .expect("reactions written");
     yani_convert::write_fission_yields(&chain, &dir.join("fission_yields"))
         .expect("fission yields written");
 
@@ -554,6 +565,7 @@ fn convert_transmutation_writes_a_complete_directory() {
             decay: &decay,
             fpy: &fpy,
             q_values: &q_values,
+            projectile: endf::NEUTRON,
             decay_fill: &[],
             decay_fill_library: "",
             anything: &Default::default(),
@@ -641,6 +653,7 @@ fn convert_transmutation_writes_a_complete_directory() {
             decay: &decay,
             fpy: &fpy,
             q_values: &q_values,
+            projectile: endf::NEUTRON,
             decay_fill: &[],
             decay_fill_library: "",
             anything: &Default::default(),
@@ -1033,6 +1046,7 @@ fn streaming_the_neutron_files_writes_the_same_tree_as_holding_them() {
             decay: &decay,
             fpy: &fpy,
             q_values: &q_values,
+            projectile: endf::NEUTRON,
             decay_fill: &[],
             decay_fill_library: "",
             anything: &Default::default(),
@@ -1154,8 +1168,14 @@ fn fission_yield_evaluations_are_written_verbatim() {
         .entry("U235".to_string())
         .or_default()
         .insert(18, 1.9e8);
-    let mut chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
-        .expect("chain builds");
+    let mut chain = Chain::from_endf(
+        &decay,
+        &fpy,
+        &q_values,
+        endf::NEUTRON,
+        &endf::chain::DEFAULT_REACTIONS,
+    )
+    .expect("chain builds");
     let mut tape = endf::FissionProductYields::from_material(&fpy[0]).expect("yields parse");
 
     // Real tapes state DY = 0.0 for many products (about one in eight on
@@ -1375,8 +1395,14 @@ fn cumulative_yields_without_independent_ones_are_refused() {
         .entry("U235".to_string())
         .or_default()
         .insert(18, 1.9e8);
-    let mut chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
-        .expect("chain builds");
+    let mut chain = Chain::from_endf(
+        &decay,
+        &fpy,
+        &q_values,
+        endf::NEUTRON,
+        &endf::chain::DEFAULT_REACTIONS,
+    )
+    .expect("chain builds");
 
     // What a tape with no MT=454 section gives: no nominal yields, and an
     // evaluation that holds only the cumulative ones.

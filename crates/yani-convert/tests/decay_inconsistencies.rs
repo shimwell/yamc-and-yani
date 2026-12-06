@@ -37,6 +37,7 @@ fn inconsistent_records_are_listed_by_kind() {
             decay: &decay,
             fpy: &[],
             q_values: &endf::chain::QValues::new(),
+            projectile: endf::NEUTRON,
             decay_fill: &[],
             decay_fill_library: "",
             anything: &Default::default(),

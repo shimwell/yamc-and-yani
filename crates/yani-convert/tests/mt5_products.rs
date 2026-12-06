@@ -234,7 +234,8 @@ fn the_rows_reach_yanis_reader() {
     };
     let dir = std::env::temp_dir().join(format!("yani-convert-mt5-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    yani_convert::write_reactions(&chain, &named.rows, &dir.join("reactions")).expect("written");
+    yani_convert::write_reactions(&chain, endf::NEUTRON, &named.rows, &dir.join("reactions"))
+        .expect("written");
     // The reader needs a decay index; one nuclide is enough to make a chain.
     let decay_dir = dir.join("decay");
     std::fs::create_dir_all(&decay_dir).unwrap();
