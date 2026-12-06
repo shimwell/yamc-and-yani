@@ -59,7 +59,7 @@ model = yamc.Model(
 )
 ```
 
-For D1S shutdown dose rate calculations, enable decay photon production. A D1S
+For N1S shutdown dose rate calculations, enable decay photon production. A N1S
 run reads both cross-section settings, set above, and also the decay data and
 the reactions network, which have no default
 (see [Transmutation data](nuclear_data.md#transmutation-data)):
@@ -149,7 +149,7 @@ Notes:
 - Judge the benefit by the per-tally FOM printed at the end of the run rather than by the particles/s line. Histories no longer end at capture, so raw throughput often drops (in strongly absorbing media roulette can instead shorten histories and raise it), while the error bars shrink faster than the throughput changes. On absorption-dominated problems a FOM gain of roughly 2x is typical, which means the same error bars in about half the CPU time.
 - Most effective on absorption-dominated problems and deep tallies; for leakage-dominated problems it changes little.
 - At most one ``SurvivalBiasing`` entry is allowed in the list (duplicates are rejected). ``model.variance_reduction`` returns copies: configure technique objects and assign a whole list rather than mutating entries in place.
-- Composes with everything weight-aware: tallies, secondary-photon production, D1S decay photons, and transmutation reaction rates all score with the particle weight (photons inherit the parent neutron's pre-discount weight). ``compute='gpu'`` refuses ``variance_reduction`` (the kernel runs analog transport) rather than silently ignoring it.
+- Composes with everything weight-aware: tallies, secondary-photon production, N1S decay photons, and transmutation reaction rates all score with the particle weight (photons inherit the parent neutron's pre-discount weight). ``compute='gpu'`` refuses ``variance_reduction`` (the kernel runs analog transport) rather than silently ignoring it.
 
 ### Weight windows
 

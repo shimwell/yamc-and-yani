@@ -1,4 +1,4 @@
-//! Shutdown dose rate over a machine that changes along its schedule (D1S).
+//! Shutdown dose rate over a machine that changes along its schedule (N1S).
 //!
 //! The machine is one model. Its geometry may hold bodies
 //! ([`crate::geometry::body`]), and each step of the schedule puts it in a
@@ -9,7 +9,7 @@
 //! The calculation is one transport run. A history is one source neutron per
 //! *irradiation stage* (a distinct pair of configuration and source among the
 //! pulses), each transported in its stage's configuration with decay photons
-//! on (D1S). A decay photon is not transported where it is made. For every
+//! on (N1S). A decay photon is not transported where it is made. For every
 //! *observation view* (a configuration some step is observed in), its emitter
 //! is carried to where it decays in that configuration ([`decay_site`]) and a
 //! copy of the photon is transported from there, in that configuration. Each
@@ -28,7 +28,7 @@
 //! between parents, irradiation stages and views. Nothing is stored between
 //! irradiation and observation, so memory does not grow with the run.
 //!
-//! For a machine that never changes this is the single-model D1S estimator:
+//! For a machine that never changes this is the single-model N1S estimator:
 //! `use_decay_photons` with a `parent_nuclides` tally, time-corrected, has
 //! the same expectation and the same standard error. Every copy of one decay
 //! photon draws from the same random-number streams (its collisions from the
@@ -36,7 +36,7 @@
 //! several views see common random numbers, and the difference between two
 //! configurations is estimated with less noise than independent runs give.
 //!
-//! What scores is what a `parent_nuclides` tally of single-model D1S scores:
+//! What scores is what a `parent_nuclides` tally of single-model N1S scores:
 //! the decay photons and the copies they bank of themselves (weight-window
 //! splits). The photons a decay photon makes (fluorescence, annihilation,
 //! bremsstrahlung) carry no parent there, so they are not transported here,
@@ -331,7 +331,7 @@ impl DosePlan {
     }
 
     /// Everything the transport loop needs. The parents are the decay-photon
-    /// tags the run's D1S data `decay_data` (indexed by nuclide id) can stamp
+    /// tags the run's N1S data `decay_data` (indexed by nuclide id) can stamp
     /// on a photon, as `registry` interned them.
     pub(crate) fn setup<'a>(
         &'a self,
@@ -612,7 +612,7 @@ pub(crate) fn check_inputs(
     Ok(())
 }
 
-/// Simulate the shutdown dose rate over `steps` by D1S, the machine being
+/// Simulate the shutdown dose rate over `steps` by N1S, the machine being
 /// `model` put in `configurations` and irradiated by `sources` (or its own).
 ///
 /// One transport run: `settings.total_particles` histories (each one source

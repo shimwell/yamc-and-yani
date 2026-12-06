@@ -2,7 +2,7 @@
 //!
 //! A material with no temperature runs at the default, 294 K, so loading every
 //! temperature the library carries (six for ENDF/B-VIII.1) cost about 800 MB
-//! on three ordinary materials, and 2.7 GB with D1S, for data nothing read.
+//! on three ordinary materials, and 2.7 GB with N1S, for data nothing read.
 //!
 //! In its own test binary because it sets the process-global data
 //! configuration. Needs the multi-temperature Fe56 fixture, so it self-skips

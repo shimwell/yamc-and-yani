@@ -65,17 +65,17 @@ def _dose(steps, model=None, **kwargs):
     )["dose"]
 
 
-def _d1s(steps, model):
-    """The same problem the established way: one coupled D1S run, time-corrected."""
+def _n1s(steps, model):
+    """The same problem the established way: one coupled N1S run, time-corrected."""
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon",
                        parent_nuclides=model.radionuclides())
-    d1s = yamc.Model(geometry=model.geometry, tallies=[tally], source=_source(),
+    n1s = yamc.Model(geometry=model.geometry, tallies=[tally], source=_source(),
                      transport_secondary_photons=True, use_decay_photons=True, verbose=[])
-    result = d1s.simulate_transport(total_particles=PARTICLES, seed=3)[tally]
+    result = n1s.simulate_transport(total_particles=PARTICLES, seed=3)[tally]
     return yamc.PulseSchedule(steps).time_correct_tally(result)
 
 
-# --- one machine throughout: the coupled D1S estimate ---------------------------
+# --- one machine throughout: the coupled N1S estimate ---------------------------
 
 def test_an_unchanged_machine_matches_time_correct_tally():
     model = _model()
@@ -85,7 +85,7 @@ def test_an_unchanged_machine_matches_time_correct_tally():
         yamc.Cooldown(duration=(1, "d")),
     ]
     dose = _dose(steps, model)
-    ref = _d1s(steps, model)
+    ref = _n1s(steps, model)
 
     one_run, single = _total(dose), np.array(ref.mean).sum(axis=1)
     sigma = np.hypot(np.array(dose.std_dev).sum(axis=1), np.array(ref.std_dev).sum(axis=1))
@@ -101,14 +101,14 @@ def test_an_unchanged_machine_matches_time_correct_tally():
     np.testing.assert_allclose(model_source.mean, dose.mean, rtol=1e-12)
 
 
-def test_an_unchanged_machine_has_the_single_model_d1s_error():
-    # The estimator is the coupled D1S one, so its standard error is too (the
+def test_an_unchanged_machine_has_the_single_model_n1s_error():
+    # The estimator is the coupled N1S one, so its standard error is too (the
     # neutron transport's noise included).
     model = _model()
     steps = [yamc.Pulse(source=_source(), rate=1e12, duration=(1, "h")),
              yamc.Cooldown(duration=(1, "h"))]
     one_run = np.array(_dose(steps, model).std_dev)[:, 0]
-    single = np.array(_d1s(steps, model).std_dev)[:, 0]
+    single = np.array(_n1s(steps, model).std_dev)[:, 0]
     assert np.all(one_run > 0)
     assert np.all((one_run / single > 0.75) & (one_run / single < 1.33)), (one_run, single)
 
@@ -321,7 +321,7 @@ def test_a_mesh_dose_converts_per_volume():
 
 # --- stop conditions ------------------------------------------------------------
 
-@pytest.mark.parametrize("method", ["d1s", "r2s"])
+@pytest.mark.parametrize("method", ["n1s", "r2s"])
 def test_max_runtime_alone_stops_the_whole_calculation(method):
     schedule = yamc.PulseSchedule([
         yamc.Pulse(rate=1e12, duration=(1, "h")),

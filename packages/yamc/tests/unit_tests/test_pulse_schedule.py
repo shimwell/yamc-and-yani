@@ -249,7 +249,7 @@ def test_simulate_transmutation_rejects_multiple_distinct_sources():
 
 # --- nuclear-data uncertainty on the time correction --------------------------
 #
-# The numbers are pinned in Rust (yani-transmute/tests/d1s_uncertainty.rs).
+# The numbers are pinned in Rust (yani-transmute/tests/n1s_uncertainty.rs).
 # Here: the switch, the shapes, and the quadrature.
 
 def test_no_data_uncertainty_unless_asked(dp_result):
@@ -288,7 +288,7 @@ def test_the_time_correction_carries_the_half_life_uncertainty(dp_result):
     for miss in info["unconverged"]:
         assert miss["output"] == "time_correction_factor"
         assert miss["relative_standard_error"] > 0.05
-    # A TCF depends on decay branching too, and D1S does not draw it. With
+    # A TCF depends on decay branching too, and N1S does not draw it. With
     # the photon source off its data are held too.
     assert info["not_perturbed"] == [
         "decay branching ratio",

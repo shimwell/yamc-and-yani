@@ -135,7 +135,7 @@ enum Mode {
     Everything,
     Photons,
     WoodcockPhotons,
-    D1s,
+    N1s,
 }
 
 /// Concentric spheres: per shell its outer radius and material (`None`
@@ -265,7 +265,7 @@ fn setups(photons: bool) -> Vec<Setup> {
                 (1, vec!["flux", "(n,p)"], ParticleType::Neutron),
                 (1, vec!["flux", "heating"], ParticleType::Photon),
             ],
-            modes: vec![Mode::Photons, Mode::WoodcockPhotons, Mode::D1s],
+            modes: vec![Mode::Photons, Mode::WoodcockPhotons, Mode::N1s],
         });
     }
     out
@@ -440,8 +440,8 @@ fn run(
             )));
     }
     model.transport_secondary_photons =
-        matches!(mode, Mode::Photons | Mode::WoodcockPhotons | Mode::D1s);
-    model.use_decay_photons = mode == Mode::D1s;
+        matches!(mode, Mode::Photons | Mode::WoodcockPhotons | Mode::N1s);
+    model.use_decay_photons = mode == Mode::N1s;
     model
         .simulate_transport(&TransportSettings {
             total_particles: Some(particles),

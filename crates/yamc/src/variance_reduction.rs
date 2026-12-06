@@ -137,7 +137,7 @@ pub(crate) const DEGVR_N_MIN: f64 = 5.0;
 pub const DEGVR_RELATIVE_ERROR: f64 = 0.1;
 
 /// Fallback representative photon energy (eV) for the DeGVR auto-N ray-trace
-/// when the photons are produced by neutrons (coupled secondary photons or D1S
+/// when the photons are produced by neutrons (coupled secondary photons or N1S
 /// decay photons) rather than emitted by a photon source: the auto ray-trace
 /// integrates the photon attenuation at this energy, not at the driving neutron
 /// energy (14 MeV attenuation is nothing like ~MeV-gamma attenuation). 1 MeV is
@@ -941,7 +941,7 @@ impl WeightWindowBounds {
 /// the windows from a *single* coupled pair of reduced-density passes: the
 /// fiducial pass tallies one flux mesh per particle, and the asymptotic pass
 /// applies every fiducial window at once. This is how a coupled neutron ->
-/// secondary-photon (or D1S decay-photon) problem gets a neutron window and a
+/// secondary-photon (or N1S decay-photon) problem gets a neutron window and a
 /// photon window from one generation, ready to apply together in production.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeightWindowGeneratorDeGVR {

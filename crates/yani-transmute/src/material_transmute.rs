@@ -7153,7 +7153,7 @@ mod tests {
     }
 
     /// A half-life-only `ChainEdits` makes exactly the chain the pre-edit
-    /// replica path built with `with_half_lives` (still D1S's), so moving the
+    /// replica path built with `with_half_lives` (still N1S's), so moving the
     /// half-life draw onto the shared edit path changes no replica.
     #[test]
     fn half_life_only_edits_match_with_half_lives() {

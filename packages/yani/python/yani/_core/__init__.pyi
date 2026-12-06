@@ -407,7 +407,7 @@ class DataUncertainty:
       (between the lines' dRI, between a normalisation and its lines, between
       gamma and x-ray spectra), so each output is evaluated at both ends:
       ``Estimate.std_dev`` takes them independent and
-      ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+      ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
       (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
     - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
       from the DY the evaluation states on each, drawn on the tape's own
@@ -3379,7 +3379,7 @@ class TransmutationChain:
     @property
     def photon_sources(self) -> typing.Any:
         r"""
-        Decay photon sources of each nuclide that has them (D1S data).
+        Decay photon sources of each nuclide that has them (N1S data).
         
         A source is lines or a continuum, and the two are in different units,
         so each one says which it is. Each ENDF spectrum is its own source, so
@@ -6132,7 +6132,7 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     r"""
     Set the reaction-topology source.
     
-    Pass a library keyword or a path to choose one. An irradiation, a D1S
+    Pass a library keyword or a path to choose one. An irradiation, a N1S
     decay-photon run, ``Model.radionuclides`` and
     ``PulseSchedule.time_correct_tally`` read it, and there is no default
     library, so one with it unset is refused before any work, naming the

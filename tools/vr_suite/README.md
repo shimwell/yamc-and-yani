@@ -78,7 +78,7 @@ The PNNL compendium's 316, which the suite used before, has nickel but no
 cobalt: behind 40 cm of it, after a year's irradiation, Co60 (from Ni60(n,p))
 gave under 1% of the dose a day after shutdown.
 
-Two cases are shutdown doses (D1S): the source's neutrons activate the
+Two cases are shutdown doses (N1S): the source's neutrons activate the
 shield, and the detector scores the photon dose (ICRP-116, AP) of its decay
 photons, binned by emitter. Each run's figure is that dose time-corrected for
 two years at 1e14 n/s and the case's cooling time; runs also record it after

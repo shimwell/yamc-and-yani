@@ -865,7 +865,7 @@ class DataUncertainty:
       (between the lines' dRI, between a normalisation and its lines, between
       gamma and x-ray spectra), so each output is evaluated at both ends:
       ``Estimate.std_dev`` takes them independent and
-      ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+      ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
       (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
     - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
       from the DY the evaluation states on each, drawn on the tape's own
@@ -3321,7 +3321,7 @@ class Model:
         transport_secondary_photons: Transport secondary photons produced by
             neutron interactions, i.e. coupled neutron->photon (default: False).
             A PhotonSource transports photons regardless of this flag.
-        use_decay_photons: Enable D1S decay photon mode (default: False). It
+        use_decay_photons: Enable N1S decay photon mode (default: False). It
             reads ``yamc.transmutation_decay_data`` and
             ``yamc.transmutation_reactions``, which have no default: a run with
             either unset raises ``ValueError`` before any data is loaded.
@@ -3375,7 +3375,7 @@ class Model:
               model has no voids.
     
             All three support neutrons and photons (photon sources, coupled
-            neutron->photon production, and D1S decay photons) and give the
+            neutron->photon production, and N1S decay photons) and give the
             same answer within statistics. CPU only: the GPU kernels always
             surface-track, so ``compute='gpu'`` with ``"hybrid"`` or
             ``"woodcock"`` prints a one-line notice to stderr (at every
@@ -3434,7 +3434,7 @@ class Model:
     @property
     def use_decay_photons(self) -> builtins.bool:
         r"""
-        Whether D1S decay photon mode is enabled.
+        Whether N1S decay photon mode is enabled.
         """
     @property
     def gpu_fission_bank(self) -> builtins.bool:
@@ -3689,7 +3689,7 @@ class Model:
         
         For every nuclide in the model's materials, looks up its chain reactions
         and collects the photon-emitting nuclides they make, directly or through
-        decay. Pass the result to ``Tally(parent_nuclides=...)`` for a D1S
+        decay. Pass the result to ``Tally(parent_nuclides=...)`` for a N1S
         decay-photon tally.
         
         An emitter a reaction makes directly is named as itself (``"Co60"``); one
@@ -6089,7 +6089,7 @@ class Tally:
     @property
     def parent_nuclides(self) -> typing.Optional[builtins.list[builtins.str]]:
         r"""
-        Parent nuclide names for D1S binning, or None.
+        Parent nuclide names for N1S binning, or None.
         """
     @property
     def energy_bins(self) -> typing.Optional[builtins.list[builtins.float]]:
@@ -6302,7 +6302,7 @@ class Tally:
             particle (str, optional): "neutron" or "photon". With
                 ``dose_coefficients`` it defaults to their particle, and naming
                 the other one raises ``ValueError``.
-            parent_nuclides (list[str], optional): Nuclides for D1S parent binning
+            parent_nuclides (list[str], optional): Nuclides for N1S parent binning
             covariance (bool): Also accumulate the covariance of the bin means,
                 history by history, read back as :attr:`covariance`. Off by
                 default. A per-bin ``standard_deviation`` treats the bins as
@@ -6950,7 +6950,7 @@ class TransmutationChain:
     @property
     def photon_sources(self) -> typing.Any:
         r"""
-        Decay photon sources of each nuclide that has them (D1S data).
+        Decay photon sources of each nuclide that has them (N1S data).
         
         A source is lines or a continuum, and the two are in different units,
         so each one says which it is. Each ENDF spectrum is its own source, so
@@ -9455,7 +9455,7 @@ class WeightWindowGeneratorDeGVR:
             to the window bins the scoring track and its ancestors entered (a
             photon's ancestors being the neutrons that made it), each score
             weighted by the inverse of its bin's mean, so every bin of every
-            tally counts for the same relative error (a D1S tally's emitters
+            tally counts for the same relative error (a N1S tally's emitters
             in one bin count as one, weighted by their summed mean, as parts
             of one dose). A model without tallies
             gets windows for the flux in every voxel of the mesh instead. Each
@@ -10962,7 +10962,7 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     r"""
     Set the reaction-topology source.
     
-    Pass a library keyword or a path to choose one. An irradiation, a D1S
+    Pass a library keyword or a path to choose one. An irradiation, a N1S
     decay-photon run, ``Model.radionuclides`` and
     ``PulseSchedule.time_correct_tally`` read it, and there is no default
     library, so one with it unset is refused before any work, naming the
@@ -10974,7 +10974,7 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     rather than being solved as though the reaction produced nothing.
     """
 
-def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'd1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None) -> builtins.dict[builtins.str, DoseResult]:
+def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None) -> builtins.dict[builtins.str, DoseResult]:
     r"""
     Simulate the shutdown dose rate of a machine over its irradiation and
     cooling schedule, in one transport run.
@@ -10987,7 +10987,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     has none. Every step is observed at its end.
     
     Each history transports one source neutron per irradiation (a distinct
-    layout and source among the pulses) with decay photons (D1S). Every decay
+    layout and source among the pulses) with decay photons (N1S). Every decay
     photon is then carried, with its emitter, to where that emitter is in each
     layout the schedule is observed in (moved with its body, or nowhere for a
     body taken out) and transported there. The history's dose at the end of
@@ -10999,7 +10999,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
     those per-history doses, so it covers the neutron and the photon transport
     and the correlation between radionuclides, irradiations and layouts that
     one history carries. For a machine that never changes the estimate is
-    that of the single-model D1S run (``use_decay_photons`` with
+    that of the single-model N1S run (``use_decay_photons`` with
     ``schedule.time_correct_tally``): the same expectation and the same
     standard error. As there, only the decay photons themselves score, not the
     photons they make. The copies of one decay photon in different layouts use
@@ -11042,7 +11042,7 @@ def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typin
             ``total_particles`` and ``max_runtime`` is needed.
         seed: Base random seed.
         threads: Worker threads; ``None`` uses all cores.
-        method: ``"d1s"`` (one-step) or ``"r2s"`` (cell inventories, one
+        method: ``"n1s"`` (one-step) or ``"r2s"`` (cell inventories, one
             photon run per step).
         mesh: With ``method="r2s"``, a mesh over the activated components for
             cell-under-mesh R2S, each element's part of every material-filled

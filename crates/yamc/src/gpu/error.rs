@@ -32,7 +32,7 @@ pub enum GpuTranslateError {
     /// A photon source reached the NEUTRON translation. Defensive: the
     /// dispatch routes photon-source models to the photon kernel first.
     /// Coupled neutron->photon transport (`transport_secondary_photons`) and
-    /// D1S decay photons both run on the GPU, so neither is rejected here.
+    /// N1S decay photons both run on the GPU, so neither is rejected here.
     PhotonSourceOnNeutronPath,
     /// A material extracted XS that didn't include both elastic and
     /// absorption -- usually means the source data is missing the MT.

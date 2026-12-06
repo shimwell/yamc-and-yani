@@ -9,14 +9,14 @@
 //!   decay photon lines and continua it emits
 //! - [`contact_dose`] -- the contact dose rate (Gy/h or Sv/h) of an inventory,
 //!   from its own decay photons through its own self-shielding
-//! - [`decay_photons`] -- the D1S (Direct 1-Step) shutdown-dose-rate
+//! - [`decay_photons`] -- the N1S (Novel-1-Step) shutdown-dose-rate
 //!   post-processing: radionuclide discovery, time-correction factors, and
 //!   applying them to tally results
 //!
 //! A leaf over `yani` and the data tables in `yamc-nuclide` (atomic masses,
 //! photon attenuation, dose coefficients): no cross sections, no materials, no
 //! transport. The two consumers that DO need those sit above it.
-//! `yamc-physics` calls [`decay_chain::descendant_paths`] when it emits D1S
+//! `yamc-physics` calls [`decay_chain::descendant_paths`] when it emits N1S
 //! photons at a collision, and the Python bindings call the rest.
 
 pub mod contact_dose;

@@ -1,7 +1,7 @@
 """simulate_shutdown_dose(method="r2s"): cell-based rigorous two-step.
 
 Iron (the cell or body "rod") is irradiated by 14 MeV neutrons from the origin, and the
-dose is a photon flux in a box above it. Fe56(n,p)Mn56 dominates, which D1S
+dose is a photon flux in a box above it. Fe56(n,p)Mn56 dominates, which N1S
 also captures, so where the decay photons are born uniformly through the cell
 (a thin shell around the source) the two methods must agree.
 """
@@ -68,17 +68,17 @@ def _shell():
     return yamc.Model(geometry=yamc.Geometry(cells), source=_source(), verbose=[])
 
 
-def test_r2s_agrees_with_d1s_on_single_step_activation():
+def test_r2s_agrees_with_n1s_on_single_step_activation():
     steps = [
         yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h")),
         yamc.Cooldown(duration=(1, "d")),
     ]
     shell = _shell()
-    r2s, d1s = _dose(shell, steps), _dose(shell, steps, method="d1s")
-    a, b = _total(r2s), _total(d1s)
-    sigma = np.hypot(np.array(r2s.std_dev).sum(axis=1), np.array(d1s.std_dev).sum(axis=1))
-    assert r2s.times == d1s.times == [3600.0, 7200.0, 7200.0 + 86400.0]
+    r2s, n1s = _dose(shell, steps), _dose(shell, steps, method="n1s")
+    a, b = _total(r2s), _total(n1s)
+    sigma = np.hypot(np.array(r2s.std_dev).sum(axis=1), np.array(n1s.std_dev).sum(axis=1))
+    assert r2s.times == n1s.times == [3600.0, 7200.0, 7200.0 + 86400.0]
     assert np.all(a > 0) and a[0] > a[1] > a[2]
     assert np.all(np.abs(a - b) < 5 * sigma), (a, b, sigma)
     assert max(r2s.by_nuclide, key=lambda n: np.sum(r2s.by_nuclide[n][1])) == "Mn56"
@@ -101,7 +101,7 @@ def test_a_body_taken_out_emits_nothing_and_a_moved_one_emits_where_it_is():
 
 def test_bad_method_and_two_irradiations_are_refused():
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
-    with pytest.raises(ValueError, match='method must be "d1s" or "r2s"'):
+    with pytest.raises(ValueError, match='method must be "n1s" or "r2s"'):
         _dose(_model(), steps, method="r3s")
     # R2S transports the neutrons once: every pulse irradiates the same
     # machine with the same source.
@@ -227,7 +227,7 @@ def test_mesh_r2s_moves_voxel_parts_with_their_body():
     assert moved[0] > 0 and 0 < moved[1] < 0.3 * moved[0] and moved[2] == 0.0
 
 
-def test_mesh_is_refused_for_d1s_and_away_from_the_activated_cells():
+def test_mesh_is_refused_for_n1s_and_away_from_the_activated_cells():
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h"))]
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
 
@@ -237,7 +237,7 @@ def test_mesh_is_refused_for_d1s_and_away_from_the_activated_cells():
             mesh=mesh)
 
     with pytest.raises(ValueError, match="mesh is for method"):
-        run("d1s", SHELL_MESH)
+        run("n1s", SHELL_MESH)
     with pytest.raises(ValueError, match="no material-filled cell under the mesh"):
         run("r2s", yamc.RegularRectangularMesh(lower_left=[100, 100, 100],
                                                upper_right=[101, 101, 101], shape=[1, 1, 1]))

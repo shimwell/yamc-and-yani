@@ -317,7 +317,7 @@ pub fn get_transmutation_reactions() -> Option<SubsectionArg> {
 
 /// Set the reaction-topology source.
 ///
-/// Pass a library keyword or a path to choose one. An irradiation, a D1S
+/// Pass a library keyword or a path to choose one. An irradiation, a N1S
 /// decay-photon run, ``Model.radionuclides`` and
 /// ``PulseSchedule.time_correct_tally`` read it, and there is no default
 /// library, so one with it unset is refused before any work, naming the

@@ -1014,7 +1014,7 @@ impl PyPulseSchedule {
         if let Some(request) = data_uncertainty {
             let emitters = campaigns.first().map(|c| c.0.clone()).unwrap_or_default();
             let rates: Vec<Vec<f64>> = campaigns.iter().map(|c| c.4.clone()).collect();
-            let ensemble = yani_transmute::d1s_uncertainty::time_correction_factor_ensemble(
+            let ensemble = yani_transmute::n1s_uncertainty::time_correction_factor_ensemble(
                 &emitters,
                 &timesteps,
                 &rates,
@@ -1026,7 +1026,7 @@ impl PyPulseSchedule {
             // Each bin's sigma and the standard error of that sigma.
             type Spread = (Vec<Vec<f64>>, Vec<Vec<f64>>);
             let spread =
-                |replicas: &[yani_transmute::d1s_uncertainty::ReplicaTcfs]| -> PyResult<Spread> {
+                |replicas: &[yani_transmute::n1s_uncertainty::ReplicaTcfs]| -> PyResult<Spread> {
                     let mut acc: Vec<Vec<SpreadAccumulator>> = total_mean
                         .iter()
                         .map(|r| vec![SpreadAccumulator::default(); r.len()])

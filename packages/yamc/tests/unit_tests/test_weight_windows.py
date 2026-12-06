@@ -1247,7 +1247,7 @@ def test_coupled_neutron_photon_weight_windows_one_call():
 
 
 def _decay_field_per_voxel(res, n_parents, n_voxels):
-    """Collapse a D1S decay-photon flux tally (mesh x parent_nuclide, parent-major
+    """Collapse a N1S decay-photon flux tally (mesh x parent_nuclide, parent-major
     ``parent * n_voxels + voxel`` layout) to the total decay flux and its relative
     error per voxel, summed over parents. Pure Python (no numpy dependency)."""
     mean, rel = res.mean, res.relative_error
@@ -1265,7 +1265,7 @@ def _decay_field_per_voxel(res, n_parents, n_voxels):
 
 @requires_decay_data
 def test_decay_photon_weight_window_reduces_deep_variance():
-    """A D1S decay-photon problem (14 MeV neutron source activating an iron rod,
+    """A N1S decay-photon problem (14 MeV neutron source activating an iron rod,
     ``use_decay_photons=True``) gets a photon window from one DeGVR generation.
     The photon window is built from the photon flux transported at reduced
     density (decay + prompt), and applied it must keep the DECAY-photon field
@@ -1316,7 +1316,7 @@ def test_decay_photon_weight_window_reduces_deep_variance():
 
         radionuclides = yamc.Model(geometry=geom, source=src).radionuclides()
         if not radionuclides:
-            pytest.skip("no D1S radionuclides reachable from Fe56 in this chain")
+            pytest.skip("no N1S radionuclides reachable from Fe56 in this chain")
         n_parents = len(radionuclides)
 
         def model(**kw):
@@ -1329,7 +1329,7 @@ def test_decay_photon_weight_window_reduces_deep_variance():
                 transport_secondary_photons=True, use_decay_photons=True, **kw,
             )
 
-        # One photon window from a D1S generation (auto density reduction).
+        # One photon window from a N1S generation (auto density reduction).
         wwb = model().generate_weight_windows(
             yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
             total_particles=200_000,

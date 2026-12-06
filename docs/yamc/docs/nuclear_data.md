@@ -63,7 +63,7 @@ clears it. What a calculation reads:
 | neutron transport | ``neutron_cross_section_data`` |
 | transport from a ``PhotonSource`` | ``photon_cross_section_data`` |
 | coupled neutron-photon transport (``transport_secondary_photons=True``) | both |
-| a D1S shutdown dose run (``use_decay_photons=True``) | both, plus the decay data and reactions network |
+| a N1S shutdown dose run (``use_decay_photons=True``) | both, plus the decay data and reactions network |
 | an irradiation: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | ``neutron_cross_section_data``, plus the transmutation settings |
 | activity, decay heat, decay photon lines and contact dose, and a schedule that only cools | neither, only ``transmutation_decay_data`` |
 
@@ -762,7 +762,7 @@ if reaction is not None:    # None where no reaction can be sampled
 
 ### Transmutation data
 
-For transmutation (``Material.transmute()``), coupled transport-transmutation (``Model.simulate_transmutation()``) and shutdown dose rate (D1S), YAMC also needs a transmutation network: the chain of reactions, decays and decay-photon sources used to evolve nuclide inventories.
+For transmutation (``Material.transmute()``), coupled transport-transmutation (``Model.simulate_transmutation()``) and shutdown dose rate (N1S), YAMC also needs a transmutation network: the chain of reactions, decays and decay-photon sources used to evolve nuclide inventories.
 
 The network is assembled from four independently sourced parts, each set globally to a library keyword (its subsection's files are downloaded from the library's current release on first use, verified and cached) or a path to a local chain directory:
 
@@ -819,6 +819,6 @@ The transmutation APIs and the decay-photon post-processing (``PulseSchedule.tim
 | calculation | reads |
 | --- | --- |
 | activity, decay heat, decay photon lines and contact dose of a result, and a schedule that only cools | ``transmutation_decay_data`` |
-| a D1S run (``use_decay_photons=True``), ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | ``transmutation_decay_data`` and ``transmutation_reactions`` |
+| a N1S run (``use_decay_photons=True``), ``Model.radionuclides()`` and ``PulseSchedule.time_correct_tally`` | ``transmutation_decay_data`` and ``transmutation_reactions`` |
 | a schedule with an irradiating step: ``Material.transmute()``, ``yamc.transmute()`` and ``Model.simulate_transmutation()`` | all three |
 

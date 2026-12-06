@@ -11,7 +11,7 @@ use yamc_nuclide::nuclide_registry::NuclideId;
 
 /// Tuple returned from [`Material::sample_collision_data`]:
 /// `(distance, nuclide_name, nuclide, urr_random, nuclide_id)`.
-/// `nuclide_id` is populated only when D1S setup has run; otherwise `None`.
+/// `nuclide_id` is populated only when N1S setup has run; otherwise `None`.
 pub type CollisionData<'a> = (
     f64,
     &'a str,
@@ -389,9 +389,9 @@ pub struct Material {
     /// `macroscopic_xs_neutron_total_by_nuclide`. Populated alongside that map
     /// in `calculate_macroscopic_xs` so the hot path avoids re-sorting every collision.
     pub sorted_nuclide_keys: Option<Vec<String>>,
-    /// NuclideIds aligned 1:1 with `sorted_nuclide_keys`. Populated at D1S setup
+    /// NuclideIds aligned 1:1 with `sorted_nuclide_keys`. Populated at N1S setup
     /// so the hot path can read the interned id without a HashMap<String, _> lookup.
-    /// `None` when D1S is not used; shape matches `sorted_nuclide_keys` when set.
+    /// `None` when N1S is not used; shape matches `sorted_nuclide_keys` when set.
     pub sorted_nuclide_ids: Option<Vec<NuclideId>>,
     /// `Arc<Nuclide>` handles aligned 1:1 with `sorted_nuclide_keys`. Populated
     /// alongside the keys in `calculate_macroscopic_xs`. Lets `sample_collision_data`
@@ -857,7 +857,7 @@ impl Material {
     }
 
     /// Populate `sorted_nuclide_ids` by interning each `sorted_nuclide_keys`
-    /// entry into the supplied registry. Called once at D1S setup time so the
+    /// entry into the supplied registry. Called once at N1S setup time so the
     /// hot path can read interned ids without a `HashMap<String, _>` lookup.
     /// No-op if `sorted_nuclide_keys` is not set.
     pub fn populate_sorted_nuclide_ids(
@@ -1099,7 +1099,7 @@ impl Material {
         rng: &mut R,
     ) -> Option<CollisionData<'_>> {
         let Some(ref fast_xs) = self.fast_xs else {
-            // Slow fallback path: no per-nuclide macroscopic tables yet → no URR, no D1S id.
+            // Slow fallback path: no per-nuclide macroscopic tables yet → no URR, no N1S id.
             let distance = self.sample_distance_to_collision(energy, rng)?;
             let (name, nuclide) = self.sample_interacting_nuclide_data(energy, rng)?;
             return Some((distance, name, nuclide, None, None));

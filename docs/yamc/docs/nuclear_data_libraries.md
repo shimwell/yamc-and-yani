@@ -177,7 +177,7 @@ runs read it from the cache.
 
 ``yamc.photon_cross_section_data`` selects photoatomic photon data, and
 ``yamc.neutron_cross_section_data`` selects neutron data. Both start unset and
-neither falls back on the other, so a coupled or D1S run sets both, a
+neither falls back on the other, so a coupled or N1S run sets both, a
 ``PhotonSource`` run needs only the photon setting, and a neutron-only run only
 the neutron one. Photon-only and coupled transport load the required elements
 automatically; an extra ``material.read_nuclear_data(...)`` call is not needed

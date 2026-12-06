@@ -169,7 +169,7 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///     transport_secondary_photons: Transport secondary photons produced by
 ///         neutron interactions, i.e. coupled neutron->photon (default: False).
 ///         A PhotonSource transports photons regardless of this flag.
-///     use_decay_photons: Enable D1S decay photon mode (default: False). It
+///     use_decay_photons: Enable N1S decay photon mode (default: False). It
 ///         reads ``yamc.transmutation_decay_data`` and
 ///         ``yamc.transmutation_reactions``, which have no default: a run with
 ///         either unset raises ``ValueError`` before any data is loaded.
@@ -223,7 +223,7 @@ fn extract_sources(source: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSource>> {
 ///           model has no voids.
 ///
 ///         All three support neutrons and photons (photon sources, coupled
-///         neutron->photon production, and D1S decay photons) and give the
+///         neutron->photon production, and N1S decay photons) and give the
 ///         same answer within statistics. CPU only: the GPU kernels always
 ///         surface-track, so ``compute='gpu'`` with ``"hybrid"`` or
 ///         ``"woodcock"`` prints a one-line notice to stderr (at every
@@ -659,7 +659,7 @@ impl PyModel {
     ///
     /// For every nuclide in the model's materials, looks up its chain reactions
     /// and collects the photon-emitting nuclides they make, directly or through
-    /// decay. Pass the result to ``Tally(parent_nuclides=...)`` for a D1S
+    /// decay. Pass the result to ``Tally(parent_nuclides=...)`` for a N1S
     /// decay-photon tally.
     ///
     /// An emitter a reaction makes directly is named as itself (``"Co60"``); one
@@ -744,7 +744,7 @@ impl PyModel {
         self.inner.transport_secondary_photons
     }
 
-    /// Whether D1S decay photon mode is enabled.
+    /// Whether N1S decay photon mode is enabled.
     #[getter]
     pub fn use_decay_photons(&self) -> bool {
         self.inner.use_decay_photons

@@ -49,7 +49,7 @@ use yamc_materials::material::Material;
 #[derive(Debug, Clone)]
 pub struct GpuPhotonTransportInputs {
     /// `Model::photon_cutoff_energy` in eV. Carried here so every
-    /// photon launch (primary, coupled sub-pass, mixed, D1S) applies the model's
+    /// photon launch (primary, coupled sub-pass, mixed, N1S) applies the model's
     /// cutoff instead of the kernel's old hardcoded 1 keV default.
     pub photon_cutoff_energy: f64,
     pub seeds: Vec<u32>,

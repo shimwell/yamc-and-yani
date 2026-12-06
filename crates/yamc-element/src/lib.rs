@@ -19,7 +19,7 @@
 //!
 //! Photon *transport-coupling* code (bremsstrahlung sampling,
 //! photon production from neutron reactions, decay-photon
-//! production, D1S) lives in `yamc-physics` because those functions
+//! production, N1S) lives in `yamc-physics` because those functions
 //! need `ParticleBank` and the transport engine. This crate is data +
 //! data-side helpers only. [`bremsstrahlung`] is the dividing line:
 //! the TTB tables are built here from the per-element Arrow data,

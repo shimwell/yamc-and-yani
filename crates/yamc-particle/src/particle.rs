@@ -134,8 +134,8 @@ pub struct Particle {
     /// query treat that crossing as an exact root instead of solving
     /// for it in round-off.
     pub on_surface_id: u32,
-    /// Parent nuclide for D1S decay photons.
-    /// Set only on photons produced by the D1S method, used by ParentNuclideFilter.
+    /// Parent nuclide for N1S decay photons.
+    /// Set only on photons produced by the N1S method, used by ParentNuclideFilter.
     /// Stored as an interned `NuclideId` (2 bytes with niche-packed Option) so the
     /// hot path carries no heap pointer; resolve names via `NuclideRegistry`.
     pub parent_nuclide: Option<NuclideId>,
@@ -187,7 +187,7 @@ impl Particle {
             urr_energy: -1.0,             // Invalid energy to force initial sampling
             last_surface_id: NO_SURFACE,  // Set on surface crossings for lost particle diagnostics
             on_surface_id: NO_SURFACE,    // Set by a crossing, cleared by the next move
-            parent_nuclide: None,         // Set only for D1S decay photons
+            parent_nuclide: None,         // Set only for N1S decay photons
             birth_mt: 0,                  // Set by the reaction that makes a secondary
             replica: None,
             importance_entry: NO_IMPORTANCE_ENTRY,

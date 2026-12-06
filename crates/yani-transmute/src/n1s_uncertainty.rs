@@ -1,7 +1,7 @@
-//! Half-life and decay photon normalisation uncertainty on a D1S shutdown
+//! Half-life and decay photon normalisation uncertainty on a N1S shutdown
 //! dose rate.
 //!
-//! A D1S tally scores, per emitting radionuclide, the dose its decay photons
+//! A N1S tally scores, per emitting radionuclide, the dose its decay photons
 //! give per decay, and the time-correction factor (TCF) turns that into a dose
 //! rate: the emitter's Bateman activity over the schedule. Only the TCF reads a
 //! half-life. The in-line photon yield is the per-decay probability (the
@@ -38,16 +38,16 @@ use crate::uncertainty::{
     BLOCK, MAX_SAMPLES, MIN_SAMPLES,
 };
 
-/// What a D1S dose holds at nominal of the decay photon data when the
+/// What a N1S dose holds at nominal of the decay photon data when the
 /// `decay_photon_lines` source is on.
-pub const D1S_LINES_NOT_PERTURBED: &str =
+pub const N1S_LINES_NOT_PERTURBED: &str =
     "decay photon line relative intensity (dRI) and line energy (dER): they change an \
      emitter's spectrum shape, which a per-emitter tally cannot follow without line-resolved \
      tallies";
 
-/// What a D1S dose holds at nominal of the decay photon data when the
+/// What a N1S dose holds at nominal of the decay photon data when the
 /// `decay_photon_lines` source is off.
-pub const D1S_PHOTONS_NOT_PERTURBED: &str =
+pub const N1S_PHOTONS_NOT_PERTURBED: &str =
     "decay photon spectrum normalisation, line intensity and line energy";
 
 /// One replica's TCFs: per campaign, emitter -> TCF per schedule index.
@@ -105,9 +105,9 @@ pub struct TcfEnsemble {
     pub sources: Vec<String>,
     /// What feeds a TCF and is held at nominal here, for the record.
     ///
-    /// Decay branching moves a D1S dose too, through the share of a parent's
+    /// Decay branching moves a N1S dose too, through the share of a parent's
     /// decays that feeds an emitter, which the channel's photon yield carries
-    /// (a TCF is the time dependence alone). Neither is drawn here, so a D1S
+    /// (a TCF is the time dependence alone). Neither is drawn here, so a N1S
     /// dose carries none of the spread a transmutation reports for it.
     pub not_perturbed: Vec<String>,
 }
@@ -175,10 +175,10 @@ pub fn time_correction_factor_ensemble(
         out.not_perturbed.insert(0, "half-life".to_string());
     }
     if want_photons {
-        out.not_perturbed.push(D1S_LINES_NOT_PERTURBED.to_string());
+        out.not_perturbed.push(N1S_LINES_NOT_PERTURBED.to_string());
     } else {
         out.not_perturbed
-            .push(D1S_PHOTONS_NOT_PERTURBED.to_string());
+            .push(N1S_PHOTONS_NOT_PERTURBED.to_string());
     }
     out.sources = [Source::HalfLife, Source::DecayPhotonLines]
         .into_iter()

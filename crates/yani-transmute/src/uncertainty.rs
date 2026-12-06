@@ -382,7 +382,7 @@ pub enum Output {
     /// The total emission rate of the decay photon lines, the photon spectrum
     /// summed over its lines.
     DecayPhotonRate,
-    /// A D1S time-correction factor: one emitter in one campaign.
+    /// A N1S time-correction factor: one emitter in one campaign.
     TimeCorrectionFactor {
         /// The campaign, in schedule order.
         campaign: usize,
@@ -2271,7 +2271,7 @@ pub(crate) fn folded_photon_spectra(cn: &yani::ChainNuclide) -> Vec<String> {
 
 /// Whether any of a nuclide's photon normalisations (FD or FC) carries a sigma
 /// a draw can sample from: the part of its photon data that scales a whole
-/// spectrum, and so the only part a per-emitter D1S tally can follow.
+/// spectrum, and so the only part a per-emitter N1S tally can follow.
 pub(crate) fn has_decay_photon_normalisation_sigma(cn: &yani::ChainNuclide) -> bool {
     photon_sources(cn).any(|source| {
         source.uncertainty.as_deref().is_some_and(|u| {
@@ -2283,10 +2283,10 @@ pub(crate) fn has_decay_photon_normalisation_sigma(cn: &yani::ChainNuclide) -> b
 
 /// One replica's scale on a nuclide's whole photon emission from its spectrum
 /// normalisations alone, the deviates those of [`sample_decay_photons`] for
-/// the same seed and replica, so a D1S dose and a transmutation draw the same
+/// the same seed and replica, so a N1S dose and a transmutation draw the same
 /// FD.
 ///
-/// A per-emitter D1S tally does not resolve spectra, so a nuclide with several
+/// A per-emitter N1S tally does not resolve spectra, so a nuclide with several
 /// is scaled by their multipliers weighted by each spectrum's share of its
 /// photon energy, the closest the tally allows to its share of the dose. In
 /// the libraries at most one spectrum of a nuclide states a normalisation
@@ -2494,7 +2494,7 @@ fn standard_error_from_sums(n: f64, m2: f64, m4: f64) -> f64 {
 
 /// A sample's standard deviation and its standard error, accumulated one
 /// value at a time, for a spread over more values than are worth keeping
-/// (a D1S dose per mesh bin, say).
+/// (a N1S dose per mesh bin, say).
 ///
 /// The running central moments to the fourth, updated as Pebay (Sandia
 /// SAND2008-6212, 2008) gives them, so the answer is
@@ -3821,10 +3821,10 @@ mod tests {
         }
     }
 
-    /// The D1S scale is the normalisation multiplier a transmutation draws for
+    /// The N1S scale is the normalisation multiplier a transmutation draws for
     /// the same seed and replica, so the two agree draw for draw.
     #[test]
-    fn the_d1s_scale_is_the_transmutation_draw_of_the_normalisation() {
+    fn the_n1s_scale_is_the_transmutation_draw_of_the_normalisation() {
         let cn = emitter_of(vec![line_source(
             "gamma",
             &[5.0e5, 7.0e5],

@@ -402,7 +402,7 @@ credited to the bins on the scoring track's ledger:
   set of tallies, here with their own cells or mesh, energy bins and dose
   responses, and no deterministic solver. A detector cell's tally gives
   windows aimed at the detector; a mesh tally, windows for the whole mesh.
-  A D1S tally's emitter bins (``parent_nuclides``) are parts of one dose, so
+  A N1S tally's emitter bins (``parent_nuclides``) are parts of one dose, so
   the emitters scored in one place share one weight, the inverse of their
   summed mean: weighted each by its own, the rarest emitters, which add least
   to the dose, would take the windows.
@@ -676,7 +676,7 @@ particles a history; the photon dogleg's went from 26 to 24, and the photon
 offset duct's median over 35 seeds stayed at 4.6.
 
 A photon made in the run (a secondary photon from a neutron collision, or a
-D1S decay photon) is also checked where it is born, as at a collision, when its
+N1S decay photon) is also checked where it is born, as at a collision, when its
 window checks at collisions. It starts with its neutron's weight, which the
 photon windows there may put far outside their band: checked at birth, it is
 split or rouletted before its first flight rather than after it. On the
@@ -1004,7 +1004,7 @@ results = prod.simulate_transport(total_particles=200_000)
 ### Secondary and decay photons (coupled)
 
 Photons produced inside the run (secondary photons from neutron collisions with
-``transport_secondary_photons=True``, and D1S decay photons with
+``transport_secondary_photons=True``, and N1S decay photons with
 ``use_decay_photons=True``) travel the same photon transport path, so a
 ``particle="photon"`` window acts on them where they are born and at their
 collisions.
@@ -1042,13 +1042,13 @@ secondary / decay photons it defaults to ~1 MeV, a typical gamma energy; overrid
 with ``photon_energy=`` on the generator if your spectrum is harder or softer.
 This only affects generation efficiency, never bias.
 
-### D1S decay photons
+### N1S decay photons
 
-A shutdown-dose (D1S, ``use_decay_photons=True``) run is a coupled run whose
+A shutdown-dose (N1S, ``use_decay_photons=True``) run is a coupled run whose
 photon field is the decay photons emitted at activation sites, so the same
 ``particle="photon"`` (or coupled ``["neutron", "photon"]``) generation produces a
 window that resolves the deep decay-photon dose. Tally the decay dose as usual
-with ``parent_nuclides=model.radionuclides()`` (which, like the D1S run itself,
+with ``parent_nuclides=model.radionuclides()`` (which, like the N1S run itself,
 needs ``yamc.transmutation_decay_data`` and ``yamc.transmutation_reactions`` set,
 see [Transmutation data](nuclear_data.md#transmutation-data)); the window shapes transport, and
 the pulse-schedule time-correction is applied afterwards unchanged (it is a linear
@@ -1059,7 +1059,7 @@ One caveat: reducing material density for the DeGVR passes lowers the activation
 rate as well as the attenuation, so the decay-photon source scales with density
 and the log-linear-in-density extrapolation is more approximate than for pure
 attenuation. The window stays unbiased regardless (windows are unbiased for any
-bounds); only its efficiency is affected. Use a modest generation budget (the D1S
+bounds); only its efficiency is affected. Use a modest generation budget (the N1S
 activation path runs twice at reduced density).
 
 ## Notes

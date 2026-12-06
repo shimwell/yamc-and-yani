@@ -1,6 +1,6 @@
 # Shutdown Dose Rate
 
-After irradiation, activated materials keep emitting decay gammas. The dose rate once the neutron source is switched off is the shutdown dose rate. YAMC computes it from a single transport run. This puts it among the single-transport methods, which also include UKAEA's D1S (Direct-1-Step) and N1S (Novel-1-Step), as opposed to R2S (Rigorous-2-Step), which runs a separate activation step. Decay photons are coupled directly into the neutron transport run, replacing the prompt photons. YAMC's method derives from D1S but computes time correction factors (TCFs) automatically for every decay path that reaches a photon emitter and applies them in post-processing, so the irradiation and cooling schedule can change without re-running transport. R2S is available too, through ``yamc.simulate_shutdown_dose(method="r2s")``: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
+After irradiation, activated materials keep emitting decay gammas. The dose rate once the neutron source is switched off is the shutdown dose rate. YAMC computes it from a single transport run with the N1S (Novel-1-Step) method, published by UKAEA ([Eade et al. 2022](https://doi.org/10.1016/j.fusengdes.2022.113213)) as an extension of D1S (Direct-1-Step, [Valenza et al. 2001](https://doi.org/10.1016/S0920-3796(01)00188-0)), as opposed to R2S (Rigorous-2-Step), which runs a separate activation step. As in D1S, decay photons are coupled directly into the neutron transport run, replacing the prompt photons. Unlike D1S, which emits only the decay gammas of the nuclide a reaction makes, N1S follows every decay path from the reaction product to a photon emitter, so the decay gammas of decay products are included. Time correction factors (TCFs) are computed automatically for every path and applied in post-processing, so the irradiation and cooling schedule can change without re-running transport. R2S is available too, through ``yamc.simulate_shutdown_dose(method="r2s")``: see [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
 
 ### Overview
 
@@ -15,7 +15,7 @@ After irradiation, activated materials keep emitting decay gammas. The dose rate
 ```python
 import yamc
 
-# A D1S run transports neutrons and photons, so it needs both cross-section settings.
+# A N1S run transports neutrons and photons, so it needs both cross-section settings.
 yamc.neutron_cross_section_data = "endf-b8.1"
 yamc.photon_cross_section_data = "endf-b8.1"
 
@@ -357,7 +357,7 @@ and does the transport itself:
 
 A cell of a moved body emits where the body now is, and one of a body taken out
 emits nothing while it is out. R2S transports the neutrons once, so every pulse
-must irradiate in the same layout with the same source; ``method="d1s"`` takes
+must irradiate in the same layout with the same source; ``method="n1s"`` takes
 a schedule that irradiates in several. A cell's volume is estimated by sampling
 unless ``Cell(volume=...)`` gives it.
 
@@ -418,7 +418,7 @@ The parts' volumes are estimated by sampling each voxel, so a part smaller than
 about 0.2% of its voxel can be missed. Voxels no neutron reaches are not
 activated. The mesh is laid over the machine in the layout the pulses
 irradiate in, and a voxel part of a body's cell moves with its body. ``mesh``
-is for R2S only and is refused with ``method="d1s"``.
+is for R2S only and is refused with ``method="n1s"``.
 
 With R2S, ``std_dev`` is the photon transport's statistical error given the
 solved inventories, and does not include the neutron transport's.
@@ -427,7 +427,7 @@ histories, so R2S runs one neutron transport and one photon transport per step.
 
 ``max_runtime`` (seconds, or a ``(value, unit)`` tuple) is a wall-time budget
 for the whole calculation, with either method, in place of or beside
-``total_particles``. With D1S it is the budget of the one run. With R2S each
+``total_particles``. With N1S it is the budget of the one run. With R2S each
 transport stops on its share of the time left, and a photon run that stops
 early scores the histories it reached.
 
@@ -437,7 +437,7 @@ early scores the histories it reached.
 - ``yamc.Pulse(rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_std_dev`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
   ``layout`` places the model's bodies during the pulse, for ``simulate_shutdown_dose``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
-- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step. ``method="d1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
+- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step. ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, and ``.data_std_dev`` / ``.total_std_dev`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 

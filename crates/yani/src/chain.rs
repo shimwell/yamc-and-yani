@@ -81,7 +81,7 @@ impl ChainReaction {
     /// an Np245 with no decay data, which `replace_missing` walks back to Pu245
     /// by beta-, and TENDL has some ninety more (n,p) rows like it. Such a
     /// channel leaves the parent's count where it was, so anything asking what
-    /// a reaction produces (production routes, product bounds, D1S emitters)
+    /// a reaction produces (production routes, product bounds, N1S emitters)
     /// reads it as producing nothing. The Bateman matrix reads `target` instead:
     /// it charges the rate as loss and adds it back as gain, and the two cancel.
     ///
@@ -678,7 +678,7 @@ impl DecaySourceDistribution {
 
 /// A decay photon source associated with a nuclide.
 ///
-/// In D1S chain files, nuclides may have source entries describing the decay
+/// In N1S chain files, nuclides may have source entries describing the decay
 /// gamma spectrum emitted when the nuclide decays.
 ///
 /// A decay evaluation gives one spectrum per radiation type, and the chain

@@ -25,7 +25,7 @@
 //!   `photoelectric`) are flagged as known divergences from the CPU.
 //!
 //! Particle/physics modes (neutron · primary photon · secondary/coupled
-//! photons · D1S decay photons): the CPU behaviour of the photon, coupled,
+//! photons · N1S decay photons): the CPU behaviour of the photon, coupled,
 //! and hybrid-photon modes across tracking modes is already covered by
 //! `test_woodcock_validation.rs` (`woodcock_photon_source_*`,
 //! `woodcock_coupled_neutron_photon_produces_photons`,
@@ -396,10 +396,10 @@ mod gpu_guards {
         );
     }
 
-    /// D1S decay-photon transport IS supported on GPU now (it routes through the
+    /// N1S decay-photon transport IS supported on GPU now (it routes through the
     /// same coupled two-pass path; end-to-end coverage lives in
-    /// `gpu_d1s_decay_photon.rs`). It reads the decay data and the reactions,
-    /// and there is no default library for either, so a D1S run with neither
+    /// `gpu_n1s_decay_photon.rs`). It reads the decay data and the reactions,
+    /// and there is no default library for either, so a N1S run with neither
     /// set is refused naming both, before any data is loaded and BEFORE any
     /// GPU context, so this guard runs on any host. That is also before the
     /// photon-data check `gpu_coupled_requires_photon_data` trips and the
@@ -416,7 +416,7 @@ mod gpu_guards {
             s.contains("use_decay_photons: no transmutation data is configured")
                 && s.contains("transmutation_decay_data is not set")
                 && s.contains("transmutation_reactions is not set"),
-            "D1S run without decay data should be refused naming its sources, got: {s}"
+            "N1S run without decay data should be refused naming its sources, got: {s}"
         );
     }
 

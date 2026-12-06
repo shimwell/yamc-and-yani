@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::OnceLock;
 use yamc_nuclide::nuclide_registry::{NuclideId, NuclideRegistry};
 
-/// Filter that bins tally scores by the parent nuclide of D1S decay photons.
+/// Filter that bins tally scores by the parent nuclide of N1S decay photons.
 ///
 /// Each nuclide name in the filter is a separate bin. Particles whose
 /// `parent_nuclide` matches one of the filter's nuclide ids are scored
@@ -50,11 +50,11 @@ impl ParentNuclideFilter {
     /// Resolve each filter name into a `NuclideId` of `registry`, interning
     /// any unseen names, replacing whatever an earlier run resolved.
     ///
-    /// Call during every run's setup, after D1S target names have been
+    /// Call during every run's setup, after N1S target names have been
     /// interned in that run's registry. Names that are not produced by any
-    /// D1S channel still get ids here -- they simply won't match any particle,
+    /// N1S channel still get ids here -- they simply won't match any particle,
     /// which is the correct behavior (the user typed a nuclide that isn't
-    /// actually a D1S parent).
+    /// actually a N1S parent).
     pub fn resolve(&self, registry: &mut NuclideRegistry) {
         let slots = self
             .ids

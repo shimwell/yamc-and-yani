@@ -44,7 +44,7 @@ use crate::transport::debug::{get_debug_counters, get_elastic_scatter_count};
 
 /// Per-batch and per-event diagnostic counters for photon transport debugging.
 /// Implementation lives in `yamc-physics` so the photon-secondary samplers
-/// (bremsstrahlung, D1S) can write into the same counters that this engine
+/// (bremsstrahlung, N1S) can write into the same counters that this engine
 /// reads at batch boundaries. Compiled away when `debug_diagnostics` is off.
 #[cfg(feature = "debug_diagnostics")]
 pub use yamc_physics::photon_diag;
@@ -449,7 +449,7 @@ pub struct Model {
     /// because the under-counted flux it would return is not a valid
     /// answer. Raise the cap or run on the CPU.
     pub gpu_max_steps_per_particle: u32,
-    /// Whether to use decay photons (D1S method). Default: false
+    /// Whether to use decay photons (N1S method). Default: false
     pub use_decay_photons: bool,
     /// Particle-transport tracking algorithm. Default:
     /// [`TrackingMode::Surface`] (standard distance-to-nearest-boundary).
@@ -1385,7 +1385,7 @@ impl Model {
     /// tallies are returned in `generator.particles` order, so the fiducial and
     /// asymptotic passes line up tally `i` with particle `i`.
     ///
-    /// A D1S decay-photon problem needs no special filtering here: the single
+    /// A N1S decay-photon problem needs no special filtering here: the single
     /// photon window built from this field is applied to *every* photon in
     /// production (decay and prompt secondary alike), so building it from the
     /// combined photon flux is self-consistent, and decay and prompt gammas share
@@ -2422,7 +2422,7 @@ impl Model {
     /// applies *all* the fiducial windows at once and re-tallies every field.
     /// A single N (the max over species when auto) keeps the fiducial thin enough
     /// to seed each field. The photon field captures secondary photons (and, in a
-    /// D1S run, decay photons) transported alongside the neutrons.
+    /// N1S run, decay photons) transported alongside the neutrons.
     ///
     /// Each pass stops at the first of `settings.total_particles` (histories
     /// per pass), its share of `settings.max_runtime` or, with
@@ -3670,7 +3670,7 @@ impl Model {
         Ok(data_load_secs)
     }
 
-    /// Refuse a decay-photon (D1S) run whose transmutation sources leave out
+    /// Refuse a decay-photon (N1S) run whose transmutation sources leave out
     /// what it reads, before any data is loaded: the decay data, and the
     /// reactions that say which emitter a collision makes. There is no
     /// default library for either.
@@ -3790,7 +3790,7 @@ impl Model {
     }
 
     /// Build the photon Woodcock majorant when photons can appear (photon
-    /// sources, coupled production, or D1S decay -- all of which have set
+    /// sources, coupled production, or N1S decay -- all of which have set
     /// `transport_secondary_photons` by this point) and we're not surface
     /// tracking; bounds the macroscopic photon total XS across the model.
     fn build_photon_majorant(&self) -> Option<std::sync::Arc<dyn yamc_materials::Majorant>> {
@@ -3812,7 +3812,7 @@ impl Model {
         }
     }
 
-    /// Load the D1S chain file and precompute decay-photon data when
+    /// Load the N1S chain file and precompute decay-photon data when
     /// `use_decay_photons` is set (otherwise an empty Vec). Interns nuclide
     /// names into `nuclide_registry` and re-Arcs the model's materials with
     /// `sorted_nuclide_ids` populated so the hot path avoids String lookups.
@@ -3861,7 +3861,7 @@ impl Model {
                 .map(|d| d.channels.len())
                 .sum();
             println!(
-                "D1S: precomputed photon data for {n_nuclides} nuclides ({n_channels} channels)"
+                "N1S: precomputed photon data for {n_nuclides} nuclides ({n_channels} channels)"
             );
         }
 
@@ -3877,7 +3877,7 @@ impl Model {
         Ok(data)
     }
 
-    /// Prepare D1S decay-photon data for the GPU dispatch and resolve any
+    /// Prepare N1S decay-photon data for the GPU dispatch and resolve any
     /// `parent_nuclides` tally filters against the SAME freshly-built registry.
     ///
     /// This mirrors the registry setup `run_internal` does (build one registry,
@@ -4246,11 +4246,11 @@ impl Model {
             }
         }
 
-        // Load D1S chain file and precompute D1S photon data if decay photon mode is enabled.
+        // Load N1S chain file and precompute N1S photon data if decay photon mode is enabled.
         // Chain data replaces prompt photon yields with decay photon yields at setup time,
         // avoiding per-collision chain lookups during transport.
         // Registry for interning nuclide names used on the hot path (Particle.parent_nuclide
-        // and ParentNuclideFilter). Populated during D1S precompute (which re-Arcs the
+        // and ParentNuclideFilter). Populated during N1S precompute (which re-Arcs the
         // materials), then used to resolve any parent-nuclide filters on the tallies.
         // Runs before the `tallies`/`base_seed` reads below so its &mut self borrow
         // doesn't overlap the immutable `tallies` borrow (both are otherwise independent).
@@ -4262,8 +4262,8 @@ impl Model {
         let tallies: Vec<&Tally> = self.tallies.iter().map(Arc::as_ref).collect();
         let base_seed = settings.seed;
 
-        // Resolve any parent-nuclide filters against the registry now that D1S target
-        // names have been interned. Filter names that aren't D1S targets still get ids
+        // Resolve any parent-nuclide filters against the registry now that N1S target
+        // names have been interned. Filter names that aren't N1S targets still get ids
         // (they simply won't match any particle).
         for tally_arc in &self.tallies {
             if let Some(pnf) = tally_arc.get_parent_nuclide_filter() {
@@ -4280,7 +4280,7 @@ impl Model {
                 .collect(),
             None => Vec::new(),
         };
-        // A shutdown dose run's classes, over every radionuclide the D1S
+        // A shutdown dose run's classes, over every radionuclide the N1S
         // data can stamp on a decay photon.
         let dose = match dose_plan {
             Some(plan) => {
@@ -5282,7 +5282,7 @@ impl Model {
                     let ttb = photon_diag::TTB_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
                     let pe = photon_diag::PE_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
                     println!(
-                        "  Batch {} done in {:.3}s | particles: {} ({:.1}/source) | collisions: {} | D1S: {} | fluor: {} | TTB: {} | PE: {}",
+                        "  Batch {} done in {:.3}s | particles: {} ({:.1}/source) | collisions: {} | N1S: {} | fluor: {} | TTB: {} | PE: {}",
                         batch + 1,
                         batch_secs,
                         n_secondary,
@@ -7110,7 +7110,7 @@ fn convergence_eta(
 // ----------------------------- Tests -----------------------------
 
 /// A tally's bin means with each replaced by the sum over its emitters (the
-/// parent-nuclide axis of a D1S tally), so that the emitters scored in one
+/// parent-nuclide axis of a N1S tally), so that the emitters scored in one
 /// place share one importance credit. They are parts of one dose: credited
 /// each by its own mean, the rarest emitters, which add least to the dose,
 /// would take the windows. A tally without emitter bins is returned as is.
@@ -7493,7 +7493,7 @@ mod tests {
     }
 
     #[test]
-    fn particle_source_preflight_checks_d1s_and_each_element() {
+    fn particle_source_preflight_checks_n1s_and_each_element() {
         let mut config = yamc_nuclide::config::Config::new();
         config.set_cross_sections("fendl-3.2d");
         let mut model = particle_source_preflight_model(false);
