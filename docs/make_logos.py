@@ -35,8 +35,9 @@ def _poly(*pts):
 def _c(r=100, t=54, gap=42, n=48):
     """A "C": a ring cut open on the right by +-gap degrees, its arcs as n-sided polylines."""
     a = math.radians(gap)
-    arc = lambda rad, a0, a1: [(r + rad * math.cos(a0 + (a1 - a0) * k / n), r - rad * math.sin(a0 + (a1 - a0) * k / n))
-                               for k in range(n + 1)]
+    def arc(rad, a0, a1):
+        return [(r + rad * math.cos(a0 + (a1 - a0) * k / n), r - rad * math.sin(a0 + (a1 - a0) * k / n))
+                for k in range(n + 1)]
     return 2 * r - 4, [arc(r, a, 2 * math.pi - a) + arc(r - t, 2 * math.pi - a, a)]
 
 
@@ -73,7 +74,8 @@ def advance(a, b):
     """How far letter b starts to the right of the start of letter a."""
     ys = [y + 0.5 for y in range(0, CAP, 2)]
     pairs = [(_edges(b, y)[0], _edges(a, y)[1]) for y in ys]
-    white = lambda adv: sum(min(adv + lb - ra, DEPTH) for lb, ra in pairs) / len(pairs)
+    def white(adv):
+        return sum(min(adv + lb - ra, DEPTH) for lb, ra in pairs) / len(pairs)
     lo, hi = 0.0, LETTERS[a][0] + DEPTH                # white() rises with adv: bisect for SPACE
     for _ in range(40):
         lo, hi = ((lo + hi) / 2, hi) if white((lo + hi) / 2) < SPACE else (lo, (lo + hi) / 2)
@@ -128,8 +130,9 @@ def track(x0, y0, x1, y1, width, wavy=False):
         off = amp * math.sin(2 * math.pi * waves * u) * min(1, (1 - u) / 0.25)
         pts.append((x0 + ux * t * L - uy * off, y0 + uy * t * L + ux * off))
     d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    line = lambda col, w: (f'<path fill="none" stroke="{col}" stroke-width="{w:g}" stroke-linecap="round" '
-                           f'stroke-linejoin="round" d="{d}"/>')
+    def line(col, w):
+        return (f'<path fill="none" stroke="{col}" stroke-width="{w:g}" stroke-linecap="round" '
+                f'stroke-linejoin="round" d="{d}"/>')
     head = _poly(*((x1 + f * size * math.cos(ang + da), y1 + f * size * math.sin(ang + da))
                    for f, da in ((1, 0), (0.8, 2.4), (0.8, -2.4))))
     return line(TRACK, width) + f'<path fill="{TRACK}" d="{head}"/>'
@@ -183,7 +186,8 @@ def logo(kind):
     body, xs = letters(word, [NEUTRON, NEUTRON, PROTON, PROTON], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
     top = pad + CAP + 16
-    mid = lambda i: xs[i] + LETTERS[word[i]][0] / 2
+    def mid(i):
+        return xs[i] + LETTERS[word[i]][0] / 2
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
@@ -195,7 +199,8 @@ def favicon(kind, bold=24, row=28, gap=4, top=4, columns=False):
     Drawn for a 16 px tab: the letters are bolder than the logo's (bold, letter units), and
     each row is `row` units tall with its edges on whole pixels at 16 px (every 4 units)."""
     (y_, a_), (b1, b2) = kind.upper()[:2], kind.upper()[2:]
-    wd = lambda ch: LETTERS[ch][0] + bold              # width as drawn, outline included
+    def wd(ch):                                        # width as drawn, outline included
+        return LETTERS[ch][0] + bold
     d = advance(y_, a_) + bold                         # A's offset from Y
     if columns:
         d = max(d, (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + 12)
