@@ -49,12 +49,14 @@ LETTERS = {
 }
 
 
-def letters(word, colours, x0, y0, scale=1.0):
-    """SVG for `word` with its top-left at (x0, y0). Returns (svg, x of each letter)."""
+def letters(word, colours, x0, y0, scale=1.0, bold=0):
+    """SVG for `word` with its top-left at (x0, y0). Returns (svg, x of each letter). bold, in
+    letter units, outlines each letter in its own colour, thickening every stroke by that much."""
     out, xs, x = [], [], x0
     for ch, col in zip(word, colours):
         w, d = LETTERS[ch]
-        out.append(f'<path transform="translate({x:g},{y0:g}) scale({scale:g})" fill="{col}" '
+        weight = f' stroke="{col}" stroke-width="{bold:g}"' if bold else ""
+        out.append(f'<path transform="translate({x:g},{y0:g}) scale({scale:g})" fill="{col}"{weight} '
                    f'fill-rule="evenodd" d="{d}"/>')
         xs.append(x)
         x += (w + GAP) * scale
@@ -139,25 +141,27 @@ def logo(kind):
 TUCK = {"YA": 59}
 
 
-def favicon(kind):
-    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one letter scale,
-    each lower letter centred under the upper one (M or N under Y, C or I under A). Y and A
-    sit as close as the top row allows, or as the lower row needs to keep its letters apart."""
+def favicon(kind, bold=24, row=28, gap=4, top=4):
+    """Square icon: the word in two rows, YA in blue over MC / NI in red, each lower letter
+    centred under the upper one (M or N under Y, C or I under A). Y and A sit as close as the
+    top row allows, or as the lower row needs to keep its letters apart.
+
+    Drawn for a 16 px tab: the letters are bolder than the logo's (bold, letter units), and
+    each row is `row` units tall with its edges on whole pixels at 16 px (every 4 units)."""
     (y_, a_), (b1, b2) = kind.upper()[:2], kind.upper()[2:]
-    wd = lambda ch: LETTERS[ch][0]
-    gap, space = 3, 12                                 # between the rows; least letter spacing, letter units
+    wd = lambda ch: LETTERS[ch][0] + bold              # width as drawn, outline included
+    space = 12                                         # least letter spacing, letter units
     d = max(wd(y_) - TUCK.get(y_ + a_, 0) + space,     # A's offset from Y
             (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + space)
     c1, c2 = wd(y_) / 2, d + wd(a_) / 2                # centres of the two columns
-    left = min(0, c1 - wd(b1) / 2)
-    right = max(d + wd(a_), c2 + wd(b2) / 2)
-    s = min(62 / (right - left), (62 - gap) / (2 * CAP))
-    x0, y = (64 - (right - left) * s) / 2 - left * s, (64 - 2 * CAP * s - gap) / 2
-    place = lambda ch, x, y, col: letters(ch, [col], x0 + x * s, y, s)[0]
-    body = (place(y_, 0, y, NEUTRON) + place(a_, d, y, NEUTRON)
-            + place(b1, c1 - wd(b1) / 2, y + CAP * s + gap, PROTON)
-            + place(b2, c2 - wd(b2) / 2, y + CAP * s + gap, PROTON))
-    return svg(64, 64, body)
+    left, right = min(0, c1 - wd(b1) / 2), max(d + wd(a_), c2 + wd(b2) / 2)
+    s = min(row / (CAP + bold), 63 / (right - left))
+    x0 = (64 - (right - left) * s) / 2 - left * s
+    def place(ch, x, y, col):                          # (x, y): top-left of the outlined letter
+        return letters(ch, [col], x0 + (x + bold / 2) * s, y + bold / 2 * s, s, bold)[0]
+    y2 = top + row + gap
+    return svg(64, 64, place(y_, 0, top, NEUTRON) + place(a_, d, top, NEUTRON)
+               + place(b1, c1 - wd(b1) / 2, y2, PROTON) + place(b2, c2 - wd(b2) / 2, y2, PROTON))
 
 
 def main():
