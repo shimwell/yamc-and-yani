@@ -19,35 +19,60 @@ from pathlib import Path
 PROTON, NEUTRON = "#c43a33", "#2670ab"   # the usual red protons and blue neutrons; the letters too,
                                          # this blue as strong against white as the red
 TRACK = "#1a1a1a"                        # tracks, gammas and the plus sign
-GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
 
-# Letters as (width, svg path data), drawn with the baseline at y=CAP. A path
-# with more than one subpath uses evenodd fill, so the inner subpath is a hole.
+# Letters as (width, outlines): each outline a closed polygon, drawn with the
+# baseline at y=CAP and filled evenodd, so an outline inside another is a hole.
 def _poly(*pts):
-    return "M" + " L".join(f"{x:g},{y:g}" for x, y in pts) + " Z"
+    return "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + " Z"
 
 
-def _c(w=196, r=100, t=54, gap=42):
-    """A "C": a ring cut open on the right by +-gap degrees."""
-    ri, a = r - t, math.radians(gap)
-    p = lambda rad, s: (r + rad * math.cos(a), r + s * rad * math.sin(a))
-    (x1, y1), (x2, y2), (x3, y3), (x4, y4) = p(r, -1), p(r, 1), p(ri, 1), p(ri, -1)
-    return w, (f"M{x1:.1f},{y1:.1f} A{r},{r} 0 1 0 {x2:.1f},{y2:.1f} "
-               f"L{x3:.1f},{y3:.1f} A{ri},{ri} 0 1 1 {x4:.1f},{y4:.1f} Z")
+def _c(r=100, t=54, gap=42, n=48):
+    """A "C": a ring cut open on the right by +-gap degrees, its arcs as n-sided polylines."""
+    a = math.radians(gap)
+    arc = lambda rad, a0, a1: [(r + rad * math.cos(a0 + (a1 - a0) * k / n), r - rad * math.sin(a0 + (a1 - a0) * k / n))
+                               for k in range(n + 1)]
+    return 2 * r - 4, [arc(r, a, 2 * math.pi - a) + arc(r - t, 2 * math.pi - a, a)]
 
 
 LETTERS = {
-    "Y": (196, _poly((0, 0), (62, 0), (98, 70), (134, 0), (196, 0), (125, 120), (125, 200), (71, 200), (71, 120))),
-    "A": (220, _poly((0, 200), (78, 0), (142, 0), (220, 200), (162, 200), (148, 160), (72, 160), (58, 200))
-          + " " + _poly((88, 114), (132, 114), (110, 52))),
-    "M": (236, _poly((0, 200), (0, 0), (60, 0), (118, 96), (176, 0), (236, 0), (236, 200), (182, 200),
-                     (182, 92), (136, 168), (100, 168), (54, 92), (54, 200))),
+    "Y": (196, [[(0, 0), (62, 0), (98, 70), (134, 0), (196, 0), (125, 120), (125, 200), (71, 200), (71, 120)]]),
+    "A": (220, [[(0, 200), (78, 0), (142, 0), (220, 200), (162, 200), (148, 160), (72, 160), (58, 200)],
+                [(88, 114), (132, 114), (110, 52)]]),
+    "M": (236, [[(0, 200), (0, 0), (60, 0), (118, 96), (176, 0), (236, 0), (236, 200), (182, 200),
+                 (182, 92), (136, 168), (100, 168), (54, 92), (54, 200)]]),
     "C": _c(),
-    "N": (196, _poly((0, 200), (0, 0), (56, 0), (142, 120), (142, 0), (196, 0), (196, 200), (140, 200),
-                     (54, 80), (54, 200))),
-    "I": (56, _poly((0, 0), (56, 0), (56, 200), (0, 200))),
+    "N": (196, [[(0, 200), (0, 0), (56, 0), (142, 120), (142, 0), (196, 0), (196, 200), (140, 200),
+                 (54, 80), (54, 200)]]),
+    "I": (56, [[(0, 0), (56, 0), (56, 200), (0, 200)]]),
 }
+
+
+# Spacing, worked out from the letters' shapes the way a font's kerning is: at each
+# height, the white space between one letter's right edge and the next one's left
+# edge, counted only up to DEPTH deep (so the open space under Y's arms does not
+# count in full), averages SPACE for every pair, and is never less than CLEAR.
+# Two upright stems end up SPACE apart; Y and A tuck together.
+SPACE, DEPTH, CLEAR = 26, 150, 22
+
+
+def _edges(ch, y):
+    """Leftmost and rightmost ink of letter ch at height y."""
+    xs = [x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+          for poly in LETTERS[ch][1] for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1])
+          if min(y1, y2) <= y < max(y1, y2)]
+    return min(xs), max(xs)
+
+
+def advance(a, b):
+    """How far letter b starts to the right of the start of letter a."""
+    ys = [y + 0.5 for y in range(0, CAP, 2)]
+    pairs = [(_edges(b, y)[0], _edges(a, y)[1]) for y in ys]
+    white = lambda adv: sum(min(adv + lb - ra, DEPTH) for lb, ra in pairs) / len(pairs)
+    lo, hi = 0.0, LETTERS[a][0] + DEPTH                # white() rises with adv: bisect for SPACE
+    for _ in range(40):
+        lo, hi = ((lo + hi) / 2, hi) if white((lo + hi) / 2) < SPACE else (lo, (lo + hi) / 2)
+    return max(lo, max(ra - lb for lb, ra in pairs) + CLEAR)
 
 
 def letters(word, colours, x0, y0, scale=1.0, bold=0):
@@ -55,12 +80,12 @@ def letters(word, colours, x0, y0, scale=1.0, bold=0):
     letter units, outlines each letter in its own colour, thickening every stroke by that much."""
     out, xs, x = [], [], x0
     for ch, col in zip(word, colours):
-        w, d = LETTERS[ch]
+        d = " ".join(_poly(*poly) for poly in LETTERS[ch][1])
         weight = f' stroke="{col}" stroke-width="{bold:g}"' if bold else ""
         out.append(f'<path transform="translate({x:g},{y0:g}) scale({scale:g})" fill="{col}"{weight} '
                    f'fill-rule="evenodd" d="{d}"/>')
         xs.append(x)
-        x += (w + GAP) * scale
+        x += advance(ch, word[len(xs)]) * scale if len(xs) < len(word) else 0
     return "\n".join(out), xs
 
 
