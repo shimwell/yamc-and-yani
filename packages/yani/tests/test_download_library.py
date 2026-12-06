@@ -20,7 +20,7 @@ def test_an_unknown_library_is_refused(tmp_path):
 
 
 def test_an_unknown_part_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="neutron, photon, photonuclear, thermal, decay"):
+    with pytest.raises(ValueError, match="neutron, photon, photonuclear, proton, thermal, decay"):
         yani.download_library("endf-b8.1", parts=["photons"], path=str(tmp_path / "lib"))
 
 

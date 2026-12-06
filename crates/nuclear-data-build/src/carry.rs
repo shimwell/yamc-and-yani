@@ -15,11 +15,14 @@
 //! - into a release that is not newer than the one carried from;
 //! - when every part is rebuilt, which is a whole build, or when the release
 //!   carried from has no files for a part it would carry;
-//! - when the library's pinned sources are not exactly those the carried
-//!   release records. The rebuilt parts read the same sources the carried
-//!   ones were built from: the branching tables name their levels against the
-//!   library's own decay evaluation, so they must read the decay files the
-//!   carried decay table was made from.
+//! - when a pinned source a carried part was built from is not the one the
+//!   carried release records. The rebuilt parts read the same sources the
+//!   carried ones were built from: the branching tables name their levels
+//!   against the library's own decay evaluation, so they must read the decay
+//!   files the carried decay table was made from. A source no carried part
+//!   reads is the rebuilt parts' alone, and may be new to the library: the
+//!   proton parts are added to a release from before there were any by
+//!   building them and carrying the rest.
 //!
 //! The carried release names where each of its parts was built in the
 //! manifest's `provenance.built`, and the parts carried, and from which
@@ -48,7 +51,8 @@ pub struct Carry {
     pub built: BTreeMap<String, Value>,
     /// The `converter` stamps of the builds that wrote the carried files.
     pub converters: Vec<String>,
-    /// The carried release's `provenance.sources`, which are the new
+    /// The new release's `provenance.sources`: the library's pinned sources,
+    /// which for every source a carried part reads are the carried
     /// release's too.
     pub sources: Value,
 }
@@ -171,7 +175,14 @@ pub fn plan(
     }
 
     let recorded = m.provenance.get("sources").cloned().unwrap_or(Value::Null);
-    if let Some(differ) = source_difference(sources, &recorded) {
+    let sublibraries = crate::generate::sublibraries(recipe, &carried);
+    let read_by_carried: BTreeSet<&str> = recipe
+        .sources
+        .iter()
+        .filter(|s| sublibraries.contains(&s.sublibrary))
+        .map(|s| s.name)
+        .collect();
+    if let Some(differ) = source_difference(sources, &recorded, &read_by_carried) {
         return Err(format!(
             "{} release {} was built from other sources than {} pins now ({differ}), so \
              its parts cannot be carried beside parts built from these: build the whole \
@@ -194,7 +205,9 @@ pub fn plan(
         files,
         built,
         converters,
-        sources: recorded,
+        // The carried parts' sources are the recorded ones, checked above,
+        // and the rest are what the rebuilt parts read now.
+        sources: sources.clone(),
     })
 }
 
@@ -237,9 +250,16 @@ fn built_by(m: &release::Manifest, carried: &[Part]) -> Result<BTreeMap<String, 
     Ok(out)
 }
 
-/// How two `provenance.sources` lists differ, or `None` when they name the
-/// same files at the same sizes and sha256s.
-fn source_difference(pinned: &Value, recorded: &Value) -> Option<String> {
+/// How the pinned sources differ from the `provenance.sources` a release
+/// recorded, or `None` when every pinned source a carried part reads
+/// (`read_by_carried`, by name) is recorded at the same size and sha256 and
+/// nothing recorded has been dropped. A pinned source no carried part reads
+/// is not compared: the parts rebuilt read it as it is pinned now.
+fn source_difference(
+    pinned: &Value,
+    recorded: &Value,
+    read_by_carried: &BTreeSet<&str>,
+) -> Option<String> {
     let index = |list: &Value| -> BTreeMap<String, (Option<u64>, Option<String>)> {
         list.as_array()
             .into_iter()
@@ -260,6 +280,9 @@ fn source_difference(pinned: &Value, recorded: &Value) -> Option<String> {
     let (pinned, recorded) = (index(pinned), index(recorded));
     let mut differ = Vec::new();
     for (name, pin) in &pinned {
+        if !read_by_carried.contains(name.as_str()) {
+            continue;
+        }
         match recorded.get(name) {
             None => differ.push(format!("{name} is not among its sources")),
             Some(was) if was != pin => differ.push(format!("{name} has another sha256")),
@@ -318,11 +341,15 @@ mod tests {
             "neutron/index.json",
             "photon/Fe.arrow/photon.arrow",
             "photon/index.json",
+            "proton/Al27.arrow/nuclide.arrow",
+            "proton/index.json",
             "thermal/c_H_in_H2O.arrow/thermal.arrow",
             "thermal/index.json",
             "transmutation/branching.arrow/branching.arrow",
             "transmutation/decay.arrow/decay.arrow",
             "transmutation/fission_yields.arrow/fission_yields.arrow",
+            "transmutation/proton_branching.arrow/branching.arrow",
+            "transmutation/proton_reactions.arrow/reactions.arrow",
             "transmutation/reactions.arrow/reactions.arrow",
         ]
         .into_iter()
@@ -363,6 +390,15 @@ mod tests {
                 "transmutation/branching.arrow/provenance.json",
                 Part::Branching,
             ),
+            ("proton/Al27.arrow/reactions.arrow", Part::Proton),
+            (
+                "transmutation/proton_reactions.arrow/reactions.arrow",
+                Part::ProtonReactions,
+            ),
+            (
+                "transmutation/proton_branching.arrow/branching.arrow",
+                Part::ProtonBranching,
+            ),
         ];
         for (path, part) in cases {
             assert_eq!(part_of(path).unwrap(), Some(part), "{path}");
@@ -391,17 +427,20 @@ mod tests {
             [
                 "neutron",
                 "photon",
+                "proton",
                 "decay",
                 "reactions",
                 "fission_yields",
+                "proton_reactions",
+                "proton_branching",
                 "thermal"
             ]
         );
         let paths: Vec<&str> = carry.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths.len(), 9);
+        assert_eq!(paths.len(), 13);
         assert!(!paths
             .iter()
-            .any(|p| p.contains("branching") || *p == NOTICE));
+            .any(|p| p.starts_with("transmutation/branching.arrow/") || *p == NOTICE));
         assert_eq!(carry.converters, [OLD]);
         assert_eq!(
             carry.built["neutron"],
@@ -503,6 +542,56 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("nothing is carried"), "{err}");
+    }
+
+    /// A release from before a library had proton parts gets them by building
+    /// the three and carrying the rest: the proton archive it never recorded
+    /// is read by the rebuilt parts alone, so it is no difference, and the
+    /// new release records it.
+    #[test]
+    fn the_proton_parts_are_added_to_a_release_that_has_none() {
+        let recipe = recipe::recipe("endf-b8.1").unwrap();
+        let proton = "protons-version.VIII.1.tar.gz";
+        let mut sources = pinned();
+        sources
+            .as_array_mut()
+            .unwrap()
+            .retain(|s| s["name"] != proton);
+        let before: Vec<u8> = {
+            let text = String::from_utf8(manifest(json!({"sources": sources}), &[OLD])).unwrap();
+            let mut value: Value = serde_json::from_str(&text).unwrap();
+            value["files"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|f| !f["path"].as_str().unwrap().contains("proton"));
+            serde_json::to_vec(&value).unwrap()
+        };
+        let plan_with = |rebuilt: &[Part]| {
+            plan(
+                recipe,
+                rebuilt,
+                Path::new("manifest.json"),
+                &before,
+                "2026-12-06",
+                &pinned(),
+            )
+        };
+        let carry = plan_with(&Part::PROTON).unwrap();
+        assert!(!carry.parts.iter().any(|p| Part::PROTON.contains(p)));
+        assert_eq!(carry.sources, pinned());
+        assert!(carry.sources.to_string().contains(proton));
+
+        // Rebuilding one of the three leaves two the release cannot supply.
+        let err = plan_with(&[Part::Proton]).unwrap_err();
+        assert!(
+            err.contains("has no proton_reactions or proton_branching to carry"),
+            "{err}"
+        );
+        // A part that reads no proton archive does not excuse its absence
+        // from the record of a release that carries proton parts.
+        let with_protons = manifest(json!({"sources": sources}), &[OLD]);
+        let err = plan_endf(&with_protons, "2026-12-06").unwrap_err();
+        assert!(err.contains("is not among its sources"), "{err}");
     }
 
     #[test]

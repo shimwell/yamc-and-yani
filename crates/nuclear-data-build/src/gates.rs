@@ -8,7 +8,8 @@
 //! - Read back: every folder reads through the reader a simulation uses, and
 //!   holds the evaluation its name says.
 //! - The chain: every subsection's tables decode, and when the decay data is
-//!   there the subsections load together as a chain.
+//!   there the subsections load together as a chain, a neutron's and a
+//!   proton's each.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -223,6 +224,30 @@ fn check_folder(particle: Particle, path: &Path) -> Result<(), String> {
                 return Err("no reactions".to_string());
             }
         }
+        Particle::Proton => {
+            // The scope a proton irradiation's rate fold loads under: the
+            // cross sections, every reaction, and nothing of transport.
+            let scope = LoadScope {
+                sections: SectionScope::XsOnly,
+                ..LoadScope::default()
+            };
+            let nuclide = yamc_nuclide::nuclide_arrow::read_nuclide_from_arrow(path, &scope)
+                .map_err(|e| e.to_string())?;
+            if nuclide.name.as_deref() != Some(expected.as_str()) {
+                return Err(format!("the data declares {:?}", nuclide.name));
+            }
+            if nuclide.reaction_mts().is_none_or(|m| m.is_empty()) {
+                return Err("no reactions".to_string());
+            }
+            // The marker is what keeps a proton folder from being read as a
+            // neutron's, under the same MTs and other reactions.
+            let marker = fs::read_to_string(path.join("version.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            if marker.as_ref().and_then(|m| m["particle"].as_str()) != Some("proton") {
+                return Err("its version.json does not say \"particle\": \"proton\"".to_string());
+            }
+        }
     }
     Ok(())
 }
@@ -237,9 +262,9 @@ pub fn chain(root: &Path, parts: &[Part]) -> Result<(), String> {
         let dir = subsection_dir(root, *part);
         let primary = match part {
             Part::Decay => "nuclides.arrow",
-            Part::Reactions => "reactions.arrow",
+            Part::Reactions | Part::ProtonReactions => "reactions.arrow",
             Part::FissionYields => "fission_yields.arrow",
-            Part::Branching => "branching.arrow",
+            Part::Branching | Part::ProtonBranching => "branching.arrow",
             _ => unreachable!("not a chain part"),
         };
         if !dir.join(primary).is_file() {
@@ -281,6 +306,23 @@ pub fn chain(root: &Path, parts: &[Part]) -> Result<(), String> {
             &overlay,
         ) {
             problems.push(format!("the chain does not load: {e}"));
+        }
+        // A proton irradiation's chain: the same decay data under the
+        // proton's reactions and their branching, and no fission yields.
+        if let Some(proton) = present(Part::ProtonReactions) {
+            let branching = present(Part::ProtonBranching);
+            let overlay: Vec<(&str, &Path)> = branching
+                .as_deref()
+                .map(|d| vec![("this build", d)])
+                .unwrap_or_default();
+            if let Err(e) = yani::chain_arrow::parse_chain_parts(
+                &subsection_dir(root, Part::Decay),
+                Some(&proton),
+                None,
+                &overlay,
+            ) {
+                problems.push(format!("the proton chain does not load: {e}"));
+            }
         }
     }
     if problems.is_empty() {

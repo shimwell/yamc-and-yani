@@ -130,11 +130,21 @@ fn changes(parts: &[Part], converter: &str) -> String {
     if parts.contains(&Part::Photonuclear) {
         done.push("photonuclear evaluations converted as evaluated".to_string());
     }
+    if parts.contains(&Part::Proton) {
+        done.push(
+            "incident-proton cross sections resampled to linear interpolation on one \
+             energy grid per target, with elastic scattering left out and a sum over \
+             levels written where the evaluation gives only the levels"
+                .to_string(),
+        );
+    }
     let chain: Vec<&str> = [
         (Part::Decay, "decay"),
         (Part::Reactions, "reaction"),
         (Part::FissionYields, "fission yield"),
         (Part::Branching, "isomeric branching"),
+        (Part::ProtonReactions, "proton reaction"),
+        (Part::ProtonBranching, "proton isomeric branching"),
     ]
     .into_iter()
     .filter(|(p, _)| parts.contains(p))
@@ -220,8 +230,13 @@ mod tests {
         let full = changes(recipe::recipe("endf-b8.1").unwrap().parts, "b");
         assert!(full.contains("NJOY") && full.contains("Compton"), "{full}");
         assert!(
-            full.contains("the decay, reaction, fission yield and isomeric branching data"),
+            full.contains(
+                "the decay, reaction, fission yield, isomeric branching, proton reaction \
+                 and proton isomeric branching data"
+            ),
             "{full}"
         );
+        assert!(full.contains("incident-proton cross sections"), "{full}");
+        assert!(!chain_only.contains("proton"), "{chain_only}");
     }
 }

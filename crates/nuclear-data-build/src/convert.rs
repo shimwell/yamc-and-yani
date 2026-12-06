@@ -1,6 +1,6 @@
 //! Converting every identified evaluation into the folders of a release:
-//! `<path>/neutron/<Name>.arrow/`, `<path>/photon/<Element>.arrow/` and
-//! `<path>/photonuclear/<Name>.arrow/`.
+//! `<path>/neutron/<Name>.arrow/`, `<path>/photon/<Element>.arrow/`,
+//! `<path>/photonuclear/<Name>.arrow/` and `<path>/proton/<Name>.arrow/`.
 //!
 //! One pool runs in this process. Evaluations are converted largest first,
 //! and each one reserves an estimate of its working set against the memory
@@ -39,6 +39,9 @@ pub enum Particle {
     Photon,
     /// The photonuclear sublibrary, kept as evaluated (no NJOY).
     Photonuclear,
+    /// The incident-proton sublibrary, its MF=3 cross sections as evaluated
+    /// (no NJOY): what a proton irradiation folds against its beam.
+    Proton,
     /// The thermal scattering sublibrary, through NJOY with the principal
     /// atom's neutron evaluation, one folder per table (`c_H_in_H2O`).
     Thermal,
@@ -51,6 +54,7 @@ impl Particle {
             Particle::Neutron => "neutron",
             Particle::Photon => "photon",
             Particle::Photonuclear => "photonuclear",
+            Particle::Proton => "proton",
             Particle::Thermal => "thermal",
         }
     }
@@ -70,6 +74,9 @@ impl Particle {
             ],
             Particle::Photon => &["element.arrow"],
             Particle::Photonuclear => &["photonuclear.arrow", "photonuclear_sections.arrow"],
+            // The cross sections of a neutron folder and none of its
+            // transport tables: protons are not transported.
+            Particle::Proton => &["nuclide.arrow", "energy.arrow", "reactions.arrow"],
             Particle::Thermal => &["thermal.arrow", "inelastic.arrow", "sab.arrow"],
         }
     }
@@ -79,7 +86,7 @@ impl Particle {
     /// activation reader fetch whole files, so a build requires them.
     fn required_indexes(self) -> &'static [&'static str] {
         match self {
-            Particle::Neutron => &["reaction_ranges", "energy_ranges"],
+            Particle::Neutron | Particle::Proton => &["reaction_ranges", "energy_ranges"],
             Particle::Thermal => &["temperature_ranges"],
             Particle::Photon | Particle::Photonuclear => &[],
         }
@@ -388,6 +395,16 @@ fn jobs(materials: &[&Material], particles: &BTreeSet<Particle>) -> Result<Vec<J
                     cost: cost(&m.path),
                 });
             }
+            Sublibrary::Proton if particles.contains(&Particle::Proton) => {
+                jobs.push(Job {
+                    particle: Particle::Proton,
+                    input: m.path.clone(),
+                    relaxation: None,
+                    thermal: None,
+                    names: vec![m.name.clone()],
+                    cost: cost(&m.path),
+                });
+            }
             Sublibrary::Photoatomic if particles.contains(&Particle::Photon) => {
                 photo_files.entry(&m.path).or_default().push(m);
             }
@@ -617,6 +634,13 @@ fn convert_one(job: &Job, path: &Path, options: &Options) -> Result<(), String> 
             vec![
                 yamc_convert::photonuclear::convert_photonuclear(&job.input, &out, &provenance)
                     .map_err(|e| e.to_string())?,
+            ]
+        }
+        Particle::Proton => {
+            vec![
+                yamc_convert::proton::convert_proton_xs(&job.input, &out, &provenance)
+                    .map_err(|e| e.to_string())?
+                    .dir,
             ]
         }
         Particle::Thermal => {

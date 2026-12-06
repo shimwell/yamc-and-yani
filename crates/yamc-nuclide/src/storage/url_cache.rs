@@ -406,25 +406,35 @@ pub(crate) const KEYWORDS: &[&str] = &[
 /// test checks it), and what the refusals name when a run reads a subsection
 /// that is not set or that the library it names does not publish.
 pub const TRANSMUTATION_SUBSECTIONS: &[(&str, &[&str])] = &[
-    ("tendl-2025", &["reactions", "branching"]),
+    (
+        "tendl-2025",
+        &[
+            "reactions",
+            "branching",
+            "proton_reactions",
+            "proton_branching",
+        ],
+    ),
     ("tendl-2017", &["reactions", "branching"]),
     ("fendl-3.2d", &["reactions", "branching"]),
-    (
-        "endf-b8.1",
-        &["decay", "reactions", "fission_yields", "branching"],
-    ),
-    (
-        "jeff-4.0",
-        &["decay", "reactions", "fission_yields", "branching"],
-    ),
-    (
-        "jendl-5.0",
-        &["decay", "reactions", "fission_yields", "branching"],
-    ),
+    ("endf-b8.1", WHOLE_CHAIN_AND_PROTONS),
+    ("jeff-4.0", WHOLE_CHAIN_AND_PROTONS),
+    ("jendl-5.0", WHOLE_CHAIN_AND_PROTONS),
     ("irdff-ii", &["branching"]),
     ("ukdd-2012", &["decay"]),
     ("ukdd-2020", &["decay"]),
     ("ukfy-4.2", &["fission_yields"]),
+];
+
+/// The subsections of a library with a decay and a fission yield sublibrary
+/// of its own and incident-proton evaluations.
+const WHOLE_CHAIN_AND_PROTONS: &[&str] = &[
+    "decay",
+    "reactions",
+    "fission_yields",
+    "branching",
+    "proton_reactions",
+    "proton_branching",
 ];
 
 /// The library keywords whose releases publish the transmutation

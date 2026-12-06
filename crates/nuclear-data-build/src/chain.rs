@@ -1,5 +1,7 @@
 //! Building the transmutation chain of a release:
-//! `<path>/transmutation/{decay,reactions,fission_yields,branching}.arrow/`.
+//! `<path>/transmutation/{decay,reactions,fission_yields,branching}.arrow/`,
+//! and `{proton_reactions,proton_branching}.arrow/` for a library with
+//! incident-proton evaluations.
 //!
 //! The subsections are written into `<path>/.build/chain/` and each is then
 //! renamed into place, so a reader never finds half of one. The chain's own
@@ -20,6 +22,11 @@
 //! with no decay data of its own writes its excited product levels as it
 //! gives them, and a run names their isomers against the decay data it is
 //! given.
+//!
+//! An incident proton's reactions and their branching are subsections of
+//! their own, made the same two ways from the proton evaluations: a
+//! reaction is another reaction under another projectile (MT=103 is `(n,p)`
+//! and a proton's inelastic scattering), so the two never share a table.
 //!
 //! The scalar isomeric ratios some chains apply to (n,gamma) from an assumed
 //! reactor spectrum are not applied: a channel's branching is the
@@ -102,6 +109,7 @@ pub fn build(
         converter: converter.to_string(),
     };
     let neutron = files_of(materials, Sublibrary::Neutron);
+    let proton = files_of(materials, Sublibrary::Proton);
     let decay = files_of(materials, Sublibrary::Decay);
     let yields = files_of(materials, Sublibrary::FissionYields);
     let mut chain = Chain::default();
@@ -116,8 +124,10 @@ pub fn build(
         (Part::Decay, &decay, "decay"),
         (Part::Reactions, &neutron, "neutron"),
         (Part::FissionYields, &yields, "fission yield"),
+        (Part::ProtonReactions, &proton, "proton"),
+        (Part::ProtonBranching, &proton, "proton"),
     ] {
-        if network.iter().any(|n| n == part.name()) && files.is_empty() {
+        if wanted.contains(&part) && files.is_empty() {
             return Err(format!(
                 "{}: the {} subsection is built from {what} evaluations, and the sources \
                  hold none",
@@ -142,7 +152,39 @@ pub fn build(
         .map_err(|e| format!("{}: building the chain: {e}", recipe.keyword))?;
     }
 
-    if wanted.contains(&Part::Branching) {
+    // A proton's reactions in a pass of their own: a reactions subsection is
+    // one projectile's, named from the evaluations it is given.
+    if wanted.contains(&Part::ProtonReactions) {
+        let written = yani_convert::convert_transmutation_files(
+            &strings(&decay),
+            &[],
+            &strings(&proton),
+            &[],
+            "",
+            None,
+            None,
+            Some(&[Part::ProtonReactions.name().to_string()]),
+            &staging,
+            &provenance,
+        )
+        .map_err(|e| format!("{}: building the proton reactions: {e}", recipe.keyword))?;
+        if chain.nuclides == 0 {
+            chain.nuclides = written;
+        }
+    }
+
+    for (part, sub, projectile, what) in [
+        (Part::Branching, Sublibrary::Neutron, endf::NEUTRON, ""),
+        (
+            Part::ProtonBranching,
+            Sublibrary::Proton,
+            endf::PROTON,
+            " of proton reactions",
+        ),
+    ] {
+        if !wanted.contains(&part) {
+            continue;
+        }
         // With no decay data of its own, the library's excited levels are
         // written as it gives them, and a run names their isomers against the
         // decay data it is given.
@@ -152,21 +194,33 @@ pub fn build(
         // (IRDFF-II's Hg199 (n,n')) is a parent all the same.
         let parents: BTreeSet<String> = materials
             .iter()
-            .filter(|m| m.sublibrary == Sublibrary::Neutron && m.header.za % 1000 != 0)
+            .filter(|m| m.sublibrary == sub && m.header.za % 1000 != 0)
             .map(|m| m.name.clone())
             .collect();
-        let inputs = branching_inputs(materials, &parents, &staging.join("inputs"))?;
-        chain.branching_parents = parents.len();
+        let inputs = branching_inputs(
+            materials,
+            sub,
+            &parents,
+            &staging.join("inputs").join(sub.dir()),
+        )?;
+        if part == Part::Branching {
+            chain.branching_parents = parents.len();
+        }
         yani_convert::convert_branching_files(
             &strings(&inputs),
-            endf::NEUTRON,
+            projectile,
             &strings(&decay),
             &staging,
             &provenance,
             LEVEL_TOLERANCE_EV,
             LINEARIZE_TOLERANCE,
         )
-        .map_err(|e| format!("{}: extracting the isomeric branching: {e}", recipe.keyword))?;
+        .map_err(|e| {
+            format!(
+                "{}: extracting the isomeric branching{what}: {e}",
+                recipe.keyword
+            )
+        })?;
     }
 
     let published = root.join(release_dir());
@@ -210,23 +264,21 @@ fn strings(paths: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-/// The neutron files holding the evaluations of `parents`. A file is used
-/// as it is when every material in it is a parent; otherwise the parents'
-/// materials are written to a file of their own under `dir`, since the
-/// converter reads every material of a file it is given (IRDFF-II is one
-/// tape of isotopic and element evaluations).
+/// The files of sublibrary `sub` holding the evaluations of `parents`. A
+/// file is used as it is when every material in it is a parent; otherwise
+/// the parents' materials are written to a file of their own under `dir`,
+/// since the converter reads every material of a file it is given (IRDFF-II
+/// is one tape of isotopic and element evaluations).
 fn branching_inputs(
     materials: &[Material],
+    sub: Sublibrary,
     parents: &BTreeSet<String>,
     dir: &Path,
 ) -> Result<Vec<PathBuf>, String> {
     // Per file: the parents' MATs, the first parent's name, and how many
     // materials the file holds.
     let mut by_file: BTreeMap<&Path, (Vec<i32>, Option<&str>, usize)> = BTreeMap::new();
-    for m in materials
-        .iter()
-        .filter(|m| m.sublibrary == Sublibrary::Neutron)
-    {
+    for m in materials.iter().filter(|m| m.sublibrary == sub) {
         let entry = by_file.entry(m.path.as_path()).or_default();
         entry.2 += 1;
         if parents.contains(&m.name) {
