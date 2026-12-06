@@ -99,21 +99,22 @@ RN, RZ = 16, 32                   # radius of a free neutron and of the nucleus
 
 
 def motif(kind, x0, x1, top, s=1.0, plus=True):
-    """The motif in the band from x0 to x1 and from y=top down 2*RZ*s; all sizes scaled by s.
+    """The motif from x0 (the middle of the first particle) to x1 (the arrow tips), in the
+    band from y=top down 2*RZ*s; all sizes scaled by s.
     yamc: a neutron flying right, above a photon flying left.
     yani: a neutron + a nucleus, with a gamma leaving the nucleus to the right; plus=False
     leaves out the "neutron +"."""
     rn, rz, w, g = RN * s, RZ * s, 9 * s, 9 * s
     if kind == "yamc":
         y1, y2 = top + rn, top + 2 * rz - 6 * s
-        return (dot(x0 + rn, y1, rn, NEUTRON) + track(x0 + 2 * rn + g, y1, x1, y1, w)
+        return (dot(x0, y1, rn, NEUTRON) + track(x0 + rn + g, y1, x1, y1, w)
                 + track(x1, y2, x0, y2, w, wavy=True))
     cy, p = top + rz, rn                               # p: half the length of the plus sign's bars
-    px = x0 + 2 * rn + g + p
-    nx = px + p + g + rz if plus else x0 + rz
+    px = x0 + rn + g + p
+    nx = px + p + g + rz if plus else x0
     plus = plus and (f'<path stroke="{TRACK}" stroke-width="{w:g}" stroke-linecap="round" '
             f'd="M{px - p:.1f},{cy:.1f} H{px + p:.1f} M{px:.1f},{cy - p:.1f} V{cy + p:.1f}"/>')
-    incoming = dot(x0 + rn, cy, rn, NEUTRON) + plus if plus else ""
+    incoming = dot(x0, cy, rn, NEUTRON) + plus if plus else ""
     return incoming + nucleus(nx, cy, rz) + track(nx + rz + g, cy, x1, cy, w, wavy=True)
 
 
@@ -123,12 +124,14 @@ def svg(w, h, body):
 
 
 def logo(kind):
-    """The wordmark with the motif beneath the letters, so it covers none of them."""
+    """The wordmark with the motif beneath the letters, so it covers none of them. The motif
+    starts under the middle of the Y and ends under the middle of the last letter."""
     word, pad = kind.upper(), 12
     body, xs = letters(word, [NEUTRON, NEUTRON, PROTON, PROTON], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
     top = pad + CAP + 16
-    return svg(w, top + 2 * RZ + pad, body + motif(kind, pad + 4, w - pad, top))
+    mid = lambda i: xs[i] + LETTERS[word[i]][0] / 2
+    return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
 def favicon(kind):
@@ -136,7 +139,8 @@ def favicon(kind):
     for which there is no room)."""
     s, m = 0.18, 0.34                                  # scale of the Y (196 x 200) and of the motif
     body, _ = letters("Y", [NEUTRON], 32 - 98 * s, 1, s)
-    return svg(64, 64, body + motif(kind, 2, 61, 57 - 2 * RZ * m, m, plus=False))
+    x0 = 2 + (RN if kind == "yamc" else RZ) * m        # middle of the first particle
+    return svg(64, 64, body + motif(kind, x0, 61, 57 - 2 * RZ * m, m, plus=False))
 
 
 def main():
