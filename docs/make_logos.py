@@ -15,7 +15,8 @@ installed, and skips them with a message if it is not.
 import math
 from pathlib import Path
 
-BLUE, ORANGE = "#16547f", "#ee761b"   # letters and tracks, sampled from the original yamc logo
+BLUE, ORANGE = "#16547f", "#ee761b"   # letters, sampled from the original yamc logo
+TRACK = "#1a1a1a"                     # the neutron track and the gamma
 PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons, in yamc too
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
@@ -77,7 +78,7 @@ def track(x0, y0, x1, y1, width, wavy=False):
                            f'stroke-linejoin="round" d="{d}"/>')
     head = _poly(*((x1 + f * size * math.cos(ang + da), y1 + f * size * math.sin(ang + da))
                    for f, da in ((1, 0), (0.8, 2.4), (0.8, -2.4))))
-    return line(BLUE, width) + f'<path fill="{BLUE}" d="{head}"/>'
+    return line(TRACK, width) + f'<path fill="{TRACK}" d="{head}"/>'
 
 
 def neutron(cx, cy, r):
