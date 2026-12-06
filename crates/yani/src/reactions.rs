@@ -32,7 +32,7 @@ pub fn reaction_mt_pairs() -> impl Iterator<Item = (&'static str, i32)> {
     [("fission", 18), ("(n,fission)", 18)]
         .into_iter()
         .chain(
-            endf::transmutation_reactions()
+            endf::transmutation_reactions(endf::NEUTRON)
                 .iter()
                 .map(|r| (r.name, r.mts[0])),
         )

@@ -62,7 +62,7 @@ pub use angle_energy::{
 };
 pub use chain::{
     collect_q_values, q_values, reaction_particles, transmutation_reactions, Chain, Nuclide,
-    Projectile, QValues, ReactionInfo, ReactionParticles, ANYTHING, NEUTRON,
+    Projectile, QValues, ReactionInfo, ReactionParticles, ANYTHING, NEUTRON, PROJECTILES, PROTON,
 };
 pub use data::{gnds_name, zam, EV_PER_MEV, K_BOLTZMANN};
 pub use decay::{

@@ -53,7 +53,9 @@ pub struct Header {
     pub lrel: i64,
     /// The sublibrary: 0 photonuclear, 3 photo-atomic, 4 radioactive decay,
     /// 6 atomic relaxation, 10 incident neutron, 11 neutron-induced fission
-    /// yields, 12 thermal scattering, 113 electro-atomic.
+    /// yields, 12 thermal scattering, 113 electro-atomic, 10010 incident
+    /// proton. A projectile's reactions are ten times its `1000 Z + A`
+    /// ([`Projectile::of_nsub`](crate::chain::Projectile::of_nsub)).
     pub nsub: i64,
     pub nver: i64,
     pub temp: f64,
