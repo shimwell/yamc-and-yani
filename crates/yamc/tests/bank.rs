@@ -31,6 +31,7 @@ mod tests {
             replica: None,
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -73,6 +74,7 @@ mod tests {
             replica: None,
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -97,6 +99,7 @@ mod tests {
             replica: None,
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -241,6 +244,7 @@ mod tests {
             replica: None,
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
+            decay_class: yamc_particle::NO_DECAY_CLASS,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
