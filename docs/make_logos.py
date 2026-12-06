@@ -135,16 +135,19 @@ def logo(kind):
 
 
 def favicon(kind):
-    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one scale that
-    fits the wider row to the square; each row centred."""
+    """Square icon: the word in two rows, YA in blue over MC / NI in red. Both rows use one
+    letter scale, and the space between each row's two letters is set so both rows span the
+    same width."""
     rows = ((kind.upper()[:2], NEUTRON), (kind.upper()[2:], PROTON))
-    wide = lambda pair: sum(LETTERS[ch][0] for ch in pair) + GAP
-    gap = 3                                            # between the rows
-    s = min(min(62 / wide(p) for p, _ in rows), (62 - gap) / (2 * CAP))
-    y = (64 - 2 * CAP * s - gap) / 2
-    body = ""
+    inner = lambda pair: sum(LETTERS[ch][0] for ch in pair)   # the two letters, no space
+    span, gap, min_space = 62, 3, 2                    # row width, gap between rows, least letter spacing
+    s = min((span - min_space) / max(inner(p) for p, _ in rows), (64 - 2 - gap) / (2 * CAP))
+    y, body = (64 - 2 * CAP * s - gap) / 2, ""
     for pair, col in rows:
-        body += letters(pair, [col, col], (64 - wide(pair) * s) / 2, y, s)[0]
+        a, b = pair
+        space = span - inner(pair) * s
+        x = (64 - span) / 2
+        body += letters(a, [col], x, y, s)[0] + letters(b, [col], x + LETTERS[a][0] * s + space, y, s)[0]
         y += CAP * s + gap
     return svg(64, 64, body)
 
