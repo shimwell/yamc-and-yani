@@ -220,29 +220,6 @@ pub fn element(element: &str) -> Option<String> {
     std::path::Path::new(&path).is_dir().then_some(path)
 }
 
-/// Root of a raw ENDF/B-VIII.1 evaluation tree, for the tests that read
-/// evaluations no fixture carries (the photon route's Fe).
-///
-/// `YAMC_ENDF_DIR` when set, else `<home>/nuclear_data/endfb-viii.1-endf`. A
-/// different thing from the fixture cache and deliberately kept apart from it:
-/// these are the multi-gigabyte source evaluations, and no CI job fetches them,
-/// so the tests that want them skip everywhere but a machine that has them.
-/// The NJOY tests do not read this: the two evaluations they convert are
-/// committed in `crates/yamc-convert/tests/fixtures`.
-///
-/// Here rather than spelled out per test because the home half is the same rule:
-/// `std::env::var("HOME")` resolves to nothing on Windows, and a per-test path
-/// built from it lands under an empty string.
-pub fn endf_evaluations() -> PathBuf {
-    if let Some(dir) = std::env::var_os("YAMC_ENDF_DIR").filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    yamc_nuclide::url_cache::home_dir()
-        .expect("no home directory: set YAMC_ENDF_DIR, or HOME (USERPROFILE on Windows)")
-        .join("nuclear_data")
-        .join("endfb-viii.1-endf")
-}
-
 /// Whether `njoy` is on PATH, for the tests that run the real NJOY.
 ///
 /// PATH is searched rather than NJOY run, since NJOY writes its listing

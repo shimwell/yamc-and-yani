@@ -3,10 +3,10 @@
 //! handed.
 //!
 //! `crates/yamc-convert/src/photon.rs` carries no unit tests of its own, and
-//! the two integration tests that run the photon route assert `is_file()` and
-//! nothing else, one of them skipping entirely on a clean checkout. So until
-//! this file no test compared a single value in those four sections against
-//! the evaluation it came from.
+//! the two other integration tests that run the photon route check that the
+//! sections are written and that Fe's load through the reader, not what they
+//! hold. So this file is the one that compares values in those four sections
+//! against the evaluation they came from.
 //!
 //! # Why a slot swap is the failure to look for
 //!

@@ -7305,6 +7305,7 @@ dependencies = [
  "nuclear-data-schema",
  "serde_json",
  "tempfile",
+ "yamc-element",
  "yamc-nuclide",
  "yamc-test-cache",
 ]
