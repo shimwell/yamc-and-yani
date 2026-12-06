@@ -134,13 +134,13 @@ def logo(kind):
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
-def favicon(kind):
-    """Square icon: the Y over a smaller copy of the motif (yani's without the "neutron +",
-    for which there is no room)."""
-    s, m = 0.18, 0.34                                  # scale of the Y (196 x 200) and of the motif
-    body, _ = letters("Y", [NEUTRON], 32 - 98 * s, 1, s)
-    x0 = 2 + (RN if kind == "yamc" else RZ) * m        # middle of the first particle
-    return svg(64, 64, body + motif(kind, x0, 61, 57 - 2 * RZ * m, m, plus=False))
+def favicon(kind, colours=(PROTON, PROTON)):
+    """Square icon: the last two letters (MC, NI), in the logo's colours, filling the width."""
+    pair = kind.upper()[2:]
+    wide = sum(LETTERS[ch][0] for ch in pair) + GAP
+    s = 62 / wide
+    body, _ = letters(pair, list(colours), 1, 32 - CAP * s / 2, s)
+    return svg(64, 64, body)
 
 
 def main():
