@@ -15,6 +15,7 @@ __all__ = [
     "AngleDistribution",
     "BoundingBox",
     "Cell",
+    "CellOverlap",
     "ClearanceResult",
     "Cone",
     "ConicalFrustum",
@@ -47,6 +48,7 @@ __all__ = [
     "NeutronSource",
     "Nuclide",
     "OffsetSurface",
+    "OverlapReport",
     "Particle",
     "ParticleTrack",
     "PhotonCoefficients",
@@ -425,6 +427,23 @@ class Cell:
         r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this cell. See the docs for keyword arguments."""
+
+@typing.final
+class CellOverlap:
+    r"""
+    One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
+    their ids, the estimated `volume` (cm³) they share, its `std_dev`, and the
+    number of sampled points (`num_hits`) found in both.
+    """
+    @property
+    def cell_ids(self) -> tuple[builtins.int, builtins.int]: ...
+    @property
+    def volume(self) -> builtins.float: ...
+    @property
+    def std_dev(self) -> builtins.float: ...
+    @property
+    def num_hits(self) -> builtins.int: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class ClearanceResult:
@@ -1527,6 +1546,38 @@ class Geometry:
         Raises:
             ValueError: If sampling is needed, the bounding box is infinite
                 and none is given.
+        """
+    def check_overlaps(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> OverlapReport:
+        r"""
+        Check the geometry for overlapping cells and for gaps.
+        
+        Each sampled point is tested against every cell that could hold it,
+        so every overlap at that point is seen. Points are drawn in the
+        geometry's box and in each cell's own box, so an overlap involving a
+        small cell is found about as easily as one between large cells. A gap
+        is a point inside the geometry's vacuum boundary that no cell holds.
+        
+        When every cell and the space inside the vacuum boundary have exact
+        volumes, their sums are compared first: if they agree, nothing is
+        sampled. Otherwise sampling finds where the difference is.
+        
+        The check is statistical: "no overlaps" means none larger than
+        ``missed_volume`` was seen.
+        
+        Args:
+            samples: Points to sample in each box. Defaults to 100,000 when
+                ``max_runtime`` is not given either.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            bounding_box: Optional BoundingBox to sample within. Defaults to
+                the geometry's bounding box.
+            seed: Optional RNG seed (default 1).
+        
+        Returns:
+            An :class:`OverlapReport`.
+        
+        Raises:
+            ValueError: If the bounding box is infinite and none is given.
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
@@ -4604,6 +4655,39 @@ class Nuclide:
             >>> if reaction:
             ...     print(f"Sampled MT {reaction['mt_number']}")
         """
+
+@typing.final
+class OverlapReport:
+    r"""
+    What :meth:`Geometry.check_overlaps` found.
+    
+    Attributes:
+        overlaps: Each overlapping pair of cells, as a :class:`CellOverlap`.
+        gap_volume: Estimated volume (cm³) inside the geometry's vacuum
+            boundary that no cell holds, or None when the geometry has no
+            vacuum boundary to test against.
+        gap_std_dev: Standard deviation of ``gap_volume``, or None.
+        missed_volume: An overlap or gap smaller than this (cm³) may have
+            gone unseen: ``3 / samples`` of the geometry's box, the 95% bound
+            for no hits. 0 when exact volumes settled the check.
+        samples: Points sampled, over every box.
+        stop_reason: ``"analytical"`` (the cells' exact volumes add up to the
+            volume inside the vacuum boundary, so nothing was sampled),
+            ``"samples"`` or ``"max_runtime"``.
+    """
+    @property
+    def overlaps(self) -> builtins.list[CellOverlap]: ...
+    @property
+    def gap_volume(self) -> typing.Optional[builtins.float]: ...
+    @property
+    def gap_std_dev(self) -> typing.Optional[builtins.float]: ...
+    @property
+    def missed_volume(self) -> builtins.float: ...
+    @property
+    def samples(self) -> builtins.int: ...
+    @property
+    def stop_reason(self) -> builtins.str: ...
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class Particle:
