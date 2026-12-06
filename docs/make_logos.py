@@ -2,11 +2,11 @@
 
     python docs/make_logos.py
 
-Each logo is a wordmark with a reaction drawn beneath it: a neutron flies into a
-nucleus, which sends out a particle above a gamma (a wavy line). For yamc, a
-neutron and photon transport code, the particle sent out is a neutron, as in
-inelastic scattering. For yani, an activation and decay code, it is a beta
-electron from the activated nucleus. The letters are polygons defined here, not font glyphs, so the
+Each logo is a wordmark in the colours of the nucleons, YA in neutron blue and
+MC / NI in proton red, with a motif drawn beneath it. yamc, a neutron and
+photon transport code, shows a neutron travelling right above a photon (a wavy
+line) travelling left. yani, an activation and decay code, shows a neutron plus
+a nucleus, and the gamma that leaves it. The letters are polygons defined here, not font glyphs, so the
 output does not depend on which fonts are installed. To change the look, edit
 the constants and shapes below and run the script again.
 
@@ -16,10 +16,8 @@ installed, and skips them with a message if it is not.
 import math
 from pathlib import Path
 
-BLUE, ORANGE = "#16547f", "#ee761b"   # letters, sampled from the original yamc logo
-TRACK = "#1a1a1a"                     # the neutron track and the gamma
-PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons, in yamc too
-ELECTRON = "#499659"                    # the beta particle in yani
+PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons; the letters too
+TRACK = "#1a1a1a"                        # tracks, gammas and the plus sign
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
 
@@ -97,18 +95,26 @@ def nucleus(cx, cy, r):
     return "".join(dot(cx + dx, cy + dy, rn, c) for (dx, dy), c in zip(pos, cols))
 
 
-RN, RZ, RE = 16, 32, 10           # radius of a free neutron, the nucleus and the electron
+RN, RZ = 16, 32                   # radius of a free neutron and of the nucleus
 
 
-def reaction(kind, x0, mx, x1, cy, s=1.0):
-    """A neutron at x0 flies right into a nucleus at mx, which sends out a particle (upper
-    track: a neutron for yamc, a beta electron for yani) and a gamma (lower, wavy), both
-    running right to x=x1. All sizes are scaled by s; x0=None leaves out the incoming neutron."""
-    col, r = (NEUTRON, RN * s) if kind == "yamc" else (ELECTRON, RE * s)
-    rn, rz, dy, w, g = RN * s, RZ * s, 17 * s, 9 * s, 7 * s
-    incoming = "" if x0 is None else dot(x0, cy, rn, NEUTRON) + track(x0 + rn + g, cy, mx - rz - g, cy, w)
-    return (incoming + track(mx + rz + g, cy - dy, x1 - 2 * r - g / 2, cy - dy, w) + dot(x1 - r, cy - dy, r, col)
-            + track(mx + rz + g, cy + dy, x1, cy + dy, w, wavy=True) + nucleus(mx, cy, rz))
+def motif(kind, x0, x1, top, s=1.0, plus=True):
+    """The motif in the band from x0 to x1 and from y=top down 2*RZ*s; all sizes scaled by s.
+    yamc: a neutron flying right, above a photon flying left.
+    yani: a neutron + a nucleus, with a gamma leaving the nucleus to the right; plus=False
+    leaves out the "neutron +"."""
+    rn, rz, w, g = RN * s, RZ * s, 9 * s, 9 * s
+    if kind == "yamc":
+        y1, y2 = top + rn, top + 2 * rz - 6 * s
+        return (dot(x0 + rn, y1, rn, NEUTRON) + track(x0 + 2 * rn + g, y1, x1, y1, w)
+                + track(x1, y2, x0, y2, w, wavy=True))
+    cy, p = top + rz, rn                               # p: half the length of the plus sign's bars
+    px = x0 + 2 * rn + g + p
+    nx = px + p + g + rz if plus else x0 + rz
+    plus = plus and (f'<path stroke="{TRACK}" stroke-width="{w:g}" stroke-linecap="round" '
+            f'd="M{px - p:.1f},{cy:.1f} H{px + p:.1f} M{px:.1f},{cy - p:.1f} V{cy + p:.1f}"/>')
+    incoming = dot(x0 + rn, cy, rn, NEUTRON) + plus if plus else ""
+    return incoming + nucleus(nx, cy, rz) + track(nx + rz + g, cy, x1, cy, w, wavy=True)
 
 
 def svg(w, h, body):
@@ -117,22 +123,20 @@ def svg(w, h, body):
 
 
 def logo(kind):
-    """The wordmark with the reaction running right beneath the letters, so it covers none of
-    them: the incoming neutron sits under the middle of the Y and the nucleus under the
-    middle of the word."""
-    word, pad, gap = kind.upper(), 12, 14
-    body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, pad)
+    """The wordmark with the motif beneath the letters, so it covers none of them."""
+    word, pad = kind.upper(), 12
+    body, xs = letters(word, [NEUTRON, NEUTRON, PROTON, PROTON], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
-    cy = pad + CAP + gap + RZ
-    return svg(w, cy + RZ + pad, body + reaction(kind, xs[0] + LETTERS["Y"][0] / 2, w / 2, w - pad, cy))
+    top = pad + CAP + 16
+    return svg(w, top + 2 * RZ + pad, body + motif(kind, pad + 4, w - pad, top))
 
 
 def favicon(kind):
-    """Square icon: the Y over the nucleus and what leaves it; the incoming neutron is left
-    out, as it would not fit legibly at 16 px."""
-    s, m = 0.21, 0.32                                  # scale of the Y (196 x 200) and of the reaction
-    body, _ = letters("Y", [BLUE], 32 - 98 * s, 1, s)
-    return svg(64, 64, body + reaction(kind, None, 2 + RZ * m, 63, 63 - RZ * m, m))
+    """Square icon: the Y over a smaller copy of the motif (yani's without the "neutron +",
+    for which there is no room)."""
+    s, m = 0.18, 0.34                                  # scale of the Y (196 x 200) and of the motif
+    body, _ = letters("Y", [NEUTRON], 32 - 98 * s, 1, s)
+    return svg(64, 64, body + motif(kind, 2, 61, 57 - 2 * RZ * m, m, plus=False))
 
 
 def main():
