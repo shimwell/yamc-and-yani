@@ -359,6 +359,30 @@ impl Geometry {
             }
         }
 
+        // --- Exact volumes -----------------------------------------------------
+        // A cell with no volume given takes its exact one where its region
+        // has a proven closed form, and a material with no volume takes the
+        // total of its cells' once every cell holding it has one, so a
+        // transmutable material in such cells needs no volume calculation.
+        for cell in cells.iter_mut().filter(|c| c.volume.is_none()) {
+            cell.volume = cell.exact_volume();
+        }
+        for (slot, material) in materials.iter_mut().enumerate() {
+            if material.volume.is_some() {
+                continue;
+            }
+            let held: Option<Vec<f64>> = cells
+                .iter()
+                .filter(|c| c.material_idx == Some(slot as u32))
+                .map(|c| c.volume)
+                .collect();
+            if let Some(held) = held.filter(|v| !v.is_empty()) {
+                let mut m = (**material).clone();
+                m.volume = Some(held.iter().sum());
+                *material = Arc::new(m);
+            }
+        }
+
         // --- Build BVH over cell bounding boxes ---------------------------------
         let items: Vec<(u32, yamc_geo::BoundingBox)> = cells
             .iter()

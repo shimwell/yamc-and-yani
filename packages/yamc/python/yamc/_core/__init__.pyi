@@ -252,10 +252,11 @@ class Cell:
     @property
     def volume(self) -> typing.Optional[builtins.float]:
         r"""
-        Volume of the cell in cm^3.
+        Volume of the cell in cm^3: the one given, the exact one for a
+        region with a provable closed form, or the last calculated.
         
         Returns:
-            Float volume or None if not set
+            Float volume or None if not known
         """
     @volume.setter
     def volume(self, value: typing.Optional[builtins.float]) -> None: ...
@@ -333,7 +334,11 @@ class Cell:
             name: Optional name label.
             material: Material for the cell. When ``fill`` is given this
                 is the complement, filling the region minus the mesh body.
-            volume: Optional known volume in cm^3.
+            volume: Optional known volume in cm^3. When not given, a cell
+                without a fill whose region has a provable closed form (a
+                sphere, torus, cylinder or cone closed by planes across its
+                axis, a polyhedron of planes, or shells, pipes and holes made
+                from these) takes its exact volume.
             fill: Optional :class:`MeshGeometry` body embedded in the
                 cell. Its volumes keep their own materials; the cell's
                 CSG surfaces still bound everything.
@@ -367,9 +372,10 @@ class Cell:
         """
     def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
-        Estimate the volume of this cell by stochastic sampling.
+        The volume of this cell: exact where its region has a provable closed
+        form and it has no fill, otherwise estimated by stochastic sampling.
         
-        Sets `cell.volume` to the estimated value and returns a VolumeResult.
+        Sets `cell.volume` to the result and returns a VolumeResult.
         For a cell with a mesh ``fill`` the estimate covers the complement
         only (the region minus the placed body), which is the space the
         cell's own material occupies.
@@ -1501,12 +1507,14 @@ class Geometry:
         """
     def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
         r"""
-        Estimate volumes of all cells by stochastic sampling.
+        Volumes of all cells: exact where a cell's region has a provable
+        closed form, otherwise estimated by stochastic sampling.
         
-        Populates each cell's `volume` attribute with the estimated value, and
-        the volume of each cell's material. A material held by several cells
-        (cells given the same Material, or the volumes of a mesh fill that
-        share one) gets the total of those cells.
+        Populates each cell's `volume` attribute, and the volume of each
+        cell's material. A material held by several cells (cells given the
+        same Material, or the volumes of a mesh fill that share one) gets the
+        total of those cells. When every cell's volume is exact, nothing is
+        sampled.
         
         Args:
             samples: Number of random points to sample (default 100,000)
@@ -1517,7 +1525,8 @@ class Geometry:
             Dictionary mapping cell id -> VolumeResult
         
         Raises:
-            ValueError: If the bounding box is infinite and none is given.
+            ValueError: If sampling is needed, the bounding box is infinite
+                and none is given.
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
@@ -5270,7 +5279,10 @@ class Region:
         """
     def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
-        Estimate the volume of this region by stochastic sampling.
+        The volume of this region: exact where it has a provable closed form
+        (a sphere, torus, cylinder or cone closed by planes across its axis, a
+        polyhedron of planes, or shells, pipes and holes made from these),
+        otherwise estimated by stochastic sampling.
         
         Args:
             samples: Number of random points to sample (default 100,000)
@@ -8925,8 +8937,10 @@ class UnstructuredMesh:
 @typing.final
 class VolumeResult:
     r"""
-    Result of a stochastic volume calculation: the estimated `volume`, its
-    `std_dev`, and the number of `num_hits` sampled inside the cell.
+    Result of a volume calculation: the `volume`, its `std_dev`, the number of
+    `num_hits` sampled inside the cell, and `stop_reason`: ``"analytical"``
+    for an exact volume (``std_dev`` 0, no samples), ``"samples"`` for one
+    estimated from the sample count asked for.
     """
     @property
     def volume(self) -> builtins.float: ...
@@ -8934,6 +8948,8 @@ class VolumeResult:
     def std_dev(self) -> builtins.float: ...
     @property
     def num_hits(self) -> builtins.int: ...
+    @property
+    def stop_reason(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final

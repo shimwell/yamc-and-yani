@@ -876,14 +876,7 @@ impl PyMeshGeometry {
         let measures = &self.inner.mesh.topology.volume_measures;
         let mut out = HashMap::with_capacity(measures.len());
         for (i, &v) in measures.iter().enumerate() {
-            out.insert(
-                i as u32,
-                crate::geometry::PyVolumeResult {
-                    volume: v,
-                    std_dev: 0.0,
-                    num_hits: 0,
-                },
-            );
+            out.insert(i as u32, crate::geometry::PyVolumeResult::analytical(v));
         }
         out
     }

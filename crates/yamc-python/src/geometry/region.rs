@@ -117,7 +117,10 @@ impl PyRegion {
         PyBoundingBox::new(bbox.lower_left, bbox.upper_right)
     }
 
-    /// Estimate the volume of this region by stochastic sampling.
+    /// The volume of this region: exact where it has a provable closed form
+    /// (a sphere, torus, cylinder or cone closed by planes across its axis, a
+    /// polyhedron of planes, or shells, pipes and holes made from these),
+    /// otherwise estimated by stochastic sampling.
     ///
     /// Args:
     ///     samples: Number of random points to sample (default 100,000)
@@ -135,6 +138,7 @@ impl PyRegion {
     ) -> pyo3::PyResult<crate::geometry::PyVolumeResult> {
         let region = &self.region;
         crate::geometry::compute_single_volume(
+            region.exact_volume(),
             samples,
             bounding_box,
             seed,

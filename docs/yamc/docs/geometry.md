@@ -401,8 +401,31 @@ print(
 
 ### Volume calculation
 
-Stochastic volume calculation samples random points and checks which cell
-contains each one. Use it to find the volumes of CSG cells.
+A cell whose region has a provable closed form gets its exact volume when it
+is built, with no sampling. Proven shapes are the inside of a sphere or torus,
+a cylinder or cone closed by planes across its axis, any bounded polyhedron of
+planes, and unions, intersections and differences of these where one provably
+holds or misses the others: spherical, cylindrical and toroidal shells, pipes,
+and a block with holes inside it. A geometry also gives a material with no
+volume the total of its cells' volumes once every one of them is known, so a
+transmutable material in such cells needs no volume calculation.
+
+<!-- doctest: skip -->
+```python
+outer = yamc.Cylinder(axis="z", radius=3.0)
+inner = yamc.Cylinder(axis="z", radius=2.0)
+pipe = yamc.Cell(
+    region=outer.below & inner.above
+    & yamc.Plane(axis="z", offset=0.0).above & yamc.Plane(axis="z", offset=5.0).below
+)
+print(pipe.volume)  # pi (3^2 - 2^2) 5 = 78.54 cm^3
+```
+
+Any other cell is left without a volume, and ``calculate_volume`` estimates
+it by sampling random points and checking which cell contains each one. For a
+cell with an exact volume it returns that, with ``std_dev`` 0 and
+``stop_reason`` ``"analytical"``; ``Geometry.calculate_volume`` samples only the
+cells without one, and nothing when every cell is exact.
 
 <!-- doctest: skip -->
 ```python

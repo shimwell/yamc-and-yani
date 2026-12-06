@@ -135,7 +135,11 @@ impl PyCell {
     ///     name: Optional name label.
     ///     material: Material for the cell. When ``fill`` is given this
     ///         is the complement, filling the region minus the mesh body.
-    ///     volume: Optional known volume in cm^3.
+    ///     volume: Optional known volume in cm^3. When not given, a cell
+    ///         without a fill whose region has a provable closed form (a
+    ///         sphere, torus, cylinder or cone closed by planes across its
+    ///         axis, a polyhedron of planes, or shells, pipes and holes made
+    ///         from these) takes its exact volume.
     ///     fill: Optional :class:`MeshGeometry` body embedded in the
     ///         cell. Its volumes keep their own materials; the cell's
     ///         CSG surfaces still bound everything.
@@ -190,7 +194,13 @@ impl PyCell {
         inner
             .assign_cell_id(id)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        inner.volume = volume;
+        // A cell filled by a mesh holds its material in the region minus the
+        // body, so only an unfilled cell takes its region's exact volume.
+        inner.volume = volume.or_else(|| {
+            fill.is_none()
+                .then(|| inner.region.exact_volume())
+                .flatten()
+        });
         Ok(PyCell {
             inner,
             py_material: material,
@@ -219,10 +229,11 @@ impl PyCell {
         self.inner.set_cell_id(id);
     }
 
-    /// Volume of the cell in cm^3.
+    /// Volume of the cell in cm^3: the one given, the exact one for a
+    /// region with a provable closed form, or the last calculated.
     ///
     /// Returns:
-    ///     Float volume or None if not set
+    ///     Float volume or None if not known
     #[getter]
     pub fn volume(&self) -> Option<f64> {
         self.inner.volume
@@ -330,9 +341,10 @@ impl PyCell {
         self.inner.contains((x, y, z))
     }
 
-    /// Estimate the volume of this cell by stochastic sampling.
+    /// The volume of this cell: exact where its region has a provable closed
+    /// form and it has no fill, otherwise estimated by stochastic sampling.
     ///
-    /// Sets `cell.volume` to the estimated value and returns a VolumeResult.
+    /// Sets `cell.volume` to the result and returns a VolumeResult.
     /// For a cell with a mesh ``fill`` the estimate covers the complement
     /// only (the region minus the placed body), which is the space the
     /// cell's own material occupies.
@@ -367,7 +379,15 @@ impl PyCell {
         };
         #[cfg(not(feature = "mesh"))]
         let _ = py;
+        #[cfg(feature = "mesh")]
+        let exact = fill_view
+            .is_none()
+            .then(|| cell.region.exact_volume())
+            .flatten();
+        #[cfg(not(feature = "mesh"))]
+        let exact = cell.region.exact_volume();
         let result = crate::geometry::compute_single_volume(
+            exact,
             samples,
             bounding_box,
             seed,
