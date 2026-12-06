@@ -279,14 +279,16 @@ pub(crate) fn find_or_lose_cell(
         particle.position[2],
     );
     let found = if particle.previous_cell_index != yamc_particle::particle::NO_CELL {
-        // For CSG the neighbor lists locate the cell only; a fill host is
-        // refined to the embedded mesh volume containing the point
-        // (geometry.find_cell_index resolves fills itself).
-        geometry
-            .locate_cell(neighbor_lists, pos, particle.previous_cell_index as usize)
-            .map(|idx| geometry.resolve_fill_at(idx, pos))
+        // A host cell resolves to the member of a body holding the point,
+        // in the particle's configuration.
+        geometry.locate_cell(
+            neighbor_lists,
+            pos,
+            particle.previous_cell_index as usize,
+            particle.configuration as usize,
+        )
     } else {
-        geometry.find_cell_index_along(pos, particle.direction)
+        geometry.find_cell_index_along_in(pos, particle.direction, particle.configuration as usize)
     };
     match found {
         Some(idx) => {
@@ -422,6 +424,7 @@ fn verify_crossing(
         particle.position,
         particle.direction,
         dist_surface,
+        particle.configuration as usize,
     ) {
         handle_lost_particle(
             particle,
@@ -713,6 +716,7 @@ pub(crate) fn transport_particle<T: Tracker>(
             particle.direction,
             on_surface(particle),
             dist_collision,
+            particle.configuration as usize,
         ) {
             let dist_surface = boundary_hit.distance;
             // A window face on a cell surface (or within the surface
@@ -756,6 +760,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                     &mut boundary_hit,
                     particle.position,
                     particle.direction,
+                    particle.configuration as usize,
                 );
                 let segment = ctx.replica.and_then(|r| {
                     replica::ReplicaSegment::new(r, particle, cell.material_idx, dist_surface)
@@ -1381,6 +1386,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 particle.direction,
                 on_surface(particle),
                 dist_collision,
+                particle.configuration as usize,
             );
             // While importances are estimated, the flight stops at the next
             // face between importance bins short of the boundary and the
@@ -1426,6 +1432,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                         &mut boundary_hit,
                         particle.position,
                         particle.direction,
+                        particle.configuration as usize,
                     );
                     // A surface step flies against the local Σ_t, so its
                     // replica factors are surface tracking's.
@@ -1642,7 +1649,12 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             particle.position[1],
             particle.position[2],
         );
-        let post_idx = match geometry.locate_cell(neighbor_lists, pos, pre_flight_cell_idx) {
+        let post_idx = match geometry.locate_cell(
+            neighbor_lists,
+            pos,
+            pre_flight_cell_idx,
+            particle.configuration as usize,
+        ) {
             Some(idx) => idx,
             None => {
                 // True track-length mesh tallies still see the

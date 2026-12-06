@@ -1773,14 +1773,14 @@ impl PyModel {
             })
         };
 
-        // A mesh-filled CSG cell must ship its raster too: the
-        // browser sampler reads `geometry_json`, where a fill is only an identity
-        // fingerprint, so it would draw the bare CSG frame and hide the fill body
-        // the particles actually see. `presampled` resolves fills (it goes
+        // A geometry with bodies must ship its raster too: the browser
+        // sampler reads `geometry_json`, where a body is only an identity
+        // fingerprint, so it would draw the bare CSG frame and hide the body
+        // the particles actually see. `presampled` resolves bodies (it goes
         // through `Geometry::find_cell`), so it is the authoritative view and
-        // `viewer.js` refuses to re-sample when `HAS_MESH_FILLS` is set.
-        let has_mesh_fills = match &self.inner.geometry {
-            yamc::geometry::backend::GeometryKind::Csg(g) => g.has_mesh_fills(),
+        // `viewer.js` refuses to re-sample when `HAS_BODIES` is set.
+        let has_bodies = match &self.inner.geometry {
+            yamc::geometry::backend::GeometryKind::Csg(g) => g.has_bodies(),
             #[cfg(feature = "mesh")]
             yamc::geometry::backend::GeometryKind::Mesh(_) => false,
         };
@@ -1797,12 +1797,11 @@ impl PyModel {
         // hides WASM compile + first-sample latency behind the pre-sample. For
         // plain CSG the browser sampler is fast enough to render directly and the
         // ~3-4 MB base64 grid was pure file-size bloat.
-        let presampled_for_html =
-            if geometry_kind == "mesh" || has_mesh_fills || !browser_can_sample {
-                Some(&presampled)
-            } else {
-                None
-            };
+        let presampled_for_html = if geometry_kind == "mesh" || has_bodies || !browser_can_sample {
+            Some(&presampled)
+        } else {
+            None
+        };
         // Surface name + identity table for hover tooltips. CSG-only;
         // mesh geometries don't have a CsgGeometry to walk.
         let surface_table = match &self.inner.geometry {
@@ -1823,7 +1822,7 @@ impl PyModel {
             color_map.as_ref(),
             Some(&source_dist_json),
             presampled_for_html,
-            has_mesh_fills,
+            has_bodies,
             surface_table.as_deref(),
         );
 

@@ -1,4 +1,4 @@
-"""Transport agreement for mesh-filled cells.
+"""Transport agreement for mesh bodies placed in CSG cells.
 
 The two-region fixture is an exact axis-aligned unit cube split at x=0.5,
 so a pure-CSG twin of the hybrid model exists: identical materials,
@@ -31,7 +31,7 @@ N_PARTICLES = 1_000_000
 #
 # Measured z: complement 0.77, fuel 0.73, moderator 0.19. Unlike the fixture
 # parity tests in `test_arrow_fixture_parity.py`, the two models here differ
-# enough (mesh fill inside a CSG sphere versus pure CSG) to decorrelate their
+# enough (mesh body inside a CSG sphere versus pure CSG) to decorrelate their
 # random streams, so this really is a statistical comparison.
 #
 # Teeth: moving the twin's split plane from x = 0.5 to 0.55 fails at 11.3
@@ -77,7 +77,7 @@ def test_hybrid_matches_pure_csg_twin():
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": fuel, "moderator": moderator})
     chamber = yamc.Cell(
-        region=sphere.below, material=complement, name="chamber", fill=mesh
+        region=sphere.below, material=complement, name="chamber", bodies=[yamc.Body(mesh=mesh)]
     )
     hybrid = yamc.Geometry([chamber])
     # Embedded volumes are ordinary cells: address them via geometry.cells.
@@ -134,7 +134,7 @@ def test_same_material_fill_is_invisible():
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
 
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": iron, "moderator": iron})
-    filled_cell = yamc.Cell(region=sphere.below, material=iron, fill=mesh)
+    filled_cell = yamc.Cell(region=sphere.below, material=iron, bodies=[yamc.Body(mesh=mesh)])
     filled_tally = yamc.Tally(scores=["flux"], name="flux")
     filled = _run(yamc.Geometry([filled_cell]), [filled_tally])[filled_tally]
 
@@ -215,7 +215,8 @@ def test_a_mesh_made_without_imprinting_fills_a_cell_like_its_csg_twin(tmp_path)
 
     mesh = yamc.MeshGeometry.from_arrow(path, materials())
     assert mesh.discontinuous
-    filled = yamc.Geometry([yamc.Cell(region=chamber(), name="chamber", fill=mesh)])
+    body = yamc.Body(mesh=mesh)
+    filled = yamc.Geometry([yamc.Cell(region=chamber(), name="chamber", bodies=[body])])
     fill_cells = [next(c for c in filled.cells if c.name.endswith(f"_{t}")) for t in "ab"]
     fill_flux = run(filled, fill_cells, 1)
 

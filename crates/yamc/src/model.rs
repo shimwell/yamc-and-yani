@@ -817,7 +817,7 @@ impl Model {
 
     /// The box a whole-model mesh geometry transports particles in, as
     /// `[xmin, ymin, zmin, xmax, ymax, zmax]`, or `None` for a CSG geometry
-    /// (mesh fills included, whose CSG cells bound them).
+    /// (bodies included, whose host cells bound them).
     ///
     /// A mesh with a vacuum boundary (a `graveyard_offset` box or a
     /// `boundary:vacuum` group) keeps it and reports its bounding box. One
@@ -3968,14 +3968,13 @@ impl Model {
         self.check_decay_photon_sources()?;
         self.validate_source_domains()?;
 
-        // Mesh-filled cells require surface tracking: Woodcock/hybrid
-        // flights cross cells against a global majorant and never see the
-        // embedded mesh surfaces, so results would be silently biased.
-        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_mesh_fills() {
+        // Bodies require surface tracking: Woodcock/hybrid flights cross
+        // cells against a global majorant and never see the body surfaces,
+        // so results would be silently biased.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_bodies() {
             return Err(format!(
-                "tracking_mode='{}' does not support mesh-filled cells: delta \
-                 tracking never sees the embedded mesh surfaces. Use \
-                 tracking_mode='surface'.",
+                "tracking_mode='{}' does not support bodies (Cell(bodies=...)): \
+                 delta tracking never sees the body surfaces. Use tracking_mode='surface'.",
                 self.tracking_mode
             ));
         }
@@ -5106,9 +5105,10 @@ impl Model {
                                         let p = &particle;
                                         let cell = self
                                             .geometry
-                                            .find_cell_index_along(
+                                            .find_cell_index_along_in(
                                                 (p.position[0], p.position[1], p.position[2]),
                                                 p.direction,
+                                                p.configuration as usize,
                                             )
                                             .and_then(|i| self.geometry.cells()[i].cell_id);
                                         tracker.record_birth(

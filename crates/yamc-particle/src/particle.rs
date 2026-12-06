@@ -150,6 +150,11 @@ pub struct Particle {
     /// bin it last entered, on a pass that estimates importances), which a
     /// split copy or a secondary inherits; [`NO_IMPORTANCE_ENTRY`] otherwise.
     pub importance_entry: u32,
+    /// The geometry configuration the particle is transported in: which
+    /// placement each body of the geometry takes (see
+    /// `yamc::geometry::body`). 0 unless a run sets several configurations.
+    /// Secondaries take their parent's (the bank stamps it).
+    pub configuration: u16,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
     pub history: Vec<CollisionEvent>,
@@ -176,6 +181,7 @@ impl Particle {
             birth_mt: 0,                  // Set by the reaction that makes a secondary
             replica: None,
             importance_entry: NO_IMPORTANCE_ENTRY,
+            configuration: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
         }

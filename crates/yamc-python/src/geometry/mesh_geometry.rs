@@ -52,8 +52,8 @@ use yamc::geometry::mesh::MeshGeometry;
 ///   box position sets how much of that material surrounds the model, so
 ///   *graveyard_offset* must be given explicitly.
 ///
-/// Used as the fill of a CSG cell, the mesh gets no box: the CSG geometry
-/// bounds it.  Without any of these, a particle with no surface ahead of it
+/// Placed in a CSG cell as a :class:`Body`, the mesh gets no box: the CSG
+/// geometry bounds it.  Without any of these, a particle with no surface ahead of it
 /// is a lost particle.
 ///
 /// A mesh made without imprinting (``from_cadquery(..., imprint=False)``)
@@ -124,8 +124,8 @@ pub struct PyMeshGeometry {
     /// Implicit complement material stored for rebuild.
     ic_mat: Option<Arc<yamc_materials::material::Material>>,
     /// The Material objects given (the dict's values, then the implicit
-    /// complement), so a Geometry this fills can refuse two different
-    /// objects with one id across its cells and fills.
+    /// complement), so a Geometry this is a body of can refuse two different
+    /// objects with one id across its cells and bodies.
     pub(crate) py_materials: Arc<Vec<Py<PyMaterial>>>,
     /// Current graveyard offset.
     graveyard_offset: Option<f64>,
@@ -1088,7 +1088,7 @@ impl PyMeshGeometry {
             None,
             None,
             Some(&presampled),
-            // A pure mesh geometry has no CSG fills; the WASM mesh sampler
+            // A pure mesh geometry has no bodies; the WASM mesh sampler
             // resolves its volumes directly.
             false,
             // Mesh geometries don't carry CSG surfaces to hover over.

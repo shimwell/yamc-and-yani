@@ -58,10 +58,11 @@ use yamc_tallies::{CylindricalMesh, EnergyFilter, MeshFilter, RegularRectangular
 
 use crate::geo::BoundingBox;
 use crate::geometry::backend::GeometryKind;
+use crate::geometry::body::Placement;
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose::{
     binned, cell_names, check_inputs, need_neutron_source, step_times, Budget, DoseTally,
-    Placement, ShutdownDose, Stage, StagedRun, Step,
+    ShutdownDose, Stage, StagedRun, Step,
 };
 use crate::track::NoOpTracker;
 use crate::util::fast_rng::FastRng;

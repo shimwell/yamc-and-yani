@@ -13,6 +13,7 @@ from . import _decay_photons as _decay_photons
 from . import materials as materials
 __all__ = [
     "AngleDistribution",
+    "Body",
     "BoundingBox",
     "Cell",
     "CellOverlap",
@@ -165,6 +166,108 @@ class AngleDistribution:
         """
 
 @typing.final
+class Body:
+    r"""
+    A body: geometry in its own local frame, placed inside a host cell.
+    
+    A body is either a list of :class:`Cell` objects (a CSG universe,
+    defined in the body's own frame) or a :class:`MeshGeometry` (a CAD
+    body). Give it to a host cell with ``Cell(bodies=[...])``. The placed
+    body overlays its host: a point inside one of the body's cells belongs
+    to that cell, and anywhere else inside the host region belongs to the
+    host, whose own material fills the space around the body. No region
+    has to be cut to make room for it.
+    
+    ``translation`` and ``rotation`` place the body in the host's frame.
+    A named body can be moved, or taken out, between the configurations of
+    a model (for example between the steps of a shutdown dose schedule).
+    
+    The geometry checks that the body lies inside its host (unless
+    ``allow_clipping``), and that bodies sharing a host do not overlap.
+    A CSG body's cells must be bounded, and their surfaces must transmit
+    (the host's surfaces bound the problem) and belong to this body alone.
+    
+    Examples:
+        >>> import yamc
+        >>> steel = yamc.Material(composition={"Fe": 1.0}, density=7.874)
+        >>> ball = yamc.Sphere(radius=10.0)
+        >>> plug = yamc.Body(
+        ...     name="port plug",
+        ...     cells=[yamc.Cell(region=ball.below, material=steel)],
+        ...     translation=(0.0, 0.0, 50.0),
+        ... )
+        >>> hall_box = yamc.Sphere(radius=500.0, boundary="vacuum")
+        >>> hall = yamc.Cell(region=hall_box.below, name="hall", bodies=[plug])
+        >>> geometry = yamc.Geometry([hall])
+    """
+    @property
+    def name(self) -> typing.Optional[builtins.str]:
+        r"""
+        The body's name, or None.
+        """
+    @property
+    def cells(self) -> builtins.list[Cell]:
+        r"""
+        The body's cells, in its local frame, or an empty list for a mesh
+        body.
+        """
+    @property
+    def mesh(self) -> MeshGeometry | None:
+        r"""
+        The body's MeshGeometry, or None for a CSG body.
+        """
+    @property
+    def translation(self) -> tuple[builtins.float, builtins.float, builtins.float]:
+        r"""
+        Placement of the body in the host's frame, in cm.
+        
+        Returns:
+            (x, y, z) tuple
+        """
+    @property
+    def rotation(self) -> tuple[builtins.float, builtins.float, builtins.float]:
+        r"""
+        Rotation of the body in degrees about the x, y, z axes, applied in
+        that order before the translation.
+        
+        Returns:
+            (rx, ry, rz) tuple
+        """
+    @property
+    def allow_clipping(self) -> builtins.bool:
+        r"""
+        Whether the body may protrude past its host region (clipped by the
+        host's surfaces).
+        """
+    def __new__(cls, name: typing.Optional[builtins.str] = None, cells: typing.Optional[typing.Sequence[Cell]] = None, mesh: MeshGeometry | None = None, translation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, rotation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, allow_clipping: builtins.bool = False) -> Body:
+        r"""
+        Create a body from cells or a mesh.
+        
+        Args:
+            name: Optional name. A body is moved between configurations
+                by its name, so a body that moves needs one; names must be
+                unique within a geometry. A mesh body's cells are named
+                after it (``"name/volume"``), or after the host cell when
+                it has none.
+            cells: The body's cells, in its local frame (a CSG body). Each
+                must be bounded. Give these cells to the body only, not to
+                the :class:`Geometry` as well.
+            mesh: A :class:`MeshGeometry` (a CAD body). Its volumes keep
+                their own materials; it must not set an implicit complement
+                material, since the host cell's material fills the space
+                around the body.
+            translation: Optional (x, y, z) placement of the body in the
+                host's frame, in cm.
+            rotation: Optional (rx, ry, rz) rotation of the body in degrees
+                about the x, then y, then z axes, applied before the
+                translation.
+            allow_clipping: Permit the body to protrude past its host
+                region; the protruding part is clipped by the host's
+                surfaces. Without it, a protruding body is an error.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class BoundingBox:
     r"""
     Axis-aligned bounding box in 3D space.
@@ -229,11 +332,11 @@ class Cell:
     :class:`Tally` can filter on a cell before its :class:`Geometry` is
     built. A cell may also carry a string name.
     
-    A cell may also be *filled* by a :class:`MeshGeometry` (a
-    triangulated CAD body): inside the cell's region a particle is
-    either inside one of the mesh volumes (that volume's material) or in
-    the gap (the cell's own ``material``, which acts as the complement).
-    ``translation`` and ``rotation`` place the body in the CSG frame.
+    A cell may also host *bodies* (see :class:`Body`): geometry in its
+    own frame, CSG cells or a CAD mesh, placed inside the cell's region.
+    A point inside a body's cells belongs to them; anywhere else in the
+    region belongs to this cell, whose ``material`` fills the space around
+    the bodies.
     
     Examples:
         >>> import yamc
@@ -285,35 +388,12 @@ class Cell:
             void cells
         """
     @property
-    def fill(self) -> MeshGeometry | None:
+    def bodies(self) -> builtins.list[Body]:
         r"""
-        Mesh body filling this cell.
+        Bodies placed in this cell.
         
         Returns:
-            MeshGeometry or None for an ordinary cell
-        """
-    @property
-    def translation(self) -> typing.Optional[tuple[builtins.float, builtins.float, builtins.float]]:
-        r"""
-        Placement of the fill body in the CSG frame, in cm.
-        
-        Returns:
-            (x, y, z) tuple or None
-        """
-    @property
-    def rotation(self) -> typing.Optional[tuple[builtins.float, builtins.float, builtins.float]]:
-        r"""
-        Rotation of the fill body in degrees about the CSG-frame x, y, z
-        axes, applied in that order before the translation.
-        
-        Returns:
-            (rx, ry, rz) tuple or None
-        """
-    @property
-    def allow_clipping(self) -> builtins.bool:
-        r"""
-        Whether the fill body may protrude past the region (clipped by
-        the CSG surface).
+            List of Body objects (empty for a cell without bodies)
         """
     def __repr__(self) -> builtins.str: ...
     def distance_to_surface(self, point: tuple[builtins.float, builtins.float, builtins.float], direction: tuple[builtins.float, builtins.float, builtins.float]) -> typing.Optional[builtins.float]:
@@ -324,34 +404,26 @@ class Cell:
         r"""
         Return the boundary type and distance to the closest surface, or None if no intersection
         """
-    def __new__(cls, region: Region, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, fill: MeshGeometry | None = None, translation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, rotation: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, allow_clipping: builtins.bool = False) -> Cell:
+    def __new__(cls, region: Region, id: typing.Optional[builtins.int] = None, name: typing.Optional[builtins.str] = None, material: typing.Optional[Material] = None, volume: typing.Optional[builtins.float] = None, bodies: typing.Optional[typing.Sequence[Body]] = None) -> Cell:
         r"""
-        Create a cell from a region, with an optional material and an
-        optional mesh fill.
+        Create a cell from a region, with an optional material and optional
+        bodies.
         
         Args:
             region: CSG region bounding the cell.
             id: Optional unique integer id. Without one the cell gets a
                 fresh id that no other cell in the process has used.
             name: Optional name label.
-            material: Material for the cell. When ``fill`` is given this
-                is the complement, filling the region minus the mesh body.
+            material: Material for the cell. With ``bodies`` it fills the
+                region around them.
             volume: Optional known volume in cm^3. When not given, a cell
-                without a fill whose region has a provable closed form (a
+                without bodies whose region has a provable closed form (a
                 sphere, torus, cylinder or cone closed by planes across its
                 axis, a polyhedron of planes, or shells, pipes and holes made
                 from these) takes its exact volume.
-            fill: Optional :class:`MeshGeometry` body embedded in the
-                cell. Its volumes keep their own materials; the cell's
-                CSG surfaces still bound everything.
-            translation: Optional (x, y, z) placement of the fill body in
-                the CSG frame, in cm.
-            rotation: Optional (rx, ry, rz) rotation of the fill body in
-                degrees about the CSG-frame x, then y, then z axes,
-                applied before the translation.
-            allow_clipping: Permit the fill body to protrude past the
-                region; the protruding part is clipped by the CSG surface.
-                Without it, a protruding fill is a construction error.
+            bodies: Optional list of :class:`Body` objects placed in the
+                cell: CSG cells or a CAD :class:`MeshGeometry`, each in its
+                own frame. The cell's surfaces still bound everything.
         """
     def bounding_box(self) -> BoundingBox:
         r"""
@@ -375,12 +447,12 @@ class Cell:
     def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
         The volume of this cell: exact where its region has a provable closed
-        form and it has no fill, otherwise estimated by stochastic sampling.
+        form and it hosts no bodies, otherwise estimated by stochastic sampling.
         
         Sets `cell.volume` to the result and returns a VolumeResult.
-        For a cell with a mesh ``fill`` the estimate covers the complement
-        only (the region minus the placed body), which is the space the
-        cell's own material occupies.
+        For a cell with bodies the estimate covers the space around them
+        only (the region minus the bodies at their own placement), which is
+        the space the cell's own material occupies.
         
         Args:
             samples: Number of random points to sample (default 100,000)
@@ -394,9 +466,8 @@ class Cell:
         r"""
         Generate 2D maps of cell ID and material ID for this cell.
         
-        A mesh ``fill`` is not resolved here (the whole region maps to
-        the cell's own ids); use ``Geometry.sample_slice`` to see the
-        fill bodies.
+        Bodies are not resolved here (the whole region maps to the cell's
+        own ids); use ``Geometry.sample_slice`` to see them.
         
         Args:
             origin: Origin of the plot (tuple/list of 3 floats). Defaults to bbox center or (0,0,0).
@@ -1482,8 +1553,9 @@ class Geometry:
     description for transport. Every :class:`Cell` and :class:`Material`
     already has an ID from construction, which the geometry keeps. The
     geometry validates that cell and surface IDs are unique, and that no two
-    different Material objects share an ID, across the cells and their mesh
-    fills, on construction.
+    different Material objects share an ID, across the cells and their bodies,
+    on construction. A :class:`Body` is given to its host
+    cell (``Cell(bodies=[...])``), not to the Geometry.
     
     For mesh-based geometry (an Arrow IPC mesh, e.g. from CAD), use
     :class:`MeshGeometry` instead.
@@ -1531,7 +1603,7 @@ class Geometry:
         
         Populates each cell's `volume` attribute, and the volume of each
         cell's material. A material held by several cells (cells given the
-        same Material, or the volumes of a mesh fill that share one) gets the
+        same Material, or the volumes of a mesh body that share one) gets the
         total of those cells. When every cell's volume is exact, nothing is
         sampled.
         
@@ -2017,7 +2089,7 @@ class Material:
         result returns, which keep their original's. Setting it replaces it,
         but a tally keeps the IDs it was built with. Two different Material
         objects with one ID are refused where they meet, in a ``yamc.Geometry``
-        (its cells and their mesh fills) or a ``yamc.MeshGeometry``, and a
+        (its cells and their bodies) or a ``yamc.MeshGeometry``, and a
         ``yamc.Tally`` refuses one ID listed twice.
         """
     @id.setter
@@ -2810,8 +2882,8 @@ class MeshGeometry:
       box position sets how much of that material surrounds the model, so
       *graveyard_offset* must be given explicitly.
     
-    Used as the fill of a CSG cell, the mesh gets no box: the CSG geometry
-    bounds it.  Without any of these, a particle with no surface ahead of it
+    Placed in a CSG cell as a :class:`Body`, the mesh gets no box: the CSG
+    geometry bounds it.  Without any of these, a particle with no surface ahead of it
     is a lost particle.
     
     A mesh made without imprinting (``from_cadquery(..., imprint=False)``)

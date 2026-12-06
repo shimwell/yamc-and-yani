@@ -377,11 +377,12 @@ def test_window_acts_on_mesh_geometry():
     assert_unbiased(analog[:2], ww[:2], "mesh geometry")
 
 
-def test_window_acts_on_a_mesh_filled_cell():
-    fill = yamc.MeshGeometry.from_arrow(TWO_REGION, {"fuel": li6(), "moderator": be9()})
+def test_window_acts_on_a_mesh_body():
+    mesh = yamc.MeshGeometry.from_arrow(TWO_REGION, {"fuel": li6(), "moderator": be9()})
+    body = yamc.Body(mesh=mesh)
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
     geometry = yamc.Geometry(
-        [yamc.Cell(region=sphere.below, material=iron(), name="chamber", fill=fill)]
+        [yamc.Cell(region=sphere.below, material=iron(), name="chamber", bodies=[body])]
     )
     source = yamc.NeutronSource(
         position=[0.5, 0.5, 2.0], energy=yamc.sources.Discrete([14.06e6], [1.0])
@@ -403,8 +404,8 @@ def test_window_acts_on_a_mesh_filled_cell():
 
     analog = go(None)
     ww = go([acting_window(mesh=ww_mesh)])
-    assert_window_acted(analog[0], ww[0], "mesh-filled cell")
-    assert_unbiased(analog[:2], ww[:2], "mesh-filled cell")
+    assert_window_acted(analog[0], ww[0], "mesh body")
+    assert_unbiased(analog[:2], ww[:2], "mesh body")
 
 
 # ---------------------------------------------------------------------------

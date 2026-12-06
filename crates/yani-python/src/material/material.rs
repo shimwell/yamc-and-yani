@@ -219,7 +219,7 @@ impl PyMaterial {
     /// result returns, which keep their original's. Setting it replaces it,
     /// but a tally keeps the IDs it was built with. Two different Material
     /// objects with one ID are refused where they meet, in a ``yamc.Geometry``
-    /// (its cells and their mesh fills) or a ``yamc.MeshGeometry``, and a
+    /// (its cells and their bodies) or a ``yamc.MeshGeometry``, and a
     /// ``yamc.Tally`` refuses one ID listed twice.
     #[getter]
     fn id(&self) -> PyResult<u32> {

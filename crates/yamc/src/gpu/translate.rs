@@ -511,8 +511,8 @@ pub fn translate_for_gpu(
     };
     #[cfg(not(feature = "mesh"))]
     let GeometryKind::Csg(geometry) = &model.geometry;
-    if geometry.has_mesh_fills() {
-        return Err(GpuTranslateError::MeshFillUnsupported);
+    if geometry.has_bodies() {
+        return Err(GpuTranslateError::BodiesUnsupported);
     }
     reject_unsupported_surfaces(&geometry.cells)?;
 

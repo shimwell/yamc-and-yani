@@ -183,8 +183,9 @@ pub fn compute_single_volume(
 /// description for transport. Every :class:`Cell` and :class:`Material`
 /// already has an ID from construction, which the geometry keeps. The
 /// geometry validates that cell and surface IDs are unique, and that no two
-/// different Material objects share an ID, across the cells and their mesh
-/// fills, on construction.
+/// different Material objects share an ID, across the cells and their bodies,
+/// on construction. A :class:`Body` is given to its host
+/// cell (``Cell(bodies=[...])``), not to the Geometry.
 ///
 /// For mesh-based geometry (an Arrow IPC mesh, e.g. from CAD), use
 /// :class:`MeshGeometry` instead.
@@ -225,27 +226,56 @@ impl PyGeometry {
             py_cell_refs.push(pycell_ref);
         }
 
+        // The cells of every body, after the top-level cells: each cell is
+        // in one place only, so a cell given both to the geometry and to a
+        // body (or to two bodies) is refused.
+        let mut placed: HashSet<usize> = py_cell_refs.iter().map(|c| c.as_ptr() as usize).collect();
+        let mut seen_bodies: HashSet<usize> = HashSet::new();
+        let mut body_cell_refs: Vec<Bound<'_, PyCell>> = Vec::new();
+        for py_cell_ref in &py_cell_refs {
+            let cell = py_cell_ref.try_borrow()?;
+            for body in &cell.py_bodies {
+                if !seen_bodies.insert(body.as_ptr() as usize) {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "{} is placed in more than one cell: a body has one host",
+                        body.bind(py).try_borrow()?.label()
+                    )));
+                }
+                let body = body.bind(py).try_borrow()?;
+                for member in &body.py_cells {
+                    if !placed.insert(member.as_ptr() as usize) {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "a cell of {} is also given to the Geometry or to another \
+                             body: give each cell to one place only (a body's cells belong \
+                             to the body alone)",
+                            body.label()
+                        )));
+                    }
+                    body_cell_refs.push(member.bind(py).clone());
+                }
+            }
+        }
+
         // Step 1: cell ids must be unique. Every Python-built Cell has one
         // from construction; any cell that still has none gets a fresh one
         // from the same allocator.
         let mut used_cell_ids: HashSet<u32> = HashSet::new();
-        let mut cells_needing_ids: Vec<usize> = Vec::new();
+        let mut cells_needing_ids: Vec<&Bound<'_, PyCell>> = Vec::new();
 
-        for (index, py_cell_ref) in py_cell_refs.iter().enumerate() {
+        for py_cell_ref in py_cell_refs.iter().chain(&body_cell_refs) {
             let cell = py_cell_ref.try_borrow()?;
             // Cell views returned by geometry.cells / find_cell on a
-            // mesh-filled geometry do not carry the fill; rebuilding a
-            // geometry from them would silently drop the mesh bodies.
-            #[cfg(feature = "mesh")]
-            if cell.inner.in_mesh_fill() {
+            // geometry with bodies do not carry the bodies; rebuilding a
+            // geometry from them would silently drop them.
+            if cell.inner.in_body() {
                 return Err(pyo3::exceptions::PyValueError::new_err(
-                    "cells taken from a mesh-filled geometry cannot seed a new \
-                     Geometry: the mesh fill is not carried by the cell views. \
-                     Construct a fresh Cell(region=..., fill=...) instead",
+                    "cells taken from a geometry with bodies cannot seed a new \
+                     Geometry: the bodies are not carried by the cell views. \
+                     Construct a fresh Cell(region=..., bodies=[...]) instead",
                 ));
             }
             match cell.inner.cell_id {
-                None => cells_needing_ids.push(index),
+                None => cells_needing_ids.push(py_cell_ref),
                 Some(id) => {
                     if used_cell_ids.contains(&id) {
                         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -258,8 +288,8 @@ impl PyGeometry {
             }
         }
 
-        for &index in &cells_needing_ids {
-            py_cell_refs[index]
+        for py_cell_ref in cells_needing_ids {
+            py_cell_ref
                 .try_borrow_mut()?
                 .inner
                 .assign_cell_id(None)
@@ -267,19 +297,22 @@ impl PyGeometry {
         }
 
         // Step 2: two different Material objects with one id are refused
-        // wherever they meet, in the cells or in their mesh fills: a tally
-        // tells materials apart by id. The same object in several places is
-        // one material, so materials are told apart by Python object identity.
+        // wherever they meet, in the cells or in their bodies: a
+        // tally tells materials apart by id. The same object in several
+        // places is one material, so materials are told apart by Python
+        // object identity.
         let mut material_ids = super::DistinctMaterialIds::default();
-        for py_cell_ref in py_cell_refs.iter() {
+        for py_cell_ref in py_cell_refs.iter().chain(&body_cell_refs) {
             let cell = py_cell_ref.try_borrow()?;
             if let Some(material) = &cell.py_material {
                 material_ids.check(material.bind(py))?;
             }
             #[cfg(feature = "mesh")]
-            if let Some(py_fill) = &cell.py_fill {
-                for material in py_fill.bind(py).try_borrow()?.py_materials.iter() {
-                    material_ids.check(material.bind(py))?;
+            for body in &cell.py_bodies {
+                if let Some(mesh) = &body.bind(py).try_borrow()?.py_mesh {
+                    for material in mesh.bind(py).try_borrow()?.py_materials.iter() {
+                        material_ids.check(material.bind(py))?;
+                    }
                 }
             }
         }
@@ -290,32 +323,7 @@ impl PyGeometry {
         let mut material_slot: std::collections::HashMap<usize, u32> =
             std::collections::HashMap::new();
         let mut materials: Vec<std::sync::Arc<yamc_materials::material::Material>> = Vec::new();
-
-        let mut rust_cells = Vec::with_capacity(len);
-        #[cfg(feature = "mesh")]
-        let mut fill_specs: Vec<yamc::geometry::fill::CellFillSpec> = Vec::new();
-        for (host_cell_index, py_cell_ref) in py_cell_refs.iter().enumerate() {
-            let cell = py_cell_ref.try_borrow()?;
-            #[cfg(not(feature = "mesh"))]
-            let _ = host_cell_index;
-            #[cfg(feature = "mesh")]
-            if let Some(py_fill) = &cell.py_fill {
-                let fill = py_fill.bind(py).try_borrow()?;
-                if fill.get_graveyard_offset().is_some() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "a MeshGeometry with graveyard_offset cannot fill a cell: \
-                         the graveyard box is a standalone-transport boundary, and \
-                         the cell's CSG region already bounds the fill",
-                    ));
-                }
-                fill_specs.push(yamc::geometry::fill::CellFillSpec {
-                    host_cell_index,
-                    mesh_geometry: fill.inner.clone(),
-                    translation: cell.fill_translation.unwrap_or([0.0; 3]),
-                    rotation_degrees: cell.fill_rotation.unwrap_or([0.0; 3]),
-                    allow_clipping: cell.fill_allow_clipping,
-                });
-            }
+        let mut rust_cell = |cell: &PyCell| -> PyResult<yamc::geometry::cell::Cell> {
             let material_idx = match cell.py_material.as_ref() {
                 Some(py_mat_ref) => {
                     let ptr = py_mat_ref.as_ptr() as usize;
@@ -344,23 +352,68 @@ impl PyGeometry {
                 material_idx,
             );
             rust_cell.volume = cell.inner.volume;
-            rust_cells.push(rust_cell);
+            Ok(rust_cell)
+        };
+
+        let mut rust_cells = Vec::with_capacity(len);
+        let mut body_specs: Vec<yamc::geometry::body::BodySpec> = Vec::new();
+        for (host_cell_index, py_cell_ref) in py_cell_refs.iter().enumerate() {
+            let cell = py_cell_ref.try_borrow()?;
+            for body in &cell.py_bodies {
+                let body = body.bind(py).try_borrow()?;
+                #[cfg(feature = "mesh")]
+                let mesh = match &body.py_mesh {
+                    Some(mesh) => {
+                        let mesh = mesh.bind(py).try_borrow()?;
+                        if mesh.get_graveyard_offset().is_some() {
+                            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                                "the MeshGeometry of {} has a graveyard_offset: the \
+                                 graveyard box is a standalone-transport boundary, and the \
+                                 host cell's region already bounds the body",
+                                body.label()
+                            )));
+                        }
+                        Some(yamc::geometry::body::BodyGeometry::Mesh(mesh.inner.clone()))
+                    }
+                    None => None,
+                };
+                #[cfg(not(feature = "mesh"))]
+                let mesh: Option<yamc::geometry::body::BodyGeometry> = None;
+                let geometry = match mesh {
+                    Some(mesh) => mesh,
+                    None => yamc::geometry::body::BodyGeometry::Cells(
+                        body.py_cells
+                            .iter()
+                            .map(|c| {
+                                let c = c.bind(py).try_borrow()?;
+                                rust_cell(&c)
+                            })
+                            .collect::<PyResult<Vec<_>>>()?,
+                    ),
+                };
+                body_specs.push(yamc::geometry::body::BodySpec {
+                    name: body.name.clone(),
+                    host_cell_index,
+                    geometry,
+                    translation: body.translation,
+                    rotation_degrees: body.rotation,
+                    allow_clipping: body.allow_clipping,
+                });
+            }
+            rust_cells.push(rust_cell(&cell)?);
         }
 
         // Create geometry (validation only: every material has an id).
-        // Cells with a mesh fill route through new_with_fills, which
-        // expands the embedded mesh volumes into cells and validates the
-        // fill (watertightness, protrusion unless allow_clipping).
-        #[cfg(feature = "mesh")]
-        let geometry = if fill_specs.is_empty() {
+        // Cells with bodies route through new_with_bodies,
+        // which expands the bodies' cells and validates them (bounded own
+        // surfaces, watertightness, containment unless allow_clipping, no
+        // overlap).
+        let geometry = if body_specs.is_empty() {
             geometry::Geometry::new(rust_cells, materials)
         } else {
-            geometry::Geometry::new_with_fills(rust_cells, materials, fill_specs)
+            geometry::Geometry::new_with_bodies(rust_cells, materials, body_specs)
         }
         .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        #[cfg(not(feature = "mesh"))]
-        let geometry = geometry::Geometry::new(rust_cells, materials)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         Ok(PyGeometry { inner: geometry })
     }
@@ -455,7 +508,7 @@ impl PyGeometry {
     ///
     /// Populates each cell's `volume` attribute, and the volume of each
     /// cell's material. A material held by several cells (cells given the
-    /// same Material, or the volumes of a mesh fill that share one) gets the
+    /// same Material, or the volumes of a mesh body that share one) gets the
     /// total of those cells. When every cell's volume is exact, nothing is
     /// sampled.
     ///
@@ -529,7 +582,7 @@ impl PyGeometry {
         }
         // Propagate volume to the materials so that transmutation can read
         // material.volume without the user having to set it manually. A
-        // material slot held by several cells (the volumes of a mesh fill
+        // material slot held by several cells (the volumes of a mesh body
         // that share it, or cells given the same Material) gets their total,
         // not the volume of whichever cell came last. A transmutable material
         // in several slots is normalized by the total over its slots.
@@ -829,14 +882,14 @@ impl PyGeometry {
         // We still generate `presampled` above because PyInteractivePlot::new
         // uses it for PNG rendering.
         //
-        // A mesh-filled cell is the exception: the browser sampler
-        // cannot resolve a fill body from `geometry_json` (fills serialize as an
+        // A geometry with bodies is the exception: the browser sampler
+        // cannot resolve a body from `geometry_json` (bodies serialize as an
         // identity fingerprint), so it would draw the bare CSG frame. Ship the
-        // fill-aware raster and let `viewer.js` refuse to re-sample. So is a
+        // body-aware raster and let `viewer.js` refuse to re-sample. So is a
         // surface kind the browser cannot evaluate (e.g. a flux surface):
         // `viewer.js` then keeps this raster rather than re-sample.
-        let has_mesh_fills = self.inner.has_mesh_fills();
-        let presampled_for_html = if has_mesh_fills || !yamc_plot::browser_can_sample(&csg) {
+        let has_bodies = self.inner.has_bodies();
+        let presampled_for_html = if has_bodies || !yamc_plot::browser_can_sample(&csg) {
             Some(&presampled)
         } else {
             None
@@ -853,7 +906,7 @@ impl PyGeometry {
             color_map.as_ref(),
             None,
             presampled_for_html,
-            has_mesh_fills,
+            has_bodies,
             Some(&surface_table),
         );
 

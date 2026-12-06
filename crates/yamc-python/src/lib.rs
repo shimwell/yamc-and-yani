@@ -164,6 +164,7 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<geometry::PySurface>()?;
     m.add_class::<geometry::PyConicalFrustum>()?;
     m.add_class::<geometry::PyCell>()?;
+    m.add_class::<geometry::PyBody>()?;
     m.add_class::<geometry::PyRegion>()?;
     m.add_class::<geometry::PyHalfspace>()?;
     m.add_class::<geometry::PyRegularRectangularMesh>()?;

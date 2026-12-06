@@ -42,12 +42,11 @@ pub struct Cell {
     /// `None` for void cells. This is the only handle the hot path uses.
     pub material_idx: Option<u32>,
     pub volume: Option<f64>,
-    /// Role in a hybrid CSG+mesh fill: `Host` for a cell
-    /// filled by a mesh body, `Embedded` for a cell synthesized from one
-    /// mesh volume of a fill. `None` for ordinary cells. Not serialized:
-    /// a geometry with fills only fingerprints (it cannot round-trip).
-    #[cfg(feature = "mesh")]
-    pub(crate) fill_role: Option<crate::geometry::fill::FillRole>,
+    /// Role in a body (see [`crate::geometry::body`]): `Host` for a cell
+    /// that bodies are placed in, `Member` for a cell of a body. `None` for
+    /// ordinary cells. Not serialized: a geometry with bodies only
+    /// fingerprints them (it cannot round-trip).
+    pub(crate) body_role: Option<crate::geometry::body::BodyRole>,
     /// Cached list of surfaces with sense for fast iteration (avoids repeated collection)
     pub(crate) cached_surfaces: Vec<(Arc<crate::geo::Surface>, bool)>,
     /// Whether any of `cached_surfaces` is free-form (searched for
@@ -64,7 +63,7 @@ pub struct Cell {
 
 /// On-disk shape of `Cell` -- only the user-supplied fields. Caches are
 /// rebuilt on `From<CellSerde> for Cell` via `Cell::new`.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CellSerde {
     pub cell_id: Option<u32>,
     pub name: Option<String>,
@@ -282,8 +281,7 @@ impl Cell {
             region,
             material_idx,
             volume: None,
-            #[cfg(feature = "mesh")]
-            fill_role: None,
+            body_role: None,
             cached_surfaces,
             has_free_form,
             search_box,
@@ -326,23 +324,40 @@ impl Cell {
         self.flat_region.contains(point)
     }
 
-    /// True when this cell takes part in a mesh fill: the
-    /// host of a fill, or a cell synthesized from one of its volumes.
-    /// Such cells only make sense inside the geometry that owns the
-    /// fill; they cannot seed a new geometry.
-    #[cfg(feature = "mesh")]
-    pub fn in_mesh_fill(&self) -> bool {
-        self.fill_role.is_some()
+    /// True when this cell takes part in a body: a host that bodies are
+    /// placed in, or a cell of a body. Such cells only make sense inside the
+    /// geometry that owns the bodies; they cannot seed a new geometry.
+    pub fn in_body(&self) -> bool {
+        self.body_role.is_some()
+    }
+
+    /// A cell used only for the nearest crossing of any of `surfaces`, from
+    /// a point inside or outside `bounds` (the box enclosing them). `region`
+    /// is kept for the struct's sake and never evaluated.
+    pub(crate) fn surface_set(
+        region: Region,
+        surfaces: Vec<(Arc<crate::geo::Surface>, bool)>,
+        bounds: BoundingBox,
+    ) -> Self {
+        let mut cell = Cell::new(None, region, None, None);
+        cell.has_free_form = surfaces.iter().any(|(s, _)| s.is_free_form());
+        cell.search_box = if cell.has_free_form {
+            search_box(bounds)
+        } else {
+            None
+        };
+        cell.cached_surfaces = surfaces;
+        cell
     }
 
     /// The cell's exact volume (cm³) where its region has a provable closed
     /// form ([`Region::exact_volume`](crate::geo::Region::exact_volume)),
-    /// `None` otherwise. A cell in a mesh fill has none: a host's material
-    /// fills its region minus the mesh body, and an embedded cell is a mesh
-    /// volume, not its region.
+    /// `None` otherwise. A host or member cell of a body has none: a host's
+    /// material fills its region around the bodies, and a member's region is
+    /// in its body's frame (a mesh body's members are mesh volumes) and can
+    /// be clipped by the host.
     pub fn exact_volume(&self) -> Option<f64> {
-        #[cfg(feature = "mesh")]
-        if self.in_mesh_fill() {
+        if self.in_body() {
             return None;
         }
         self.region.exact_volume()

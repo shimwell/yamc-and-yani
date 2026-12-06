@@ -230,6 +230,69 @@ A ``Geometry`` is constructed from a list of cells. IDs are not assigned by the 
 geometry = yamc.Geometry([pipe_cell, water_cell, void_cell])
 ```
 
+### Bodies
+
+A ``Body`` is geometry with its own local frame, placed inside a *host
+cell*: either a list of cells (a CSG universe) or a ``MeshGeometry`` (a CAD
+body). The placed body overlays its host. A point inside one of the body's
+cells belongs to that cell; anywhere else inside the host region belongs to
+the host, whose own ``material`` fills the space around the body. No region
+has to be cut to make room for it.
+
+<!-- doctest: skip -->
+```python
+steel = yamc.Material(composition={"Fe": 1.0}, density=7.874, name="steel")
+air = yamc.Material(composition={"N": 0.78, "O": 0.22}, density=0.0012, name="air")
+
+# The plug in its own frame: a steel core in a shell, centred on the origin
+core = yamc.Sphere(radius=20.0)
+shell = yamc.Sphere(radius=30.0)
+plug = yamc.Body(
+    name="port plug",
+    cells=[
+        yamc.Cell(region=core.below, material=steel, name="plug core"),
+        yamc.Cell(region=core.above & shell.below, material=steel, name="plug shell"),
+    ],
+    translation=(0.0, 0.0, 150.0),   # cm, in the host's frame
+    rotation=(0.0, 0.0, 30.0),       # degrees about x, then y, then z
+)
+
+# The hall hosts the plug; its air fills the space around it
+wall = yamc.Sphere(radius=500.0, boundary="vacuum")
+hall = yamc.Cell(region=wall.below, material=air, name="hall", bodies=[plug])
+geometry = yamc.Geometry([hall])
+```
+
+| Argument | Meaning |
+|---|---|
+| ``name`` | Optional name, unique within a geometry. A body is moved between configurations by its name. A mesh body's cells are named ``"name/volume"`` (after the host cell when the body has no name). |
+| ``cells`` | The body's cells, in its own frame. Give them to the body only, not to the ``Geometry`` too. |
+| ``mesh`` | A ``MeshGeometry`` instead of ``cells``. Its volumes keep their materials; it must not set an implicit complement material (the host's material is the complement). |
+| ``translation`` | ``(x, y, z)`` placement in the host's frame, cm. Default ``(0, 0, 0)``. |
+| ``rotation`` | ``(rx, ry, rz)`` degrees about the x, then y, then z axes, applied before the translation. Default none. |
+| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. |
+
+A host may hold several bodies (``Cell(bodies=[a, b])``). The geometry
+checks, when it is built:
+
+- each body lies inside its host (every vertex of a mesh body, and a grid of
+  points inside a CSG body), unless ``allow_clipping``;
+- bodies sharing a host do not overlap (exactly when their bounding boxes
+  are apart, else by a grid of points);
+- every cell of a CSG body is bounded, and its surfaces transmit (no vacuum
+  or reflective boundary: the host's surfaces bound the problem) and belong
+  to that body alone (a surface lives in one frame);
+- bodies do not nest: a body's cells cannot host bodies themselves.
+
+The body's cells join the geometry as ordinary cells: ``geometry.cells``
+lists them after the cells given to the ``Geometry``, and a ``Tally`` filters
+on them with the same ``Cell`` objects. ``Cell.calculate_volume`` on a host
+estimates the space around its bodies, which is what its material fills.
+
+Bodies need surface tracking (the default ``tracking_mode``) and run on the
+CPU. A model with bodies cannot be written to JSON and read back: bodies are
+saved as a fingerprint only.
+
 #### Point lookup and voxel data
 
 Geometry can be inspected without transporting particles or loading nuclear
@@ -272,7 +335,7 @@ plot = region.plot(basis="xz")
 ``resolution`` is the slice's pixel budget, 400,000 by default (about 630
 pixels square), or an explicit ``(h, v)``. ``color_by="material"`` gives every
 cell of a material the material's colour, whether the cell is CSG or a mesh
-volume of a CAD fill; ``"cell"`` (the default) gives each cell its own. A
+volume of a CAD body; ``"cell"`` (the default) gives each cell its own. A
 colour comes from the id alone, so a material or cell has the same colour in
 every plot, and void is light grey. ``colors={id: "#rrggbb"}`` overrides it.
 The PNG has a legend beside the slice naming each material or cell shown (by
@@ -402,7 +465,7 @@ print(
 ### Volume calculation
 
 A cell whose region has a provable closed form gets its exact volume when it
-is built, with no sampling. Proven shapes are the inside of a sphere or torus,
+is built, with no sampling, unless it hosts bodies or is a cell of one. Proven shapes are the inside of a sphere or torus,
 a cylinder or cone closed by planes across its axis, any bounded polyhedron of
 planes, and unions, intersections and differences of these where one provably
 holds or misses the others: spherical, cylindrical and toroidal shells, pipes,
@@ -703,8 +766,8 @@ and no surface with a vacuum condition) is closed before transport: with a void
 implicit complement it gets a vacuum box 10 cm outside its bounding box, and with
 a material in the implicit complement the run is refused, since where the box
 sits would decide how much of that material surrounds the model. Pass
-``graveyard_offset`` to choose the margin. A mesh used as the fill of a CSG cell
-is bounded by the CSG geometry and gets nothing added.
+``graveyard_offset`` to choose the margin. A mesh used as a body inside a CSG
+cell is bounded by the CSG geometry and gets nothing added.
 
 Properties:
 

@@ -402,15 +402,15 @@ function formatTick(v) {
 }
 
 async function sample() {
-  // Mesh-filled CSG cells: this sampler works from GEOMETRY_JSON,
-  // where a fill carries only an identity fingerprint, so it would draw the bare
-  // CSG frame and hide the very body the particles see. The server-rendered
+  // Bodies (CSG universes or mesh bodies placed in cells): this sampler works
+  // from GEOMETRY_JSON, where a body carries only an identity fingerprint, so it
+  // would draw the bare CSG frame and hide the very body the particles see. The server-rendered
   // raster is the only correct view of such a model, so keep showing it and say
   // why instead of silently drawing something else.
-  if (HAS_MESH_FILLS) {
+  if (HAS_BODIES) {
     renderPresampled();
     status.textContent =
-      'This model has mesh-filled cells, which the in-browser sampler cannot ' +
+      'This model has bodies placed in cells, which the in-browser sampler cannot ' +
       'resolve. Showing the view rendered by yamc; re-run model.plot(...) with ' +
       'the origin / width / basis you want.';
     return;
@@ -1005,9 +1005,9 @@ async function init() {
 
   const geo = GEOMETRY_JSON;
 
-  if (HAS_MESH_FILLS) {
+  if (HAS_BODIES) {
     // Nothing to initialise: `sample()` short-circuits to the server-rendered
-    // raster for a filled model.
+    // raster for a model with bodies.
     status.textContent = '';
     return;
   }

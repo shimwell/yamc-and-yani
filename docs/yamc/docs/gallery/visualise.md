@@ -108,7 +108,7 @@ hybrid = yamc.Geometry(
         yamc.Cell(region=first_wall_front.above & first_wall_back.below & ~in_port, material=tungsten),
         yamc.Cell(region=first_wall_back.above & blanket_back.below & ~in_port, material=breeder),
         yamc.Cell(region=blanket_back.above & vessel_back.below & ~in_port, material=steel),
-        yamc.Cell(region=in_port, fill=cassette, translation=(830.0, 0.0, -565.0)),
+        yamc.Cell(region=in_port, bodies=[yamc.Body(mesh=cassette, translation=(830.0, 0.0, -565.0))]),
         yamc.Cell(region=vessel_back.above & ~in_port & world.below),
     ]
 )

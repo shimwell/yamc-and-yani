@@ -227,7 +227,7 @@ impl Model {
 ///
 /// A cell reaches its material by slot, so two builds of one model that number
 /// their materials differently sample the same game and must still combine;
-/// the slots that share an id (a mesh fill's copy of a material the model
+/// the slots that share an id (a mesh body's copy of a material the model
 /// also holds elsewhere) stay part of the identity.
 fn label_materials_by_slot(geometry: &mut serde_json::Value) {
     // `{"Csg": {"materials": [...], ...}}`, keyed by the geometry's kind. A
