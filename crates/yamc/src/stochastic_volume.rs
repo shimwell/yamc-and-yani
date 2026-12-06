@@ -6,6 +6,10 @@ use crate::geo::BoundingBox;
 use crate::util::fast_rng::FastRng;
 use rayon::prelude::*;
 
+/// Samples per independently seeded chunk. Fixed, so the partition of the
+/// samples into streams never depends on the machine.
+const CHUNK: u64 = 1 << 16;
+
 /// Result of a stochastic volume calculation for a single region/cell.
 #[derive(Debug, Clone)]
 pub struct VolumeResult {
@@ -19,7 +23,8 @@ pub struct VolumeResult {
 /// # Arguments
 /// * `n_samples` - Total number of random points to sample
 /// * `bbox` - Bounding box to sample within
-/// * `seed` - RNG seed for reproducibility
+/// * `seed` - RNG seed. The same seed gives the same result on any machine,
+///   whatever the thread count.
 /// * `n_bins` - Number of bins (cells/regions) to track
 /// * `classify` - Closure that maps a point `(f64, f64, f64)` to `Some(bin_index)` if inside,
 ///   or `None` if outside all tracked regions. `bin_index` must be in `0..n_bins`.
@@ -37,45 +42,37 @@ pub fn calculate_stochastic_volumes(
     let ll = bbox.lower_left;
     let w = bbox.width();
 
-    // Use rayon to split work into parallel chunks
-    let n_threads = rayon::current_num_threads().max(1);
-    let chunk_size = n_samples / n_threads as u64;
-    let remainder = n_samples % n_threads as u64;
-
-    let chunk_results: Vec<Vec<u64>> = (0..n_threads)
+    // Fixed-size chunks, each with its own stream seeded from `seed` and the
+    // chunk index, so the result depends on `seed` alone and not on how many
+    // threads rayon runs.
+    let base = yamc_rng::fold_base_seed(seed);
+    let total_hits = (0..n_samples.div_ceil(CHUNK))
         .into_par_iter()
-        .map(|thread_idx| {
-            let thread_idx = thread_idx as u64;
-            // Each thread gets a unique seed derived from the base seed
-            let thread_seed = seed.wrapping_add(thread_idx.wrapping_mul(6364136223846793005));
-            let mut rng = FastRng::new(thread_seed);
-
-            let my_samples = chunk_size + if thread_idx < remainder { 1 } else { 0 };
-            let mut local_hits = vec![0u64; n_bins];
-
-            for _ in 0..my_samples {
-                let x = ll[0] + w[0] * rng.random();
-                let y = ll[1] + w[1] * rng.random();
-                let z = ll[2] + w[2] * rng.random();
-
-                if let Some(bin) = classify((x, y, z))
-                    && bin < n_bins
-                {
-                    local_hits[bin] += 1;
+        .fold(
+            || vec![0u64; n_bins],
+            |mut hits, chunk| {
+                let key = yamc_rng::secondary_seed(base, chunk as u32);
+                let mut rng = FastRng::new(yamc_rng::expand_seed(key));
+                for _ in 0..CHUNK.min(n_samples - chunk * CHUNK) {
+                    let x = ll[0] + w[0] * rng.random();
+                    let y = ll[1] + w[1] * rng.random();
+                    let z = ll[2] + w[2] * rng.random();
+                    if let Some(bin) = classify((x, y, z))
+                        && bin < n_bins
+                    {
+                        hits[bin] += 1;
+                    }
                 }
-            }
-
-            local_hits
-        })
-        .collect();
-
-    // Reduce: sum hits across all threads
-    let mut total_hits = vec![0u64; n_bins];
-    for local in &chunk_results {
-        for (i, &count) in local.iter().enumerate() {
-            total_hits[i] += count;
-        }
-    }
+                hits
+            },
+        )
+        .reduce(
+            || vec![0u64; n_bins],
+            |mut a, b| {
+                a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
+                a
+            },
+        );
 
     // Compute volume and standard deviation for each bin
     let n = n_samples as f64;
@@ -188,6 +185,29 @@ mod tests {
                 i, r.std_dev
             );
         }
+    }
+
+    /// The result depends on the seed alone: the same on any thread count.
+    #[test]
+    fn same_seed_same_result_on_any_thread_count() {
+        let bbox = BoundingBox::new([-1.0; 3], [1.0; 3]);
+        let classify = |(x, y, z): (f64, f64, f64)| (x * x + y * y + z * z < 1.0).then_some(0);
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    calculate_stochastic_volumes(300_001, &bbox, 9, 1, classify)[0].num_hits
+                })
+        };
+        let one = run(1);
+        assert_eq!(one, run(3));
+        assert_eq!(one, run(8));
+        assert_ne!(
+            one,
+            calculate_stochastic_volumes(300_001, &bbox, 10, 1, classify)[0].num_hits
+        );
     }
 
     /// Zero samples: the function must not panic.  With 0 samples the hit
