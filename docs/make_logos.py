@@ -162,22 +162,17 @@ def logo(kind):
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
-# How far a pair's letters may sit closer than side by side, in letter units: Y's arm
-# overhangs A's sloping left side, so A can tuck under it (Y's stem still clears A's foot).
-TUCK = {"YA": 59}
-
-
 def favicon(kind, bold=24, row=28, gap=4, top=4):
     """Square icon: the word in two rows, YA in blue over MC / NI in red, each lower letter
-    centred under the upper one (M or N under Y, C or I under A). Y and A sit as close as the
-    top row allows, or as the lower row needs to keep its letters apart.
+    centred under the upper one (M or N under Y, C or I under A). Y and A are spaced as in
+    the logo, or wider if the lower row needs it to keep its letters apart.
 
     Drawn for a 16 px tab: the letters are bolder than the logo's (bold, letter units), and
     each row is `row` units tall with its edges on whole pixels at 16 px (every 4 units)."""
     (y_, a_), (b1, b2) = kind.upper()[:2], kind.upper()[2:]
     wd = lambda ch: LETTERS[ch][0] + bold              # width as drawn, outline included
     space = 12                                         # least letter spacing, letter units
-    d = max(wd(y_) - TUCK.get(y_ + a_, 0) + space,     # A's offset from Y
+    d = max(advance(y_, a_) + bold,                    # A's offset from Y
             (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + space)
     c1, c2 = wd(y_) / 2, d + wd(a_) / 2                # centres of the two columns
     left, right = min(0, c1 - wd(b1) / 2), max(d + wd(a_), c2 + wd(b2) / 2)
