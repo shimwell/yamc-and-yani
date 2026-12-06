@@ -483,6 +483,36 @@ fn build_row(
     Ok(row)
 }
 
+/// Refuse a tabulated photon spectrum whose CDF does not reach 1.
+///
+/// Transport samples such a table by falling through to its first point, so it
+/// can emit the right photon by accident while the mean energy `heating-local`
+/// takes from the probabilities is short. H1's capture photon from ACER was
+/// one (see [`crate::two_body_photon`]); this keeps the next from being
+/// published.
+pub(crate) fn check_photon_cdf(mt: i32, dist: &AngleEnergy) -> Result<(), Box<dyn Error>> {
+    let AngleEnergy::Uncorrelated(u) = dist else {
+        return Ok(());
+    };
+    let Some(EnergyDistribution::ContinuousTabular {
+        energy, energy_out, ..
+    }) = &u.energy
+    else {
+        return Ok(());
+    };
+    for (e, table) in energy.iter().zip(energy_out) {
+        let end = flatten(table).c.last().copied().unwrap_or(0.0);
+        if (end - 1.0).abs() > 1e-6 {
+            return Err(format!(
+                "MT {mt}'s photon spectrum at {e:e} eV has a CDF ending at {end}, not 1, \
+                 so its probabilities do not describe the photon transport emits"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Write `distributions.arrow`.
 pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box<dyn Error>> {
     let mut rows = Vec::new();
@@ -491,6 +521,9 @@ pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box
             // The applicability is per distribution and absent when there is
             // only one, which is what the reader takes an empty column to mean.
             let applicability = product.applicability.get(dist_idx);
+            if product.name == "photon" {
+                check_photon_cdf(mt, dist)?;
+            }
             rows.push(build_row(mt, product_idx, dist_idx, dist, applicability)?);
         }
     }
