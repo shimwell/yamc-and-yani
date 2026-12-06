@@ -134,20 +134,27 @@ def logo(kind):
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
+# How far a pair's letters may sit closer than side by side, in letter units: Y's arm
+# overhangs A's sloping left side, so A can tuck under it (Y's stem still clears A's foot).
+TUCK = {"YA": 59}
+
+
 def favicon(kind):
-    """Square icon: the word in two rows, YA in blue over MC / NI in red. Both rows use one
-    letter scale, and the space between each row's two letters is set so both rows span the
-    same width."""
+    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one letter scale.
+    Both rows span the same width, the narrowest the tighter row allows, with the space
+    between each row's letters set to fill it."""
     rows = ((kind.upper()[:2], NEUTRON), (kind.upper()[2:], PROTON))
-    inner = lambda pair: sum(LETTERS[ch][0] for ch in pair)   # the two letters, no space
-    span, gap, min_space = 62, 3, 2                    # row width, gap between rows, least letter spacing
-    s = min((span - min_space) / max(inner(p) for p, _ in rows), (64 - 2 - gap) / (2 * CAP))
+    inner = lambda pair: sum(LETTERS[ch][0] for ch in pair) - TUCK.get(pair, 0)
+    gap, min_space = 3, 12                             # between the rows; least letter spacing, in letter units
+    widest = max(inner(p) for p, _ in rows) + min_space
+    s = min(62 / widest, (62 - gap) / (2 * CAP))
+    span = widest * s
     y, body = (64 - 2 * CAP * s - gap) / 2, ""
     for pair, col in rows:
         a, b = pair
-        space = span - inner(pair) * s
         x = (64 - span) / 2
-        body += letters(a, [col], x, y, s)[0] + letters(b, [col], x + LETTERS[a][0] * s + space, y, s)[0]
+        xb = x + span - LETTERS[b][0] * s              # the second letter ends at the right edge
+        body += letters(a, [col], x, y, s)[0] + letters(b, [col], xb, y, s)[0]
         y += CAP * s + gap
     return svg(64, 64, body)
 
