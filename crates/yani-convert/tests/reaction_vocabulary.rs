@@ -19,7 +19,7 @@
 //! so a rename on either side is a test failure here rather than a silent
 //! vocabulary drift.
 
-use endf::transmutation_reactions;
+use endf::{transmutation_reactions, NEUTRON};
 
 /// Every reaction name this crate can write into `reactions/reactions.arrow`.
 ///
@@ -32,10 +32,10 @@ fn writer_vocabulary() -> Vec<&'static str> {
     // of its own, this list would quietly grow a duplicate and the reason for
     // the special case would be lost.
     assert!(
-        !transmutation_reactions().iter().any(|r| r.name == "fission"),
+        !transmutation_reactions(NEUTRON).iter().any(|r| r.name == "fission"),
         "transmutation_reactions now carries \"fission\" itself, so the special case below is stale"
     );
-    transmutation_reactions()
+    transmutation_reactions(NEUTRON)
         .iter()
         .map(|r| r.name)
         .chain(std::iter::once("fission"))
@@ -80,7 +80,7 @@ fn every_name_the_writer_can_emit_resolves_on_the_reader_side() {
 #[test]
 fn a_shared_name_means_the_same_mt_on_both_sides() {
     let mut disagreements = Vec::new();
-    for info in transmutation_reactions() {
+    for info in transmutation_reactions(NEUTRON) {
         if let Some(mt) = yani::reaction_type_to_mt(info.name)
             && !info.mts.contains(&mt)
         {

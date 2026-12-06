@@ -3,7 +3,8 @@
 //! Built from three sub-libraries at once (decay, fission product yields and
 //! neutron reactions) because a chain is the join of all three: what a
 //! nuclide decays into, what a neutron turns it into, and what its fission
-//! leaves behind.
+//! leaves behind. The reactions may be another projectile's instead, a
+//! proton's ([`PROTON`]), read from that projectile's sublibrary.
 //!
 //! The XML serialisation and the burnup matrix of the Python package are not
 //! here. Neither reads a nuclear data format: one needs an XML writer and the
@@ -26,16 +27,45 @@ pub struct Projectile {
     pub a: i64,
     /// Atomic number.
     pub z: i64,
+    /// The chain's name for its MT=5, `(z,anything)`: the symbol and `X`.
+    /// What such a row holds is described at [`ANYTHING`].
+    pub anything: &'static str,
 }
 
-/// The neutron, the projectile of every reaction in [`transmutation_reactions`].
+impl Projectile {
+    /// The sublibrary (NSUB of MF=1 MT=451) of this projectile's evaluated
+    /// reactions: 10 for a neutron and 10010 for a proton, which is ten times
+    /// the projectile's `1000 Z + A`.
+    pub fn nsub(self) -> i64 {
+        10 * (1000 * self.z + self.a)
+    }
+
+    /// The projectile whose evaluated reactions sublibrary `nsub` is, or
+    /// `None` for any other sublibrary (decay data, fission yields, a
+    /// projectile not in [`PROJECTILES`]).
+    pub fn of_nsub(nsub: i64) -> Option<Projectile> {
+        PROJECTILES.into_iter().find(|p| p.nsub() == nsub)
+    }
+}
+
+/// The neutron.
 pub const NEUTRON: Projectile = Projectile {
     symbol: "n",
     a: 1,
     z: 0,
+    anything: "(n,X)",
 };
 
-/// The chain's name for MT=5, `(n,anything)`: [`NEUTRON`]'s symbol and `X`.
+/// The proton.
+pub const PROTON: Projectile = Projectile {
+    symbol: "p",
+    a: 1,
+    z: 1,
+    anything: "(p,X)",
+};
+
+/// The chain's name for a neutron's MT=5, `(n,anything)`: [`NEUTRON`]'s
+/// symbol and `X`. Another projectile's is its [`Projectile::anything`].
 ///
 /// Unlike every other kind, its channels carry no fixed branching. A row
 /// names one product of the reaction, a residual nucleus or a light particle,
@@ -52,11 +82,11 @@ pub const NEUTRON: Projectile = Projectile {
 /// Defined here, the one crate both the converter and the reader link, so the
 /// two cannot spell it differently. It is not a list of emitted particles, so
 /// [`reaction_particles`] does not read it.
-pub const ANYTHING: &str = "(n,X)";
+pub const ANYTHING: &str = NEUTRON.anything;
 
 /// Every projectile a reaction name may open with. A name opening with any
 /// other symbol is not a reaction this crate can read.
-pub const PROJECTILES: [Projectile; 1] = [NEUTRON];
+pub const PROJECTILES: [Projectile; 2] = [NEUTRON, PROTON];
 
 /// A reaction name read as the particle that goes in and the ones that come
 /// out. What the reaction does to its target follows from these alone, so it
@@ -152,50 +182,73 @@ pub struct ReactionInfo {
 }
 
 impl ReactionInfo {
-    /// The reaction's name read as particles. Every name in [`transmutation_reactions`]
-    /// reads (`every_reaction_name_reads_as_particles`).
+    /// The reaction's name read as particles. Every name in
+    /// [`transmutation_reactions`] reads
+    /// (`every_reaction_name_reads_as_particles`).
     pub fn particles(&self) -> ReactionParticles {
         reaction_particles(self.name)
             .unwrap_or_else(|| panic!("{} is not a reaction name", self.name))
     }
 }
 
-/// Every transmutation reaction a chain can follow, in MT order: each reaction
-/// the format names for an incident neutron whose name is a list of emitted
-/// particles ([`reaction_particles`]), which leaves out totals, elastic,
-/// fission, MT=5 and the gas-production sums. Each takes its own MT and, where
-/// the format numbers its levels separately (`(n,p)` as 600 to 649, `(n,2n)`
-/// as 875 to 891), every MT of that run. Built once, from the format's tables
-/// in [`crate::reaction`], so the chain and the MT names cannot disagree.
-pub fn transmutation_reactions() -> &'static [ReactionInfo] {
-    use crate::reaction::{NEUTRON_LEVEL_FAMILIES, NEUTRON_REACTION_NAME_BASE};
-    static TABLE: std::sync::OnceLock<Vec<ReactionInfo>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        NEUTRON_REACTION_NAME_BASE
+/// Every transmutation reaction of `projectile` a chain can follow, in MT
+/// order: each reaction the format names for it whose name is a list of
+/// emitted particles ([`reaction_particles`]), which leaves out totals,
+/// elastic and inelastic scattering, fission, MT=5 and the gas-production
+/// sums. Each takes its own MT and, where the format numbers its levels
+/// separately (`(n,p)` as 600 to 649, `(n,2n)` as 875 to 891, `(p,n)` as 50
+/// to 91), every MT of that run. Built once per projectile, from the format's
+/// tables in [`crate::reaction`], so the chain and the MT names cannot
+/// disagree.
+///
+/// Panics for a projectile that is not one of [`PROJECTILES`].
+pub fn transmutation_reactions(projectile: Projectile) -> &'static [ReactionInfo] {
+    static TABLES: std::sync::OnceLock<Vec<Vec<ReactionInfo>>> = std::sync::OnceLock::new();
+    let tables = TABLES.get_or_init(|| {
+        PROJECTILES
             .iter()
-            .filter(|(_, name)| reaction_particles(name).is_some())
-            .map(|&(mt, name)| {
-                let mut mts = vec![mt];
-                for &(first, end, particle, _) in &NEUTRON_LEVEL_FAMILIES {
-                    if name.strip_prefix("(n,").and_then(|r| r.strip_suffix(')')) == Some(particle)
-                    {
-                        mts.extend(first..=end);
-                    }
-                }
-                ReactionInfo { name, mts }
+            .map(|&projectile| {
+                let names = crate::reaction::reaction_names(projectile);
+                let prefix = format!("({},", projectile.symbol);
+                names
+                    .base
+                    .iter()
+                    .filter(|(_, name)| reaction_particles(name).is_some())
+                    .map(|&(mt, name)| {
+                        let emitted = name
+                            .strip_prefix(prefix.as_str())
+                            .and_then(|r| r.strip_suffix(')'));
+                        let mut mts = vec![mt];
+                        for &(first, end, particle, _) in &names.families {
+                            if emitted == Some(particle) {
+                                mts.extend(first..=end);
+                            }
+                        }
+                        ReactionInfo { name, mts }
+                    })
+                    .collect()
             })
             .collect()
-    })
+    });
+    let index = PROJECTILES
+        .iter()
+        .position(|p| *p == projectile)
+        .unwrap_or_else(|| panic!("{projectile:?} is not a projectile with named reactions"));
+    &tables[index]
 }
 
-/// The reactions a chain includes unless told otherwise. Fission is always
-/// included where the evaluation has it.
+/// The neutron reactions a chain includes unless told otherwise. Fission is
+/// always included where the evaluation has it.
 pub const DEFAULT_REACTIONS: [&str; 6] =
     ["(n,2n)", "(n,3n)", "(n,4n)", "(n,gamma)", "(n,p)", "(n,a)"];
 
-/// Look a reaction up by name.
+/// Look a reaction up by name, among the reactions of the projectile the
+/// name opens with.
 pub fn reaction_info(name: &str) -> Option<&'static ReactionInfo> {
-    transmutation_reactions().iter().find(|r| r.name == name)
+    let projectile = reaction_particles(name)?.projectile;
+    transmutation_reactions(projectile)
+        .iter()
+        .find(|r| r.name == name)
 }
 
 /// Scale evaluated decay branching ratios so they sum to one.
@@ -284,7 +337,7 @@ pub struct DecayPath {
     pub evaluated_branching_ratio: f64,
 }
 
-/// One neutron-induced path out of a nuclide.
+/// One reaction path out of a nuclide: what a projectile turns it into.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReactionPath {
     /// The reaction's name, or `"fission"`.
@@ -459,7 +512,11 @@ impl Nuclide {
 /// hundred KB of scalars in here.
 pub type QValues = BTreeMap<String, BTreeMap<i32, f64>>;
 
-/// Record one neutron evaluation's channel Q values into `into`.
+/// Record one evaluation's channel Q values into `into`.
+///
+/// The map is keyed by target and MT, and an MT means a different reaction to
+/// each projectile, so one map holds one projectile's evaluations: a
+/// neutron's and a proton's for the same target would overwrite each other.
 ///
 /// QI is the Q of the channel actually populated; QM, the mass-difference Q,
 /// is not the same thing and a few evaluations give it with the opposite sign.
@@ -494,13 +551,29 @@ pub fn collect_q_values(material: &Material, into: &mut QValues) {
     }
 }
 
-/// The inelastic levels (MT=51-91) that break up, by the MT their `LR` flag
-/// names, in ascending level order. Only flags naming a reaction of
-/// [`transmutation_reactions`] are kept: LR=39 and LR=40 (internal conversion, pair
-/// production) leave the nucleus as it was.
+/// The neutron-emitting levels that break up, by the MT their `LR` flag
+/// names, in ascending level order: a neutron's inelastic levels (MT=51-91),
+/// and for another projectile the levels of its `(z,n)` (MT=50-91). Only flags
+/// naming a reaction of the projectile's [`transmutation_reactions`] are kept:
+/// LR=39 and LR=40 (internal conversion, pair production) leave the nucleus
+/// as it was.
+///
+/// A flag's number is the MT of the reaction with a neutron and what the flag
+/// says the residual emits (LR=33 is `(z,nt)`), which is why only the levels
+/// that emit a neutron are read. A charged projectile's own inelastic levels
+/// (MT=601-649 for a proton) may carry flags too, and there LR=33 would be
+/// `(p,pt)`, MT=116: those are not read.
+///
+/// The projectile is the one the evaluation's sublibrary names, and a neutron
+/// where it names none.
 pub fn breakup_levels(material: &Material) -> BTreeMap<i32, Vec<i32>> {
+    let projectile = material
+        .nsub()
+        .and_then(Projectile::of_nsub)
+        .unwrap_or(NEUTRON);
+    let first = if projectile == NEUTRON { 51 } else { 50 };
     let mut out: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
-    for mt in 51..=91 {
+    for mt in first..=91 {
         let Some(section) = material.mf3(mt) else {
             continue;
         };
@@ -508,7 +581,7 @@ pub fn breakup_levels(material: &Material) -> BTreeMap<i32, Vec<i32>> {
             continue;
         };
         if lr != 0
-            && transmutation_reactions()
+            && transmutation_reactions(projectile)
                 .iter()
                 .any(|r| r.mts.contains(&lr))
         {
@@ -968,6 +1041,35 @@ mod tests {
         assert_eq!(nt.light_nuclides(), [("H3", 1.0)]);
     }
 
+    /// For a proton MT=50-91 are the levels of `(p,n)`, and a flag on one
+    /// names the same MT it does for a neutron: a neutron out and then what
+    /// the residual emits, here `(p,nt)`.
+    #[test]
+    fn a_protons_neutron_levels_break_up_as_their_flag_names() {
+        let neutron = crate::testdata::text(BREAKUP);
+        // The sublibrary is the fifth field of the header's fourth line.
+        let line = neutron.lines().nth(3).unwrap();
+        assert_eq!(line[44..55].trim(), "10");
+        let proton = neutron.replacen(
+            line,
+            &format!("{}{:>11}{}", &line[..44], PROTON.nsub(), &line[55..]),
+            1,
+        );
+        let m = Material::from_str(&proton).unwrap();
+        assert_eq!(m.nsub(), Some(PROTON.nsub()));
+        assert_eq!(breakup_levels(&m), BTreeMap::from([(33, vec![52, 53])]));
+        let q = q_values(&[m]);
+        assert_eq!(q["Li7"][&33], -2467000.0);
+
+        // The reaction is the proton's, so the residual is: Li7 takes a
+        // proton and loses a neutron and a triton.
+        let chain = Chain::from_endf(&[], &[], &q, &["(p,nt)", "(n,nt)"]).unwrap();
+        let li7 = chain.get("Li7").unwrap();
+        let nt = li7.reactions.iter().find(|r| r.kind == "(p,nt)").unwrap();
+        assert_eq!(nt.target.as_deref(), Some("Li4"));
+        assert_eq!(nt.q_value, -2467000.0);
+    }
+
     #[test]
     fn the_reaction_table_matches_the_format() {
         // A few entries, spot-checked against what the reaction does.
@@ -1009,23 +1111,103 @@ mod tests {
     #[test]
     fn every_reaction_name_reads_as_particles() {
         // `ReactionInfo::particles` panics on a name that does not read, so
-        // every entry has to, and every one is neutron induced and conserves
-        // charge and mass: target + projectile = product + emitted.
-        for rx in transmutation_reactions() {
-            let parts = rx.particles();
-            assert_eq!(parts.projectile, NEUTRON, "{}", rx.name);
-            let (dz, da) = parts.delta();
-            let (z, a) = parts
-                .emitted
-                .iter()
-                .fold((dz, da), |(z, a), p| (z + p.2, a + p.1));
-            assert_eq!((z, a), (NEUTRON.z, NEUTRON.a), "{}", rx.name);
+        // every entry has to, and every one is induced by the projectile its
+        // table is for and conserves charge and mass: target + projectile =
+        // product + emitted.
+        for projectile in PROJECTILES {
+            for rx in transmutation_reactions(projectile) {
+                let parts = rx.particles();
+                assert_eq!(parts.projectile, projectile, "{}", rx.name);
+                let (dz, da) = parts.delta();
+                let (z, a) = parts
+                    .emitted
+                    .iter()
+                    .fold((dz, da), |(z, a), p| (z + p.2, a + p.1));
+                assert_eq!((z, a), (projectile.z, projectile.a), "{}", rx.name);
+            }
         }
     }
 
     #[test]
-    fn the_anything_kind_is_the_neutrons() {
-        assert_eq!(ANYTHING, format!("({},X)", NEUTRON.symbol));
+    fn the_anything_kind_is_the_projectiles_symbol_and_x() {
+        assert_eq!(ANYTHING, NEUTRON.anything);
+        for projectile in PROJECTILES {
+            assert_eq!(projectile.anything, format!("({},X)", projectile.symbol));
+            // It is not a list of emitted particles, so it does not read.
+            assert!(reaction_particles(projectile.anything).is_none());
+        }
+    }
+
+    #[test]
+    fn a_projectile_is_known_by_its_sublibrary() {
+        assert_eq!(NEUTRON.nsub(), 10);
+        assert_eq!(PROTON.nsub(), 10010);
+        assert_eq!(Projectile::of_nsub(10), Some(NEUTRON));
+        assert_eq!(Projectile::of_nsub(10010), Some(PROTON));
+        // Photonuclear, decay, fission yields and a deuteron's reactions.
+        for nsub in [0, 4, 11, 10020] {
+            assert_eq!(Projectile::of_nsub(nsub), None, "NSUB={nsub}");
+        }
+    }
+
+    /// What a proton does to its target, read from the names the format's
+    /// MTs take for it.
+    #[test]
+    fn the_proton_reaction_table_matches_the_format() {
+        // MT=4 is a neutron out, which for a proton changes the target, and
+        // its levels run from the ground state at MT=50.
+        let p_n = reaction_info("(p,n)").unwrap();
+        assert_eq!(p_n.particles().projectile, PROTON);
+        assert_eq!(p_n.particles().delta(), (1, 0));
+        assert!(p_n.particles().light_nuclides().is_empty());
+        assert_eq!(p_n.mts, (4..=4).chain(50..=91).collect::<Vec<_>>());
+
+        // Mo100(p,2n)Tc99, the route to Tc99m.
+        let p_2n = reaction_info("(p,2n)").unwrap();
+        assert_eq!(p_2n.particles().delta(), (1, -1));
+        assert_eq!(p_2n.mts, (16..=16).chain(875..=891).collect::<Vec<_>>());
+
+        let capture = reaction_info("(p,gamma)").unwrap();
+        assert_eq!(capture.particles().delta(), (1, 1));
+        assert_eq!(capture.mts, [102]);
+
+        let p_a = reaction_info("(p,a)").unwrap().particles();
+        assert_eq!(p_a.delta(), (-1, -3));
+        assert_eq!(p_a.light_nuclides(), [("He4", 1.0)]);
+
+        // Al27(p,3pn)Na24, the monitor reaction: three protons leave and are
+        // left in the inventory as hydrogen.
+        let n3p = reaction_info("(p,n3p)").unwrap().particles();
+        assert_eq!(n3p.delta(), (-2, -3));
+        assert_eq!(n3p.light_nuclides(), [("H1", 3.0)]);
+
+        // A proton out is the proton's inelastic scattering, which leaves the
+        // target as it was and is not a transmutation, under any name.
+        for name in ["(p,p)", "(p,level)", "(p,elastic)", "(p,X)", "(p,total)"] {
+            assert!(reaction_info(name).is_none(), "{name}");
+        }
+        let proton = transmutation_reactions(PROTON);
+        assert!(proton.iter().all(|r| !r.mts.contains(&103)));
+        assert!(proton.iter().all(|r| !r.mts.contains(&601)));
+        // A neutron's inelastic scattering is not one either, and the two
+        // tables otherwise number the same reactions.
+        let neutron = transmutation_reactions(NEUTRON);
+        assert!(neutron.iter().all(|r| !r.mts.contains(&4)));
+        assert_eq!(neutron.len(), proton.len());
+    }
+
+    /// Each projectile's names open with its own symbol, so a name belongs to
+    /// one table and `reaction_info` finds it there.
+    #[test]
+    fn a_reaction_name_belongs_to_one_projectile() {
+        let neutron = transmutation_reactions(NEUTRON);
+        let proton = transmutation_reactions(PROTON);
+        assert!(neutron.iter().all(|r| r.name.starts_with("(n,")));
+        assert!(proton.iter().all(|r| r.name.starts_with("(p,")));
+        // The same particles, the other way round, are another reaction.
+        assert_eq!(reaction_info("(n,p)").unwrap().mts[0], 103);
+        assert_eq!(reaction_info("(p,n)").unwrap().mts[0], 4);
+        assert_eq!(reaction_info("(n,p)").unwrap().particles().delta(), (-1, 0));
     }
 
     #[test]
@@ -1035,7 +1217,9 @@ mod tests {
             "(n,fission)",
             "(n,X)",
             "(n,total)",
-            "(p,n)",
+            "(d,n)",
+            "(n,n')",
+            "(p,p')",
             "(n,2n",
             "",
         ] {
