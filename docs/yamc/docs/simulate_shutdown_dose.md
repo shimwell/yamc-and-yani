@@ -187,98 +187,116 @@ dose = schedule.time_correct_tally({dt: results_dt[dose_tally],
 ### A machine that changes between steps
 
 The workflow above activates and transports in one geometry. A real machine
-changes: it is irradiated with DD neutrons in one configuration and with DT in
-another, components are added between campaigns, and during shutdown, maintenance
-and decommissioning they are removed or moved. ``yamc.simulate_shutdown_dose``
-takes a schedule whose steps name the ``Model`` the machine is in, and does the
-transport itself.
+changes: it is irradiated with DD neutrons and then with DT, components are
+added between campaigns, and during shutdown, maintenance and decommissioning
+they are moved or taken out. ``yamc.simulate_shutdown_dose`` takes the machine
+as one ``Model`` whose movable components are [bodies](geometry.md#bodies), and
+a schedule whose steps say where each body is. It does the transport itself,
+in one run.
 
-- A ``Pulse(model=...)`` irradiates that model with its own neutron source (give
-  ``model`` instead of ``source``).
-- A ``Cooldown(model=...)`` is the machine the decay photons are transported
-  through while it cools. It needs no source.
-- A step without a ``model`` stays in the previous step's.
-- Cells are the same component across models when they have the same **name**,
-  so name every cell that activates.
-- A cell missing from a model has been removed: it emits nothing there, but
-  its activation keeps decaying, and counts again if it comes back.
-- A cell somewhere else is described by the step's ``moves``,
-  ``{cell or name: (dx, dy, dz)}`` in cm or a 4x4 rigid transformation matrix,
-  relative to where the cell was built. The model must hold the cell at its moved
-  position; each moved decay photon is checked to land inside it.
+- ``layout=`` on a ``Pulse`` or a ``Cooldown`` places the bodies during that
+  step: ``{body or name: placement}``, where a placement is ``None`` (taken
+  out), a translation ``(dx, dy, dz)`` in cm, or a 4x4 rigid transformation
+  matrix. A move is relative to where the body was built (its ``translation``
+  and ``rotation``), not to where the previous step had it. A body the layout
+  does not name is where it was built.
+- A step without a ``layout`` keeps the previous step's. The first step's is
+  the machine as built, and ``layout={}`` puts every body back there.
+- A pulse irradiates with its own ``source``, or with the model's when it
+  gives none.
+- A body taken out emits nothing while it is out, but its activation keeps
+  decaying and counts again when it comes back. A body that is out during a
+  pulse is not activated by it.
+- A moved body takes its activation with it: its decay photons are born where
+  it now is, their directions turned with it.
+- Every layout is checked as the geometry is when it is built: a body stays
+  inside its host (unless ``allow_clipping``) and does not overlap the other
+  bodies of its host.
+- Every step is observed at its end.
 
 <!-- doctest: skip -->
 ```python
-dd_phase = yamc.Model(geometry=reactor_without_plug, source=dd_source)
-dt_phase = yamc.Model(geometry=reactor_with_plug, source=dt_source)
-maintenance = yamc.Model(geometry=reactor_with_plug_pulled_out)  # no source needed
-decommissioned = yamc.Model(geometry=reactor_without_plug)
+plug = yamc.Body(name="port plug", cells=plug_cells, translation=(0, 0, 150))
+port = yamc.Cell(region=port_region, name="port", bodies=[plug])
+reactor = yamc.Model(geometry=yamc.Geometry([*reactor_cells, port]), source=dt_source)
 
 schedule = yamc.PulseSchedule([
-    yamc.Pulse(model=dd_phase, rate=1e16, duration=(30, "d")),
-    yamc.Pulse(model=dt_phase, rate=1e17, duration=(30, "d")),
-    yamc.Cooldown(duration=(1, "d")),                     # still the DT layout
-    yamc.Cooldown(model=maintenance, duration=(7, "d"),
-                  moves={"port plug": (150, 0, 0)}),       # plug pulled 150 cm out
-    yamc.Cooldown(model=decommissioned, duration=(30, "d")),
+    # DD campaign before the plug is installed.
+    yamc.Pulse(source=dd_source, rate=1e16, duration=(30, "d"), layout={"port plug": None}),
+    # DT campaign with the plug in: the model's source, the plug where it was built.
+    yamc.Pulse(rate=1e17, duration=(30, "d"), layout={}),
+    yamc.Cooldown(duration=(1, "d")),                                    # still in
+    yamc.Cooldown(duration=(7, "d"), layout={"port plug": (150, 0, 0)}),  # pulled 150 cm out
+    yamc.Cooldown(duration=(30, "d"), layout={"port plug": None}),       # taken away
 ])
 
-# A photon tally, without parent_nuclides: it is binned by every emitter
-# the irradiations make. Each tally needs a name; results are keyed by it.
+# A photon tally, without parent_nuclides: the dose is split by radionuclide
+# anyway. Each tally needs a name; results are keyed by it.
 worker = yamc.Tally(scores=["flux"], name="worker", mesh=mesh, particle="photon")
-dose = yamc.simulate_shutdown_dose(schedule, tallies=[worker], total_particles=1_000_000)
+dose = yamc.simulate_shutdown_dose(reactor, schedule, tallies=[worker],
+                                   total_particles=1_000_000)
 dose["worker"].mean        # one row per schedule step
 dose["worker"].std_dev     # the whole calculation's standard error
 dose["worker"].by_nuclide
 dose["worker"].times
 ```
 
-For every model a pulse irradiates in, the neutrons are transported once with
-decay photons on, and each decay photon is recorded where it is born instead of
-being tracked. Then, for each configuration the machine is observed in, each
-neutron history's decay photons, from every irradiated model, are moved with
-their cells (or dropped, for removed cells) and transported through the
-observing model together, as one photon history. That history's dose at the end
-of each step is formed from the time correction factors of each irradiating
-configuration's own pulses. A schedule with two irradiating and four observing
-configurations takes two neutron runs and four photon runs, however many steps
-it has, and every photon is transported once.
-
-The recorded photons wait in memory for their photon runs, so the histories go
-in batches of a few million recorded photons (a few hundred MB): each batch is
-captured, replayed and merged into the statistics before the next starts.
-Memory stays flat however long the run, and the result is that of one batch.
+A history transports one source neutron per *irradiation*, a distinct pair of
+layout and source among the pulses (two above), each in its layout with decay
+photons on. A decay photon is not transported where it is born. For each
+layout the schedule is observed in (three above: plug out, plug in, and pulled out),
+its emitter is carried to where it is in that layout (moved with its body, or
+nowhere while the body is out) and a copy of the photon is transported from
+there. Each copy's scores are kept apart by irradiation, layout and
+radionuclide until the history ends, when they are combined into the history's
+dose at the end of every step, with the time correction factors of each
+irradiation's own pulses. So a schedule costs one neutron per irradiation and
+one photon per decay photon and observed layout, however many steps it has.
+Nothing is held between irradiation and observation, so memory does not grow
+with the run; a tally's statistics are one row per step, and its breakdown by
+radionuclide is kept once, not per thread.
 
 ``std_dev`` is the standard error of the whole calculation. It is the spread of
 the per-history doses, so it covers the neutron transport as well as the photon
-transport, and the correlation one neutron history carries between
-radionuclides and between irradiations. For a machine that never changes it
-equals the error of the single-model run above. There is nothing to tune: the
-photon runs have one history per neutron history. Runs on the CPU, on one
+transport, and the correlation one history carries between radionuclides,
+irradiations and layouts. For a machine that never changes, the estimate is
+that of the single-model run above: the same expectation and the same standard
+error. The copies of a decay photon in different layouts draw the same random
+numbers, so a difference between layouts (the dose with the plug in, against
+pulled out) is estimated with less noise than two separate runs give. As with
+the single-model run, only the decay photons score, not the photons they make
+(fluorescence, bremsstrahlung, annihilation), and neither the neutrons nor
+their prompt photons do. There is nothing to tune. Runs on the CPU, on one
 process.
+
+A mesh geometry (``yamc.MeshGeometry`` as the model's geometry) has no bodies,
+so it takes no layouts; a CAD body (``Body(mesh=...)``) in a CSG host moves
+like any other. ``schedule.time_correct_tally`` refuses a schedule with
+layouts, since a single-model run cannot follow them.
 
 ### Rigorous two-step (R2S)
 
-``yamc.simulate_shutdown_dose(method="r2s")`` computes the dose with the
-rigorous two-step method ([Chen and Fischer 2002](method.md#references))
-instead of the one-step method above. It takes the same schedule, whose steps
-name the ``Model`` the machine is in (see
+``yamc.simulate_shutdown_dose(model, schedule, tallies=..., method="r2s")``
+computes the dose with the rigorous two-step method
+([Chen and Fischer 2002](method.md#references)) instead of the one-step method
+above. It takes the same model and schedule (see
 [A machine that changes between steps](#a-machine-that-changes-between-steps)),
 and does the transport itself:
 
-1. One neutron transport of the irradiation model tallies the neutron spectrum
-   of every material-filled cell.
+1. One neutron transport, in the layout the pulses irradiate in, tallies the
+   neutron spectrum of every material-filled cell.
 2. Each cell's inventory is solved through the whole schedule with its own
    spectrum, so activation products that are themselves activated, and burnup,
    are included.
 3. At the end of each step every cell emits its decay photons uniformly over its
-   volume, in that step's model, and one photon transport per step scores the
+   volume, in that step's layout, and one photon transport per step scores the
    tallies. ``by_nuclide`` breaks the dose down by emitting radionuclide.
 
-Cells are matched across models by **name**. A cell missing from a step's model
-has been removed and emits nothing there; a cell the model holds somewhere else
-emits where it now is. Every pulse must irradiate in the same model. A cell's
-volume is estimated by sampling unless ``Cell(volume=...)`` gives it.
+A cell of a moved body emits where the body now is, and one of a body taken out
+emits nothing while it is out. R2S transports the neutrons once, so every pulse
+must irradiate in the same layout with the same source; ``method="d1s"`` takes
+a schedule that irradiates in several. A cell's volume is estimated by sampling
+unless ``Cell(volume=...)`` gives it.
 
 A whole cell emitting uniformly is the method's weak point in a thick component,
 where the activation falls with depth. Pass a ``RegularRectangularMesh`` over the
@@ -303,7 +321,7 @@ irradiation = yamc.Model(
     source=yamc.NeutronSource(position=(-0.5, 0, 0)),
 )
 schedule = yamc.PulseSchedule([
-    yamc.Pulse(model=irradiation, rate=1e12, duration=(1, "h")),
+    yamc.Pulse(rate=1e12, duration=(1, "h")),
     yamc.Cooldown(duration=(1, "h")),
 ])
 
@@ -314,10 +332,10 @@ def box(x):
 tallies = [yamc.Tally(scores=["flux"], name="near", mesh=box(0), particle="photon"),
            yamc.Tally(scores=["flux"], name="far", mesh=box(40), particle="photon")]
 
-cells = yamc.simulate_shutdown_dose(schedule, tallies=tallies,
+cells = yamc.simulate_shutdown_dose(irradiation, schedule, tallies=tallies,
                                     total_particles=4000, method="r2s")
 voxels = yamc.simulate_shutdown_dose(
-    schedule, tallies=tallies, total_particles=4000, method="r2s",
+    irradiation, schedule, tallies=tallies, total_particles=4000, method="r2s",
     mesh=yamc.RegularRectangularMesh(lower_left=[0, -2, -2],
                                      upper_right=[40, 2, 2], shape=[8, 1, 1]),
 )
@@ -335,12 +353,9 @@ times the other. Fe56(n,p)Mn56 dominates both.
 
 The parts' volumes are estimated by sampling each voxel, so a part smaller than
 about 0.2% of its voxel can be missed. Voxels no neutron reaches are not
-activated. With a mesh the pulses must irradiate with one set of ``moves``, and
-a cell moved after irradiation needs its ``moves`` (``{cell or name: (dx, dy,
-dz)}`` in cm or a 4x4 rigid transformation matrix, relative to where the cell
-was built), so that each voxel part goes with its cell; a part that does not land
-in its cell is an error. ``mesh`` is for R2S only and is refused with
-``method="d1s"``.
+activated. The mesh is laid over the machine in the layout the pulses
+irradiate in, and a voxel part of a body's cell moves with its body. ``mesh``
+is for R2S only and is refused with ``method="d1s"``.
 
 With R2S, ``std_dev`` is the photon transport's statistical error given the
 solved inventories, and does not include the neutron transport's.
@@ -349,16 +364,17 @@ histories, so R2S runs one neutron transport and one photon transport per step.
 
 ``max_runtime`` (seconds, or a ``(value, unit)`` tuple) is a wall-time budget
 for the whole calculation, with either method, in place of or beside
-``total_particles``. Each transport stops on its share of the time left: with
-D1S the first neutron run sets the histories every other neutron run makes,
-and a photon run that stops early scores the histories it reached.
+``total_particles``. With D1S it is the budget of the one run. With R2S each
+transport stops on its share of the time left, and a photon run that stops
+early scores the histories it reached.
 
 ### Reference
 
 - ``model.radionuclides()``: the decay-photon emitters reachable from a Model's materials, each named as itself or, where made through a decaying parent, by its decay path (``"Cs137>Ba137m"``); pass to ``Tally(parent_nuclides=...)``.
-- ``yamc.Pulse(rate, duration, source=None, model=None, moves=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s.
-- ``yamc.Cooldown(duration, model=None, moves=None)``: a cooling step (no source). ``model`` and ``moves`` describe the machine during the step, for ``simulate_shutdown_dose``.
-- ``yamc.simulate_shutdown_dose(schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None)``: the dose over a schedule whose steps name models; returns ``{tally name: DoseResult}`` with one row per step. ``method="d1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
+- ``yamc.Pulse(rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None)``: an irradiation campaign. ``duration`` is seconds or a ``(value, unit)`` tuple (units: s and its prefixes such as ms, min, h, d, and a for a year, the annum; the same time units tally results take). ``source`` is the NeutronSource for transport and SDR. ``Model.simulate_transmutation`` may omit it and transports the model's source; ``Material.transmute`` needs one whose energy is a ``Histogram``, and there ``rate`` is the total flux in n/cm^2/s, and ``flux_std_dev`` or ``flux_covariance`` its uncertainty (see [Materials](materials.md)).
+  ``layout`` places the model's bodies during the pulse, for ``simulate_shutdown_dose``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
+- ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
+- ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step. ``method="d1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s).
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, and ``.data_std_dev`` / ``.total_std_dev`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 

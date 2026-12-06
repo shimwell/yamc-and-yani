@@ -707,27 +707,33 @@ Bateman activity along that path over the irradiation and cooling schedule,
 which carries the time dependence alone. One transport run therefore gives
 the dose at any number of cooling times.
 
-When the machine changes between steps (`simulate_shutdown_dose`), the run is
-split in two. A neutron run per irradiating model records each decay photon at
-birth (history, position, direction, energy, weight, decay path and cell) instead of
-tracking it. A photon run per observing configuration $o$ then makes photon
-history $i$ out of every photon that neutron history $i$ recorded, in every
-irradiating configuration $c$, each moved by its cell's rigid motion
-$T_o T_c^{-1}$ (direction by the rotation alone; dropped if the cell is absent)
-and transported once at its own weight. The history's dose at the end of each
-step $s$ that $o$ observes is formed at the end of the history,
+When the machine changes between steps (`simulate_shutdown_dose`), it is one
+geometry whose bodies have a placement in each configuration the schedule
+uses. A history is one source neutron per irradiation stage $c$ (a distinct
+pair of configuration and source among the pulses), each transported in its
+configuration with decay photons on. A decay photon is not tracked where it is
+born. For every configuration $o$ some step is observed in, its emitter is
+carried by its body's rigid motion $T_o T_c^{-1}$ (the direction by the
+rotation alone; an emitter in a fixed cell stays put, and one whose body is
+absent in $o$ is dropped), and a copy of the photon is transported from there
+in configuration $o$, tagged with its class $(c, o, p)$, $p$ the decay path.
+The history's dose at the end of each step $s$, observed in configuration
+$o(s)$, is formed at the end of the history,
 
 $$
-D_i(s) = \sum_c \sum_p \mathrm{TCF}_{c,p}(s)\, x_{i,c,p},
+D_i(s) = \sum_c \sum_p \mathrm{TCF}_{c,p}(s)\, x_{i,c,o(s),p},
 $$
 
-where $x_{i,c,p}$ is the history's tally of the photons of decay path $p$ recorded
-in configuration $c$, and $\mathrm{TCF}_{c,p}$ uses only that configuration's
-pulses. The histories are independent, so the mean and standard error of
-$D_i(s)$ over them are those of the whole calculation, the neutron stage and
-every correlation within a history included. The photon runs use random-number
-streams independent of the neutron runs', since transporting history $i$'s
-photons on the stream that made them would correlate the two.
+where $x_{i,c,o,p}$ is the history's tally of class $(c, o, p)$, and
+$\mathrm{TCF}_{c,p}$ uses only stage $c$'s pulses. The histories are
+independent, so the mean and standard error of $D_i(s)$ over them are those of
+the whole calculation, the neutron transport and every correlation within a
+history included. For a machine that never changes this is the coupled D1S
+estimator above. Every stage after the first starts from a seed of its own
+derived from the history's, so the stages' neutrons are independent. The
+copies of one decay photon draw the same random numbers in every
+configuration, which correlates the configurations' estimates and reduces the
+variance of their differences (common random numbers).
 
 The rigorous two-step method (R2S, [Chen and Fischer 2002](#references)) is
 offered beside the one-step method. A neutron transport scores every activated

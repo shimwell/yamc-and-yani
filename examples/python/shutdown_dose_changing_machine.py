@@ -10,9 +10,11 @@ plug. The campaign is
    position, and the dose is watched for a week,
 5. decommissioning: the plug is taken away altogether.
 
-Each step names the Model the machine is in. Cells are matched across the
-models by name, so the plug's activation follows it when it moves, starts only
-from the DT phase (it was absent during DD), and stops counting once it is gone.
+The machine is one Model, and the port plug a ``yamc.Body`` in the hall. Each
+step's ``layout`` says where the plug is (a step without one keeps the
+previous step's), so the plug's activation follows it when it moves, starts
+only from the DT phase (it was out during DD), and stops counting once it is
+gone. One transport run gives the dose at the end of every step.
 The dose is read off the decay-photon flux in the hot cell, a 50 cm box around
 the plug's parked position.
 
@@ -42,39 +44,42 @@ def steel():
     return mat
 
 
-def machine(plug_x=None, source_energy=None):
-    """The reactor, with the port plug centred at x=plug_x (None: no plug)."""
-    plasma = yamc.Sphere(radius=50.0)
-    wall = yamc.Sphere(radius=60.0)
-    world = yamc.Sphere(radius=500.0, boundary="vacuum")
-    cells = [
+def neutrons(energy):
+    """A point source of mono-energetic neutrons at the plasma's centre."""
+    return yamc.NeutronSource(energy=yamc.sources.Discrete([energy], [1.0]))
+
+
+# The port plug in its own frame, placed in its port at x = 70 cm.
+plug = yamc.Body(
+    name="port plug",
+    cells=[yamc.Cell(name="port plug", region=yamc.Sphere(radius=8.0).below, material=steel())],
+    translation=(70.0, 0.0, 0.0),
+)
+plasma = yamc.Sphere(radius=50.0)
+wall = yamc.Sphere(radius=60.0)
+world = yamc.Sphere(radius=500.0, boundary="vacuum")
+reactor = yamc.Model(
+    geometry=yamc.Geometry([
         yamc.Cell(name="plasma", region=plasma.below),
         yamc.Cell(name="first wall", region=plasma.above & wall.below, material=steel()),
-    ]
-    outside = wall.above & world.below
-    if plug_x is not None:
-        plug = yamc.Sphere(x0=plug_x, radius=8.0)
-        cells.append(yamc.Cell(name="port plug", region=plug.below, material=steel()))
-        outside = outside & plug.above
-    cells.append(yamc.Cell(name="hall", region=outside))
-    source = None
-    if source_energy is not None:
-        source = yamc.NeutronSource(energy=yamc.sources.Discrete([source_energy], [1.0]))
-    return yamc.Model(geometry=yamc.Geometry(cells), source=source, verbose=[])
-
-
-dd_phase = machine(source_energy=2.45e6)                   # no plug yet
-dt_phase = machine(plug_x=70.0, source_energy=14.06e6)     # plug in its port
-maintenance = machine(plug_x=370.0)                        # plug pulled 300 cm out
-decommissioned = machine()                                 # plug gone
+        yamc.Cell(name="hall", region=wall.above & world.below, bodies=[plug]),
+    ]),
+    source=neutrons(14.06e6),  # DT, for the pulses that give no source of their own
+    verbose=[],
+)
 
 schedule = yamc.PulseSchedule([
-    yamc.Pulse(model=dd_phase, rate=1e16, duration=(30, "d")),
-    yamc.Pulse(model=dt_phase, rate=1e17, duration=(30, "d")),
-    yamc.Cooldown(duration=(1, "d")),                      # still the DT layout
-    *[yamc.Cooldown(model=maintenance, duration=(1, "d"), moves={"port plug": (300, 0, 0)})
-      for _ in range(7)],
-    yamc.Cooldown(model=decommissioned, duration=(30, "d")),
+    # DD phase, before the plug is installed.
+    yamc.Pulse(source=neutrons(2.45e6), rate=1e16, duration=(30, "d"),
+               layout={"port plug": None}),
+    # DT phase (the model's source), the plug in its port.
+    yamc.Pulse(rate=1e17, duration=(30, "d"), layout={}),
+    yamc.Cooldown(duration=(1, "d")),                              # as it stands
+    # Maintenance: the plug pulled 300 cm out along x into the hot cell, for
+    # a week, a day at a time (the layout holds until the next one).
+    yamc.Cooldown(duration=(1, "d"), layout={plug: (300, 0, 0)}),
+    *[yamc.Cooldown(duration=(1, "d")) for _ in range(6)],
+    yamc.Cooldown(duration=(30, "d"), layout={plug: None}),        # taken away
 ])
 
 # The hot cell: a box around the plug's parked position.
@@ -82,7 +87,8 @@ hot_cell = yamc.RegularRectangularMesh(lower_left=[345, -25, -25], upper_right=[
                                        shape=[1, 1, 1])
 dose_tally = yamc.Tally(scores=["flux"], name="hot cell", mesh=hot_cell, particle="photon")
 
-dose = yamc.simulate_shutdown_dose(schedule, tallies=[dose_tally], total_particles=100_000)["hot cell"]
+dose = yamc.simulate_shutdown_dose(reactor, schedule, tallies=[dose_tally],
+                                   total_particles=100_000)["hot cell"]
 
 labels = ["end of DD", "end of DT", "1 d cooled"] + [f"maint. day {d}" for d in range(1, 8)] \
     + ["decommissioned"]
