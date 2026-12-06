@@ -80,14 +80,34 @@ def advance(a, b):
     return max(lo, max(ra - lb for lb, ra in pairs) + CLEAR)
 
 
+def _grow(poly, d):
+    """The polygon with every edge moved d outwards (mitred corners)."""
+    area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]))
+    d *= -1 if area > 0 else 1                         # outwards, whichever way round the points go
+    def shifted(p, q):                                 # edge p->q moved d along its normal
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        nx, ny = (q[1] - p[1]) / L * -d, (p[0] - q[0]) / L * -d
+        return (p[0] + nx, p[1] + ny), (q[0] + nx, q[1] + ny)
+    out, n = [], len(poly)
+    for i in range(n):
+        (a, b), (c, e) = shifted(poly[i - 1], poly[i]), shifted(poly[i], poly[(i + 1) % n])
+        u, v = (b[0] - a[0], b[1] - a[1]), (e[0] - c[0], e[1] - c[1])
+        den = u[0] * v[1] - u[1] * v[0]
+        t = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / den if abs(den) > 1e-9 else 1
+        out.append((a[0] + t * u[0], a[1] + t * u[1]))
+    return out
+
+
 def letters(word, colours, x0, y0, scale=1.0, bold=0):
     """SVG for `word` with its top-left at (x0, y0). Returns (svg, x of each letter). bold, in
-    letter units, outlines each letter in its own colour, thickening every stroke by that much."""
+    letter units, thickens every stroke by that much by growing each letter's outline outwards
+    by half of it; a hole, like the A's, keeps its size."""
     out, xs, x = [], [], x0
     for ch, col in zip(word, colours):
-        d = " ".join(_poly(*poly) for poly in LETTERS[ch][1])
-        weight = f' stroke="{col}" stroke-width="{bold:g}"' if bold else ""
-        out.append(f'<path transform="translate({x:g},{y0:g}) scale({scale:g})" fill="{col}"{weight} '
+        outline, *holes = LETTERS[ch][1]
+        polys = [_grow(outline, bold / 2) if bold else outline] + holes
+        d = " ".join(_poly(*[(px + bold / 2, py + bold / 2) for px, py in poly]) for poly in polys)
+        out.append(f'<path transform="translate({x:g},{y0:g}) scale({scale:g})" fill="{col}" '
                    f'fill-rule="evenodd" d="{d}"/>')
         xs.append(x)
         x += advance(ch, word[len(xs)]) * scale if len(xs) < len(word) else 0
@@ -189,7 +209,7 @@ def favicon(kind, bold=24, row=28, gap=4, top=4, columns=False):
     s = min(row / (CAP + bold), 63 / (right - left))
     x0 = (64 - (right - left) * s) / 2 - left * s
     def place(ch, x, y, col):                          # (x, y): top-left of the outlined letter
-        return letters(ch, [col], x0 + (x + bold / 2) * s, y + bold / 2 * s, s, bold)[0]
+        return letters(ch, [col], x0 + x * s, y, s, bold)[0]
     y2 = top + row + gap
     return svg(64, 64, place(y_, 0, top, NEUTRON) + place(a_, d, top, NEUTRON)
                + place(b1, x1, y2, PROTON) + place(b2, x2, y2, PROTON))
