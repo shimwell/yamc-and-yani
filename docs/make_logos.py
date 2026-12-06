@@ -3,7 +3,7 @@
     python docs/make_logos.py
 
 Each logo is a wordmark with a motif under it, starting below the middle of the "Y". yamc, a
-transport code, shows a neutron (green) flying off along a straight horizontal track.
+transport code, shows a neutron (light blue, as in the nucleus) flying off along a straight horizontal track.
 yani, a decay and transmutation code, shows a nucleus emitting a gamma ray
 (a wavy line). The letters are polygons defined here, not font glyphs, so the
 output does not depend on which fonts are installed. To change the look, edit
@@ -15,8 +15,8 @@ installed, and skips them with a message if it is not.
 import math
 from pathlib import Path
 
-BLUE, ORANGE, GREEN = "#16547f", "#ee761b", "#499659"   # sampled from the original yamc logo
-PROTON, NEUTRON = "#c43a33", "#4094c7"
+BLUE, ORANGE = "#16547f", "#ee761b"   # letters and tracks, sampled from the original yamc logo
+PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons, in yamc too
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
 
@@ -81,7 +81,7 @@ def track(x0, y0, x1, y1, width, wavy=False):
 
 
 def neutron(cx, cy, r):
-    return f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" fill="{GREEN}"/>'
+    return f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" fill="{NEUTRON}"/>'
 
 
 def nucleus(cx, cy, r):
