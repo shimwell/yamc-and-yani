@@ -210,3 +210,27 @@ def test_delta_tracking_refuses_bodies():
         model = yamc.Model(geometry=geometry, source=source, tracking_mode=mode)
         with pytest.raises(ValueError, match="does not support bodies"):
             model.simulate_transport(total_particles=100, seed=1)
+
+
+def test_a_host_has_no_exact_volume_but_a_body_cell_keeps_its_own():
+    """A plain sphere cell takes its exact volume when it is built. A host's
+    material fills only the space around its bodies, so a host has none until
+    it is calculated; a body's cell keeps the volume of its own region, which
+    a rigid placement does not change."""
+    plain = yamc.Cell(region=yamc.Sphere(radius=5.0).below)
+    assert plain.volume == pytest.approx(4.0 / 3.0 * math.pi * 5.0**3)
+    hall = _hall(_plug(translation=(30, 0, 0)))
+    assert hall.volume is None
+    geometry = yamc.Geometry([hall])
+    inner = next(c for c in geometry.cells if c.name == "inner")
+    assert inner.volume == pytest.approx(4.0 / 3.0 * math.pi * 5.0**3)
+
+
+def test_check_overlaps_finds_no_overlap_between_a_host_and_its_bodies():
+    """A body overlays its host by design: point search finds the host and
+    the body's cells through it, so the check sees neither an overlap nor a
+    gap."""
+    geometry = yamc.Geometry([_hall(_plug(translation=(30, 0, 0)))])
+    report = geometry.check_overlaps(samples=50_000, seed=1)
+    assert report.overlaps == []
+    assert report.gap_volume == 0.0
