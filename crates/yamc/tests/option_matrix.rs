@@ -496,8 +496,8 @@ mod gpu_guards {
         m.verbose = Verbose::silent();
         let s = err_string(&mut m);
         assert!(
-            s.contains("does not support bodies"),
-            "hybrid model must hit the bodies guard, got: {s}"
+            s.contains("bodies (Cell(bodies=...)) are not supported by the GPU kernel"),
+            "a model with a mesh body must hit the GPU bodies guard, got: {s}"
         );
     }
 
