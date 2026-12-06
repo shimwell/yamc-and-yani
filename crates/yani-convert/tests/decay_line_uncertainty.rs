@@ -32,6 +32,7 @@ fn converted(compressed: &[u8], name: &str, tag: &str) -> (Decay, ChainNuclide) 
         &decay,
         &[],
         &endf::chain::q_values(&[]),
+        endf::NEUTRON,
         &endf::chain::DEFAULT_REACTIONS,
     )
     .expect("chain builds");
@@ -243,6 +244,7 @@ fn a_stated_covariance_round_trips_through_the_file() {
         &decay,
         &[],
         &endf::chain::q_values(&[]),
+        endf::NEUTRON,
         &endf::chain::DEFAULT_REACTIONS,
     )
     .expect("chain builds");

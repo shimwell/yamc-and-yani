@@ -1168,6 +1168,12 @@ pub fn reactions() -> Schema {
 /// One row per channel: a parent, a reaction kind, the product it leaves
 /// (null for fission) and the fraction of the kind's rate that goes there.
 ///
+/// A table holds one projectile's reactions, and every kind opens with its
+/// symbol: `(n,2n)` in a table built from neutron evaluations, `(p,2n)` in
+/// one built from proton evaluations, whose MT=5 rows are `(p,X)` and whose
+/// fission is `(p,fission)`. What follows describes the neutron's, and holds
+/// for a proton's with the names changed.
+///
 /// The `(n,X)` rows are MT=5, `(n,anything)`, and differ in two ways. Their
 /// split depends on incident energy, so `branching_ratio` is NaN, not a
 /// fraction: the solver folds the split from `energy` and `multiplicity`

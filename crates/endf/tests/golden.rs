@@ -2628,7 +2628,9 @@ fn build(header: &Golden) -> Golden {
         };
         let reactions: Vec<&str> = g.chain_reactions.iter().map(String::as_str).collect();
         let q_values = endf::chain::q_values(&read(&g.neutron));
-        let chain = endf::Chain::from_endf(&read(&g.decay), &[], &q_values, &reactions).unwrap();
+        let chain =
+            endf::Chain::from_endf(&read(&g.decay), &[], &q_values, endf::NEUTRON, &reactions)
+                .unwrap();
         dump_chain(&mut d, "chain", &chain);
         g.values = d.map;
         return g;

@@ -512,20 +512,23 @@ pub fn merge_duplicates(rows: Vec<BranchingRow>) -> (Vec<BranchingRow>, usize) {
     (merged_rows, merged)
 }
 
-/// MT number to transmutation reaction name.
+/// MT number to transmutation reaction name, for one projectile.
 ///
 /// Built from the chain's own reaction set so the names match the reactions
-/// subsection exactly, plus MT 4 for inelastic isomeric transitions, which the
-/// chain's set omits because it produces no new nuclide.
-pub(crate) fn mt_to_type() -> BTreeMap<i64, String> {
+/// subsection exactly, plus the projectile's inelastic scattering (MT 4 as
+/// `(n,n')` for a neutron, MT 103 as `(p,p')` for a proton) for inelastic
+/// isomeric transitions, which the chain's set omits because it produces no
+/// new nuclide.
+pub(crate) fn mt_to_type(projectile: endf::Projectile) -> BTreeMap<i64, String> {
     let mut map: BTreeMap<i64, String> = BTreeMap::new();
-    for info in endf::chain::transmutation_reactions(endf::NEUTRON) {
+    for info in endf::chain::transmutation_reactions(projectile) {
         for &mt in info.mts.iter() {
             map.entry(mt as i64)
                 .or_insert_with(|| info.name.to_string());
         }
     }
-    map.entry(4).or_insert_with(|| "(n,n')".to_string());
+    map.entry(projectile.inelastic_mt() as i64)
+        .or_insert_with(|| projectile.inelastic.to_string());
     map
 }
 
@@ -787,7 +790,8 @@ fn partial_sum(
 /// than anything this enforces, so an unscoped call is the 39 GB that used to
 /// be fatal. [`extract_branching`] is this driven over a slice.
 pub struct BranchingExtractor {
-    mt2type: BTreeMap<i64, String>,
+    /// The MT names of each projectile, by its symbol.
+    mt2type: BTreeMap<&'static str, BTreeMap<i64, String>>,
     isomers: endf::radionuclide_production::IsomerTable,
     tol_ev: f64,
     linearize_tol: f64,
@@ -839,7 +843,10 @@ impl BranchingExtractor {
     /// suffice.
     pub fn new(decay: &[Material], tol_ev: f64, linearize_tol: f64) -> BranchingExtractor {
         BranchingExtractor {
-            mt2type: mt_to_type(),
+            mt2type: endf::PROJECTILES
+                .into_iter()
+                .map(|p| (p.symbol, mt_to_type(p)))
+                .collect(),
             isomers: endf::radionuclide_production::isomer_table_from_materials(decay),
             tol_ev,
             linearize_tol,
@@ -860,8 +867,9 @@ impl BranchingExtractor {
     /// accumulator, so callers can do this for many evaluations at once and
     /// [`Self::absorb`] the results in file order afterwards.
     pub fn extract_one(&self, material: &Material) -> BranchingPartial {
+        // An MT names a reaction of the evaluation's own projectile.
         let (mt2type, isomers, tol_ev, linearize_tol) = (
-            &self.mt2type,
+            &self.mt2type[endf::Projectile::of(material).symbol],
             &self.isomers,
             self.tol_ev,
             self.linearize_tol,

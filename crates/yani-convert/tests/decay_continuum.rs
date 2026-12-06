@@ -27,6 +27,7 @@ fn photon_sources(tag: &str) -> Vec<DecaySourceDistribution> {
         &decay,
         &[],
         &endf::chain::q_values(&[]),
+        endf::NEUTRON,
         &endf::chain::DEFAULT_REACTIONS,
     )
     .expect("chain builds");
