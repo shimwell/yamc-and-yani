@@ -112,14 +112,22 @@ def svg(w, h, body):
 
 
 def logo(kind):
-    """The wordmark, with the particle under the middle of the Y and its track running
-    right beneath the letters, so it covers none of them."""
+    """The wordmark with the motif running right beneath the letters, so it covers none of them.
+    yamc: a neutron under the middle of the Y flies to a nucleus under the middle of the word,
+    which emits a gamma that ends under the middle of the C. yani: a nucleus under the middle
+    of the Y emits a gamma that runs to the right-hand edge."""
     word, pad, gap = kind.upper(), 12, 14
     body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
-    cy = pad + CAP + gap + R[kind]
-    h = pad + CAP + gap + 2 * max(R.values()) + pad   # same height for both, so they line up side by side
-    return svg(w, h, body + motif(kind, xs[0] + LETTERS["Y"][0] / 2, cy, w - pad))
+    cy = pad + CAP + gap + R["yani"]                   # the nucleus is the biggest particle
+    yx = xs[0] + LETTERS["Y"][0] / 2
+    if kind == "yani":
+        body += motif("yani", yx, cy, w - pad)
+    else:
+        rn, rz, mx = R["yamc"], R["yani"], w / 2
+        body += (track(yx + rn + 10, cy, mx - rz - 10, cy, 11) + neutron(yx, cy, rn)
+                 + motif("yani", mx, cy, xs[-1] + LETTERS["C"][0] / 2))
+    return svg(w, cy + R["yani"] + pad, body)
 
 
 def favicon(kind):
