@@ -140,22 +140,23 @@ TUCK = {"YA": 59}
 
 
 def favicon(kind):
-    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one letter scale.
-    Both rows span the same width, the narrowest the tighter row allows, with the space
-    between each row's letters set to fill it."""
-    rows = ((kind.upper()[:2], NEUTRON), (kind.upper()[2:], PROTON))
-    inner = lambda pair: sum(LETTERS[ch][0] for ch in pair) - TUCK.get(pair, 0)
-    gap, min_space = 3, 12                             # between the rows; least letter spacing, in letter units
-    widest = max(inner(p) for p, _ in rows) + min_space
-    s = min(62 / widest, (62 - gap) / (2 * CAP))
-    span = widest * s
-    y, body = (64 - 2 * CAP * s - gap) / 2, ""
-    for pair, col in rows:
-        a, b = pair
-        x = (64 - span) / 2
-        xb = x + span - LETTERS[b][0] * s              # the second letter ends at the right edge
-        body += letters(a, [col], x, y, s)[0] + letters(b, [col], xb, y, s)[0]
-        y += CAP * s + gap
+    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one letter scale,
+    each lower letter centred under the upper one (M or N under Y, C or I under A). Y and A
+    sit as close as the top row allows, or as the lower row needs to keep its letters apart."""
+    (y_, a_), (b1, b2) = kind.upper()[:2], kind.upper()[2:]
+    wd = lambda ch: LETTERS[ch][0]
+    gap, space = 3, 12                                 # between the rows; least letter spacing, letter units
+    d = max(wd(y_) - TUCK.get(y_ + a_, 0) + space,     # A's offset from Y
+            (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + space)
+    c1, c2 = wd(y_) / 2, d + wd(a_) / 2                # centres of the two columns
+    left = min(0, c1 - wd(b1) / 2)
+    right = max(d + wd(a_), c2 + wd(b2) / 2)
+    s = min(62 / (right - left), (62 - gap) / (2 * CAP))
+    x0, y = (64 - (right - left) * s) / 2 - left * s, (64 - 2 * CAP * s - gap) / 2
+    place = lambda ch, x, y, col: letters(ch, [col], x0 + x * s, y, s)[0]
+    body = (place(y_, 0, y, NEUTRON) + place(a_, d, y, NEUTRON)
+            + place(b1, c1 - wd(b1) / 2, y + CAP * s + gap, PROTON)
+            + place(b2, c2 - wd(b2) / 2, y + CAP * s + gap, PROTON))
     return svg(64, 64, body)
 
 
