@@ -134,12 +134,18 @@ def logo(kind):
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
-def favicon(kind, colours=(PROTON, PROTON)):
-    """Square icon: the last two letters (MC, NI), in the logo's colours, filling the width."""
-    pair = kind.upper()[2:]
-    wide = sum(LETTERS[ch][0] for ch in pair) + GAP
-    s = 62 / wide
-    body, _ = letters(pair, list(colours), 1, 32 - CAP * s / 2, s)
+def favicon(kind):
+    """Square icon: the word in two rows, YA in blue over MC / NI in red, at one scale that
+    fits the wider row to the square; each row centred."""
+    rows = ((kind.upper()[:2], NEUTRON), (kind.upper()[2:], PROTON))
+    wide = lambda pair: sum(LETTERS[ch][0] for ch in pair) + GAP
+    gap = 3                                            # between the rows
+    s = min(min(62 / wide(p) for p, _ in rows), (62 - gap) / (2 * CAP))
+    y = (64 - 2 * CAP * s - gap) / 2
+    body = ""
+    for pair, col in rows:
+        body += letters(pair, [col, col], (64 - wide(pair) * s) / 2, y, s)[0]
+        y += CAP * s + gap
     return svg(64, 64, body)
 
 
