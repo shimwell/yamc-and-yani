@@ -109,8 +109,10 @@ For a single ``int`` ``steps`` the ``DoseResult`` arrays are 1-D; for the
 default (all steps) or a list of steps they are 2-D (one row per step), and
 ``dose.times`` gives the elapsed time at the end of each selected step. The
 flat bin layout per row is score then mesh (the general order is in
-[Spatial binning](tallies.md#spatial-binning)), so reshape with
-``np.array(dose.mean).reshape(mesh.shape)``.
+[Spatial binning](tallies.md#spatial-binning)). The mesh index varies x
+fastest, so ``np.array(dose.mean).reshape(mesh.shape[::-1])`` gives the axes
+(z, y, x), and ``reshape(-1, *mesh.shape[::-1])`` does the same for 2-D
+results, with the step first.
 
 ### Nuclear-data uncertainty on the dose
 
@@ -189,65 +191,126 @@ dose = schedule.time_correct_tally({dt: results_dt[dose_tally],
 The workflow above activates and transports in one geometry. A real machine
 changes: it is irradiated with DD neutrons and then with DT, components are
 added between campaigns, and during shutdown, maintenance and decommissioning
-they are moved or taken out. ``yamc.simulate_shutdown_dose`` takes the machine
-as one ``Model`` whose movable components are [bodies](geometry.md#bodies), and
-a schedule whose steps say where each body is. It does the transport itself,
-in one run.
+they are moved or taken out. ``yamc.simulate_shutdown_dose`` follows these
+changes in one run. A complete analysis is in the example
+[How much does a shield cut the dose beside a port plug pulled out for maintenance?](examples/maintenance_dose.md).
 
-- ``layout=`` on a ``Pulse`` or a ``Cooldown`` places the bodies during that
-  step: ``{body or name: placement}``, where a placement is ``None`` (taken
-  out), a translation ``(dx, dy, dz)`` in cm, or a 4x4 rigid transformation
-  matrix. A move is relative to where the body was built (its ``translation``
-  and ``rotation``), not to where the previous step had it. A body the layout
-  does not name is where it was built.
-- A step without a ``layout`` keeps the previous step's. The first step's is
-  the machine as built, and ``layout={}`` puts every body back there.
-- A pulse irradiates with its own ``source``, or with the model's when it
-  gives none.
-- A body taken out emits nothing while it is out, but its activation keeps
-  decaying and counts again when it comes back. A body that is out during a
-  pulse is not activated by it.
-- A moved body takes its activation with it: its decay photons are born where
-  it now is, their directions turned with it.
-- Every layout is checked as the geometry is when it is built: a body stays
-  inside its host (unless ``allow_clipping``) and does not overlap the other
-  bodies of its host.
-- Every step is observed at its end.
+**Build the machine once, with every part that changes as a body.** The model
+holds every component that will ever be in the machine. Each one that is
+added, taken out or moved at some point in the schedule is a
+[``Body``](geometry.md#bodies): a group of cells in its own frame, placed in
+a host cell (here, the hall) whose material fills the space around it. Every
+other cell is an ordinary cell and never changes.
 
 <!-- doctest: skip -->
 ```python
-plug = yamc.Body(name="port plug", cells=plug_cells, translation=(0, 0, 150))
-port = yamc.Cell(region=port_region, name="port", bodies=[plug])
-reactor = yamc.Model(geometry=yamc.Geometry([*reactor_cells, port]), source=dt_source)
+plug = yamc.Body(name="port plug", cells=plug_cells, translation=(85, 0, 0))
+shield = yamc.Body(name="shield", cells=shield_cells, translation=(250, 260, 0))
+hall = yamc.Cell(name="hall", region=hall_region, bodies=[plug, shield])
+machine = yamc.Model(geometry=yamc.Geometry([plasma, vessel, hall]), source=dt_source)
+```
 
+The machine as built has every body in place, at its ``translation`` and
+``rotation``.
+
+**Say, in each step, which bodies are not as built.** ``layout=`` on a
+``Pulse`` or a ``Cooldown`` is a dict from a body (the ``Body`` or its name)
+to where it is during that step:
+
+| value | meaning |
+|---|---|
+| ``None`` | taken out: its cells are not there |
+| ``(dx, dy, dz)`` | moved this far, in cm, from where it was built |
+| a 4x4 matrix (nested lists) | a rigid move (turn and shift) of the body as built |
+
+Three rules fill in the rest:
+
+- A body the dict does not name is where it was built.
+- A step with no ``layout=`` keeps the previous step's.
+- The first step's default is the machine as built, and ``layout={}`` puts
+  every body back where it was built.
+
+**Take a part out.** Give it ``None``. A part that is out emits nothing and
+stops nothing: no photon is born in it or crosses it. Its activation keeps
+decaying, and counts again in a later step that brings it back.
+
+<!-- doctest: skip -->
+```python
+yamc.Cooldown(duration=(30, "d"), layout={"port plug": None})  # plug taken away
+```
+
+**Put a new part in.** Build it into the model where it will stand, and take
+it out of the steps before it arrives. A part that is out during a pulse is
+not activated by that pulse.
+
+<!-- doctest: skip -->
+```python
+yamc.Pulse(rate=2e18, duration=(365, "d"), layout={"shield": None})  # shield not there yet
+yamc.Cooldown(duration=(1, "h"), layout={})                          # shield put up
+```
+
+**Move a part.** Give the move from where it was built, not from where the
+previous step had it. The part's activation moves with it: its decay photons
+are born where it now is, their directions turned with it.
+
+<!-- doctest: skip -->
+```python
+yamc.Cooldown(duration=(1, "h"), layout={"port plug": (200, 260, 0)})  # out and aside
+```
+
+**Change several parts in one step.** One layout names every body that is not
+as built in that step, so the plug pulled out while the shield is not yet up
+is
+
+<!-- doctest: skip -->
+```python
+yamc.Cooldown(duration=(1, "h"), layout={"port plug": (200, 260, 0), "shield": None})
+```
+
+and leaving the shield out of the next step's layout puts it up.
+
+**Irradiate with another source.** A pulse irradiates with its own
+``source``, or with the model's when it gives none. A DD campaign before the
+DT one is ``yamc.Pulse(source=dd_source, rate=1e16, duration=(30, "d"))``.
+
+Every layout is checked as the geometry is when it is built: a body stays
+inside its host (unless ``allow_clipping``) and does not overlap the other
+bodies of its host. Every step is observed at its end. A whole campaign:
+
+<!-- doctest: skip -->
+```python
 schedule = yamc.PulseSchedule([
-    # DD campaign before the plug is installed.
-    yamc.Pulse(source=dd_source, rate=1e16, duration=(30, "d"), layout={"port plug": None}),
-    # DT campaign with the plug in: the model's source, the plug where it was built.
-    yamc.Pulse(rate=1e17, duration=(30, "d"), layout={}),
-    yamc.Cooldown(duration=(1, "d")),                                    # still in
-    yamc.Cooldown(duration=(7, "d"), layout={"port plug": (150, 0, 0)}),  # pulled 150 cm out
-    yamc.Cooldown(duration=(30, "d"), layout={"port plug": None}),       # taken away
+    # A year of DT operation. The shield is not there yet.
+    yamc.Pulse(rate=2e18, duration=(365, "d"), layout={"shield": None}),
+    # A day after shutdown, nothing moved (no layout: the one above carries on).
+    yamc.Cooldown(duration=(1, "d")),
+    # The plug is pulled out and set down aside. The shield is still not up.
+    yamc.Cooldown(duration=(1, "h"), layout={"port plug": (200, 260, 0), "shield": None}),
+    # The shield is put up: it is no longer named, so it is where it was built.
+    yamc.Cooldown(duration=(1, "h"), layout={"port plug": (200, 260, 0)}),
+    # The plug goes to storage. The shield stays.
+    yamc.Cooldown(duration=(30, "d"), layout={"port plug": None}),
 ])
 
 # A photon tally, without parent_nuclides: the dose is split by radionuclide
 # anyway. Each tally needs a name; results are keyed by it.
-worker = yamc.Tally(scores=["flux"], name="worker", mesh=mesh, particle="photon")
-dose = yamc.simulate_shutdown_dose(reactor, schedule, tallies=[worker],
+worker = yamc.Tally(scores=["flux"], name="worker", mesh=mesh, particle="photon",
+                    dose_coefficients=("photon", "AP"))
+dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
                                    total_particles=1_000_000)
-dose["worker"].mean        # one row per schedule step
-dose["worker"].std_dev     # the whole calculation's standard error
+dose["worker"].to("uSv/h").mean   # one row per schedule step
+dose["worker"].std_dev            # the whole calculation's standard error
 dose["worker"].by_nuclide
 dose["worker"].times
 ```
 
 A history transports one source neutron per *irradiation*, a distinct pair of
-layout and source among the pulses (two above), each in its layout with decay
+layout and source among the pulses (one above), each in its layout with decay
 photons on. A decay photon is not transported where it is born. For each
-layout the schedule is observed in (three above: plug out, plug in, and pulled out),
-its emitter is carried to where it is in that layout (moved with its body, or
-nowhere while the body is out) and a copy of the photon is transported from
-there. Each copy's scores are kept apart by irradiation, layout and
+layout the schedule is observed in (four above: as operated, plug pulled out,
+shield put up, and plug gone), its emitter is carried to where it is in that
+layout (moved with its body, or nowhere while the body is out) and a copy of
+the photon is transported from there. Each copy's scores are kept apart by irradiation, layout and
 radionuclide until the history ends, when they are combined into the history's
 dose at the end of every step, with the time correction factors of each
 irradiation's own pulses. So a schedule costs one neutron per irradiation and
