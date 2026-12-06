@@ -18,6 +18,7 @@ from pathlib import Path
 BLUE, ORANGE = "#16547f", "#ee761b"   # letters, sampled from the original yamc logo
 TRACK = "#1a1a1a"                     # the neutron track and the gamma
 PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons, in yamc too
+ELECTRON = "#499659"                    # the beta particle in yani
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
 
@@ -115,19 +116,20 @@ def logo(kind):
     """The wordmark with the motif running right beneath the letters, so it covers none of them.
     yamc: a neutron under the middle of the Y flies to a nucleus under the middle of the word,
     which emits a gamma that ends under the middle of the C. yani: a nucleus under the middle
-    of the Y emits a gamma that runs to the right-hand edge."""
+    of the word beta decays, sending an electron left to under the Y and a gamma right to
+    under the I."""
     word, pad, gap = kind.upper(), 12, 14
     body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
-    cy = pad + CAP + gap + R["yani"]                   # the nucleus is the biggest particle
-    yx = xs[0] + LETTERS["Y"][0] / 2
-    if kind == "yani":
-        body += motif("yani", yx, cy, w - pad)
+    rn, rz, re, mx = R["yamc"], R["yani"], 11, w / 2
+    cy = pad + CAP + gap + rz                          # the nucleus is the biggest particle
+    yx, lx = xs[0] + LETTERS["Y"][0] / 2, xs[-1] + LETTERS[word[-1]][0] / 2
+    if kind == "yamc":
+        body += track(yx + rn + 10, cy, mx - rz - 10, cy, 11) + neutron(yx, cy, rn)
     else:
-        rn, rz, mx = R["yamc"], R["yani"], w / 2
-        body += (track(yx + rn + 10, cy, mx - rz - 10, cy, 11) + neutron(yx, cy, rn)
-                 + motif("yani", mx, cy, xs[-1] + LETTERS["C"][0] / 2))
-    return svg(w, cy + R["yani"] + pad, body)
+        body += (track(mx - rz - 10, cy, yx + re + 3, cy, 11)
+                 + f'<circle cx="{yx:g}" cy="{cy:g}" r="{re}" fill="{ELECTRON}"/>')
+    return svg(w, cy + rz + pad, body + motif("yani", mx, cy, lx))
 
 
 def favicon(kind):
