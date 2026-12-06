@@ -1,7 +1,7 @@
-//! `yamc.simulate_shutdown_dose`: the shutdown dose rate over a schedule whose
-//! steps put the machine in different models. A thin wrapper: grouping the
-//! Python objects into models and stages here, the methods in
-//! `yamc::shutdown_dose` (D1S) and `yamc::r2s`.
+//! `yamc.simulate_shutdown_dose`: the shutdown dose rate of one model over a
+//! schedule whose steps may move or take out its bodies. A thin wrapper:
+//! grouping the steps' layouts into configurations and their sources into
+//! sets here, the methods in `yamc::shutdown_dose` (D1S) and `yamc::r2s`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,86 +11,81 @@ use pyo3::prelude::*;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use yamc::geometry::body::Placement;
-use yamc::shutdown_dose::{Stage, Step};
-use yani_python::distribution::{PyDoseResult, PyPulseSchedule};
+use yamc::shutdown_dose::{Layout, Step};
+use yani_python::distribution::{PyDoseResult, PyNeutronSource, PyPulseSchedule};
 
 use crate::geometry::{PyRegularCylindricalMesh, PyRegularRectangularMesh};
 use crate::simulation::PyModel;
 use crate::tally::PyTally;
 
-/// Simulate the shutdown dose rate of a machine that changes along its
-/// irradiation and cooling schedule.
+/// Simulate the shutdown dose rate of a machine over its irradiation and
+/// cooling schedule, in one transport run.
 ///
-/// Each step of ``schedule`` names the ``Model`` the machine is in
-/// (``Pulse(model=...)``, ``Cooldown(model=...)``; a step without one stays in
-/// the previous step's). A model can add cells, leave cells out (removed
-/// components no longer emit, though what they emitted before still decays
-/// with them should they come back) and hold cells somewhere else (say where
-/// with the step's ``moves``). Cells are the same component across models when
-/// they have the same name, so name every cell that activates.
+/// The machine is ``model``. Its components that move or are taken out
+/// between steps are ``yamc.Body`` objects placed in host cells, and each
+/// step of ``schedule`` says where they sit (``Pulse(layout=...)``,
+/// ``Cooldown(layout=...)``; a step without a layout keeps the previous
+/// step's). A pulse irradiates with its ``source``, or the model's own when it
+/// has none. Every step is observed at its end.
 ///
-/// For every model a pulse irradiates in, the neutrons are transported once
-/// and each decay photon (D1S) is recorded where it is born. For every
-/// configuration the machine is observed in, each neutron history's photons,
-/// from every irradiated model, are then moved with their cells and
-/// transported through that model as one photon history, and that history's
-/// dose at the end of every step it observes is formed from the
-/// per-radionuclide time correction factors of each irradiation's own pulses.
-/// No step of the schedule needs a transport run of its own.
+/// Each history transports one source neutron per irradiation (a distinct
+/// layout and source among the pulses) with decay photons (D1S). Every decay
+/// photon is then carried, with its emitter, to where that emitter is in each
+/// layout the schedule is observed in (moved with its body, or nowhere for a
+/// body taken out) and transported there. The history's dose at the end of
+/// every step is formed from the per-radionuclide time correction factors of
+/// each irradiation's own pulses. Nothing is held between the irradiation and
+/// the observation, so memory does not grow with the run.
 ///
 /// ``std_dev`` is the standard error of the whole calculation: the spread of
-/// those per-history doses, so it covers the neutron transport and the photon
-/// transport, and the correlation between radionuclides and between
-/// irradiations that one neutron history carries. For a machine that never
-/// changes it is the error of the single-model D1S run. Runs on the CPU, on
-/// one process.
+/// those per-history doses, so it covers the neutron and the photon transport
+/// and the correlation between radionuclides, irradiations and layouts that
+/// one history carries. For a machine that never changes the estimate is
+/// that of the single-model D1S run (``use_decay_photons`` with
+/// ``schedule.time_correct_tally``): the same expectation and the same
+/// standard error. As there, only the decay photons themselves score, not the
+/// photons they make. The copies of one decay photon in different layouts use
+/// the same random numbers, so differences between layouts are estimated with
+/// less noise than separate runs give. Runs on the CPU, on one process.
 ///
 /// With ``method="r2s"`` (cell-based rigorous two-step) the inventory of every
 /// material-filled cell is solved instead, through the whole schedule with the
 /// cell's own neutron spectrum, so activation products that are themselves
 /// activated and burnup are included. Each step then gets a photon transport
-/// of its own, with every cell emitting its decay photons at that time
-/// uniformly over its volume (split cells where the flux varies steeply). The
-/// pulses must all irradiate in one model; cells are matched across models by
-/// name and emit wherever the step's model has them. A cell's volume is
-/// estimated by sampling unless ``Cell(volume=...)`` gives it.
+/// of its own, every cell emitting its decay photons at that time uniformly
+/// over its volume (split cells where the flux varies steeply), moved with its
+/// body. The pulses must all irradiate one layout with one source. A cell's
+/// volume is estimated by sampling unless ``Cell(volume=...)`` gives it.
 ///
 /// With ``method="r2s"`` and a ``mesh`` (cell-under-mesh R2S), every part of
 /// a material-filled cell under a voxel is solved instead, with reaction rates
 /// scored during the transport from the flights inside it at the energies they
-/// flew at, as a cell's are, and emits uniformly
-/// over that part, so the source follows the flux gradient through thick
-/// cells without splitting them. The parts' volumes are estimated by sampling
-/// each voxel. Pulses must irradiate with one set of moves, and a cell moved
-/// after irradiation needs its ``moves``, as with D1S. Voxels no neutron
+/// flew at, as a cell's are, and emits uniformly over that part, so the source
+/// follows the flux gradient through thick cells without splitting them. The
+/// parts' volumes are estimated by sampling each voxel. Voxels no neutron
 /// reaches are not activated.
 ///
 /// With R2S, ``std_dev`` is the photon transport's statistical error given
 /// the solved inventories; the neutron transport's is not included.
 ///
 /// Args:
-///     schedule: A ``PulseSchedule`` whose steps name models.
+///     model: The machine: geometry (with bodies to move), materials, and
+///         the neutron source of pulses that give none. Its tallies are not
+///         used; it is not modified.
+///     schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
 ///     tallies: Photon tallies to score the dose in, without
-///         ``parent_nuclides`` (they are binned by every radionuclide the
-///         irradiations make). Each needs a unique ``name``, and must be valid
-///         in every model the schedule observes (a cell filter's cells must
-///         exist in each).
-///     total_particles: Neutron histories per irradiated model, or ``None``
-///         for no cap. Every photon run then has one history per neutron
-///         history (with R2S, each step's photon run has this many).
+///         ``parent_nuclides`` (the dose is split by radionuclide anyway).
+///         Each needs a unique ``name``.
+///     total_particles: Histories (each one source neutron per irradiation),
+///         or ``None`` for no cap. With R2S, the neutron histories and each
+///         step's photon histories.
 ///     max_runtime: Wall-time budget for the whole calculation: seconds, or a
-///         ``(value, unit)`` tuple such as ``(10, "min")``. Each transport
-///         stops on its share of the time left. With D1S the first neutron
-///         run sets the histories the others run, and a photon run that
-///         stops early scores the histories it reached. D1S runs in
-///         batches of a few million decay photons, so its memory does not
-///         grow with the run time. At least one of
+///         ``(value, unit)`` tuple such as ``(10, "min")``. At least one of
 ///         ``total_particles`` and ``max_runtime`` is needed.
 ///     seed: Base random seed.
 ///     threads: Worker threads; ``None`` uses all cores.
-///     method: ``"d1s"`` (one-step, one photon run per pair of irradiation
-///         and observation configurations) or ``"r2s"`` (cell inventories,
-///         one photon run per step).
+///     method: ``"d1s"`` (one-step) or ``"r2s"`` (cell inventories, one
+///         photon run per step).
 ///     mesh: With ``method="r2s"``, a mesh over the activated components for
 ///         cell-under-mesh R2S, each element's part of every material-filled
 ///         cell activated on the element's neutron spectrum: a
@@ -105,19 +100,24 @@ use crate::tally::PyTally;
 ///     ``.to("uSv/h")`` converts a mesh dose tally to a dose rate.
 ///
 /// Examples:
+///     >>> plug = yamc.Body(name="plug", cells=plug_cells)
+///     >>> model = yamc.Model(geometry=yamc.Geometry([yamc.Cell(region=hall, bodies=[plug])]),
+///     ...                    source=dt_source)
 ///     >>> schedule = yamc.PulseSchedule([
-///     ...     yamc.Pulse(model=dt_reactor, rate=1e18, duration=(1, "a")),
-///     ...     yamc.Cooldown(model=opened, duration=(1, "d"),
-///     ...                   moves={"blanket": (0, 0, 300)}),
+///     ...     yamc.Pulse(rate=1e18, duration=(1, "a")),
+///     ...     yamc.Cooldown(duration=(1, "d"), layout={"plug": (0, 0, 300)}),
+///     ...     yamc.Cooldown(duration=(7, "d"), layout={"plug": None}),
 ///     ... ])
-///     >>> dose = yamc.simulate_shutdown_dose(schedule, tallies=[dose_tally],
+///     >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
 ///     ...                                    total_particles=100_000)
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn simulate_shutdown_dose(
     py: Python<'_>,
+    model: &PyModel,
     schedule: &PyPulseSchedule,
     tallies: Vec<PyRef<'_, PyTally>>,
     total_particles: Option<usize>,
@@ -176,45 +176,52 @@ pub fn simulate_shutdown_dose(
     let tallies: Vec<Arc<yamc_tallies::Tally>> =
         py_tallies.iter().map(|t| t.inner.clone()).collect();
 
-    // Distinct models by identity, distinct (model, moves) as stages.
-    let mut model_objs: Vec<Py<PyAny>> = Vec::new();
-    let mut models: Vec<yamc::model::Model> = Vec::new();
-    let mut stages: Vec<Stage> = Vec::new();
+    // Distinct layouts as configurations, distinct pulse sources (by
+    // identity) as source sets.
+    let mut configurations: Vec<Layout> = Vec::new();
+    let mut source_objs: Vec<Py<PyAny>> = Vec::new();
+    let mut sources: Vec<Vec<yamc_source::source::ParticleSource>> = Vec::new();
     let mut steps: Vec<Step> = Vec::new();
-    for s in schedule.staged_steps(py)? {
-        let obj = s.model.bind(py);
-        let model = match model_objs.iter().position(|m| m.bind(py).is(obj)) {
-            Some(i) => i,
-            None => {
-                let m = obj.cast::<PyModel>().map_err(|_| {
-                    PyTypeError::new_err("a schedule step's model must be a yamc.Model")
-                })?;
-                models.push(m.borrow().inner.clone());
-                model_objs.push(s.model.clone_ref(py));
-                models.len() - 1
-            }
-        };
-        let placements = s
-            .moves
+    for s in schedule.dose_steps(py) {
+        let layout = s
+            .layout
             .iter()
             .map(|(name, m)| {
-                Placement::new(*m)
+                m.map(Placement::new)
+                    .transpose()
                     .map(|p| (name.clone(), p))
-                    .map_err(|e| PyValueError::new_err(format!("moves['{name}']: {e}")))
+                    .map_err(|e| PyValueError::new_err(format!("layout['{name}']: {e}")))
             })
-            .collect::<PyResult<BTreeMap<_, _>>>()?;
-        let stage = Stage { model, placements };
-        let stage = match stages.iter().position(|st| *st == stage) {
+            .collect::<PyResult<Layout>>()?;
+        let configuration = match configurations.iter().position(|c| *c == layout) {
             Some(i) => i,
             None => {
-                stages.push(stage);
-                stages.len() - 1
+                configurations.push(layout);
+                configurations.len() - 1
+            }
+        };
+        let source = match &s.source {
+            None => None,
+            Some(obj) => {
+                let obj = obj.bind(py);
+                Some(match source_objs.iter().position(|o| o.bind(py).is(obj)) {
+                    Some(i) => i,
+                    None => {
+                        let src = obj.cast::<PyNeutronSource>().map_err(|_| {
+                            PyTypeError::new_err("a pulse's source must be a NeutronSource")
+                        })?;
+                        sources.push(vec![src.borrow().inner.clone()]);
+                        source_objs.push(obj.clone().unbind());
+                        sources.len() - 1
+                    }
+                })
             }
         };
         steps.push(Step {
             rate: s.rate,
             duration: s.duration,
-            stage,
+            configuration,
+            source: if s.rate > 0.0 { source } else { None },
         });
     }
 
@@ -227,14 +234,21 @@ pub fn simulate_shutdown_dose(
         convergence: Default::default(),
         weight_window_maps: false,
     };
+    let model = &model.inner;
     let dose = py
         .detach(|| match method {
             "d1s" => yamc::shutdown_dose::simulate_shutdown_dose(
-                &models, &stages, &steps, &tallies, &settings,
+                model,
+                &configurations,
+                &sources,
+                &steps,
+                &tallies,
+                &settings,
             ),
             _ => yamc::r2s::simulate_r2s(
-                &models,
-                &stages,
+                model,
+                &configurations,
+                &sources,
                 &steps,
                 &tallies,
                 &settings,

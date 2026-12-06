@@ -209,6 +209,53 @@ fn configurations_move_remove_and_rotate_the_body() {
 }
 
 #[test]
+fn a_member_cell_moves_with_its_body_between_configurations() {
+    use yamc::geometry::body::Motion;
+    let mut g = hall_with(vec![plug("plug", [0.0; 3], [0.0; 3])]).unwrap();
+    let rotated = Placement::from_translation_rotation([0.0, 40.0, 0.0], [0.0, 0.0, 90.0]).unwrap();
+    g.set_configurations(vec![
+        vec![Some(Placement::IDENTITY)],
+        vec![Some(Placement::translation([50.0, 0.0, 0.0]).unwrap())],
+        vec![None],
+        vec![Some(rotated)],
+        vec![Some(Placement::IDENTITY)],
+    ])
+    .unwrap();
+    let lug = (0..g.cells.len())
+        .find(|&i| g.cells[i].name.as_deref() == Some("lug"))
+        .unwrap();
+    // The host is a cell of the geometry itself: it never moves.
+    assert_eq!(g.motion(0, 0, 1), Motion::Fixed);
+    // Placed alike, the body has not moved.
+    assert_eq!(g.motion(lug, 0, 4), Motion::Fixed);
+    assert_eq!(g.motion(lug, 0, 2), Motion::Absent);
+    assert_eq!(g.motion(lug, 2, 0), Motion::Absent);
+    // A point of the lug goes where the lug goes, and lands in it.
+    let p = [11.0, 0.0, 0.0];
+    for to in [1, 3] {
+        let Motion::Rigid(m) = g.motion(lug, 0, to) else {
+            panic!("the plug moves between configurations 0 and {to}");
+        };
+        assert_eq!(name_at(&g, m.apply(p), to), "lug");
+    }
+    let Motion::Rigid(m) = g.motion(lug, 1, 3) else {
+        panic!("the plug moves between configurations 1 and 3");
+    };
+    let q = m.apply([61.0, 0.0, 0.0]);
+    assert!((q[0] - 0.0).abs() < 1e-9 && (q[1] - 51.0).abs() < 1e-9 && q[2].abs() < 1e-9);
+    // Directions turn with the rotation alone.
+    let d = m.rotate([1.0, 0.0, 0.0]);
+    assert!(d[0].abs() < 1e-12 && (d[1] - 1.0).abs() < 1e-12 && d[2].abs() < 1e-12);
+
+    // A member's box is its own, placed: the lug's local box, x in [9, 12]
+    // and |y|, |z| < 1, lies along +y from y = 40 once rotated.
+    let b = g.cell_bounds_in(lug, 3).unwrap();
+    assert!(b.lower_left[1] >= 40.0 + 9.0 - 1e-9 && b.upper_right[1] <= 40.0 + 12.0 + 1e-9);
+    assert!(b.lower_left[0] >= -1.0 - 1e-9 && b.upper_right[0] <= 1.0 + 1e-9);
+    assert!(g.cell_bounds_in(lug, 2).is_none());
+}
+
+#[test]
 fn rays_cross_the_body_where_each_configuration_places_it() {
     let mut g = hall_with(vec![plug("plug", [0.0; 3], [0.0; 3])]).unwrap();
     g.set_configurations(vec![

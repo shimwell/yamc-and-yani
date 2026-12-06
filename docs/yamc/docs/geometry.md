@@ -293,6 +293,12 @@ Bodies need surface tracking (the default ``tracking_mode``) and run on the
 CPU. A model with bodies cannot be written to JSON and read back: bodies are
 saved as a fingerprint only.
 
+A body can move or be taken out between the steps of an irradiation and
+cooling schedule, with its activation going with it: ``Pulse(layout=...)``
+and ``Cooldown(layout=...)`` place it by name for
+``yamc.simulate_shutdown_dose``. See
+[A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps).
+
 #### Point lookup and voxel data
 
 Geometry can be inspected without transporting particles or loading nuclear

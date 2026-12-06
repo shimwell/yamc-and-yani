@@ -770,21 +770,16 @@ class Cooldown:
     A cooling step: no source, the materials just decay for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model the machine cools in, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def duration(self) -> builtins.float:
         r"""
         Cooldown duration in seconds.
         """
-    def __new__(cls, duration: typing.Any, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Cooldown:
+    def __new__(cls, duration: typing.Any, layout: typing.Optional[typing.Any] = None) -> Cooldown:
         r"""
         Create a cooling step.
         
@@ -792,18 +787,15 @@ class Cooldown:
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
-            model: The yamc ``Model`` the machine is in while it cools, for
-                ``yamc.simulate_shutdown_dose``: the decay photons of every
-                earlier irradiation are transported through its geometry. It
-                needs no source. Cells absent from it have been removed and no
-                longer emit; a cell of the same name is the same component. A
-                later step without a ``model`` stays in this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position (where they were built in the model they were
-                irradiated in, unless that step moved them too), as
-                ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-                transformation matrix. The activation moves with the cell;
-                ``model`` must already hold the cell at its moved position.
+            layout: Where the bodies of the model (``yamc.Body``) sit while it
+                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+                or a 4x4 rigid transformation matrix, applied to the body where
+                it was built, or ``None`` for a body taken out. A body not
+                listed is where it was built. Its activation moves with it, and
+                a body taken out no longer emits (what it made still decays,
+                should it come back). ``None`` keeps the previous step's
+                layout; ``{}`` puts every body back where it was built.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -5135,14 +5127,9 @@ class Pulse:
     for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model this pulse irradiates, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def source(self) -> typing.Optional[typing.Any]:
@@ -5169,7 +5156,7 @@ class Pulse:
         r"""
         Pulse duration in seconds.
         """
-    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Pulse:
+    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
         r"""
         Create an irradiation pulse.
         
@@ -5209,15 +5196,10 @@ class Pulse:
                 the other. It must be symmetric and positive semi-definite, and
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
-            model: The yamc ``Model`` this pulse irradiates, for
-                ``yamc.simulate_shutdown_dose``: its geometry, materials and
-                neutron source are the machine during this pulse. Give it
-                instead of ``source``. A later step without a ``model`` stays in
-                this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-                4x4 rigid transformation matrix. Only with ``model``; see
-                ``Cooldown`` for how moves work.
+            layout: Where the bodies of the model sit during this pulse, for
+                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                keeps the previous step's layout (the bodies where they were
+                built, for the first step).
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -10992,81 +10974,76 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     rather than being solved as though the reaction produced nothing.
     """
 
-def simulate_shutdown_dose(schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'd1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None) -> builtins.dict[builtins.str, DoseResult]:
+def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'd1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None) -> builtins.dict[builtins.str, DoseResult]:
     r"""
-    Simulate the shutdown dose rate of a machine that changes along its
-    irradiation and cooling schedule.
+    Simulate the shutdown dose rate of a machine over its irradiation and
+    cooling schedule, in one transport run.
     
-    Each step of ``schedule`` names the ``Model`` the machine is in
-    (``Pulse(model=...)``, ``Cooldown(model=...)``; a step without one stays in
-    the previous step's). A model can add cells, leave cells out (removed
-    components no longer emit, though what they emitted before still decays
-    with them should they come back) and hold cells somewhere else (say where
-    with the step's ``moves``). Cells are the same component across models when
-    they have the same name, so name every cell that activates.
+    The machine is ``model``. Its components that move or are taken out
+    between steps are ``yamc.Body`` objects placed in host cells, and each
+    step of ``schedule`` says where they sit (``Pulse(layout=...)``,
+    ``Cooldown(layout=...)``; a step without a layout keeps the previous
+    step's). A pulse irradiates with its ``source``, or the model's own when it
+    has none. Every step is observed at its end.
     
-    For every model a pulse irradiates in, the neutrons are transported once
-    and each decay photon (D1S) is recorded where it is born. For every
-    configuration the machine is observed in, each neutron history's photons,
-    from every irradiated model, are then moved with their cells and
-    transported through that model as one photon history, and that history's
-    dose at the end of every step it observes is formed from the
-    per-radionuclide time correction factors of each irradiation's own pulses.
-    No step of the schedule needs a transport run of its own.
+    Each history transports one source neutron per irradiation (a distinct
+    layout and source among the pulses) with decay photons (D1S). Every decay
+    photon is then carried, with its emitter, to where that emitter is in each
+    layout the schedule is observed in (moved with its body, or nowhere for a
+    body taken out) and transported there. The history's dose at the end of
+    every step is formed from the per-radionuclide time correction factors of
+    each irradiation's own pulses. Nothing is held between the irradiation and
+    the observation, so memory does not grow with the run.
     
     ``std_dev`` is the standard error of the whole calculation: the spread of
-    those per-history doses, so it covers the neutron transport and the photon
-    transport, and the correlation between radionuclides and between
-    irradiations that one neutron history carries. For a machine that never
-    changes it is the error of the single-model D1S run. Runs on the CPU, on
-    one process.
+    those per-history doses, so it covers the neutron and the photon transport
+    and the correlation between radionuclides, irradiations and layouts that
+    one history carries. For a machine that never changes the estimate is
+    that of the single-model D1S run (``use_decay_photons`` with
+    ``schedule.time_correct_tally``): the same expectation and the same
+    standard error. As there, only the decay photons themselves score, not the
+    photons they make. The copies of one decay photon in different layouts use
+    the same random numbers, so differences between layouts are estimated with
+    less noise than separate runs give. Runs on the CPU, on one process.
     
     With ``method="r2s"`` (cell-based rigorous two-step) the inventory of every
     material-filled cell is solved instead, through the whole schedule with the
     cell's own neutron spectrum, so activation products that are themselves
     activated and burnup are included. Each step then gets a photon transport
-    of its own, with every cell emitting its decay photons at that time
-    uniformly over its volume (split cells where the flux varies steeply). The
-    pulses must all irradiate in one model; cells are matched across models by
-    name and emit wherever the step's model has them. A cell's volume is
-    estimated by sampling unless ``Cell(volume=...)`` gives it.
+    of its own, every cell emitting its decay photons at that time uniformly
+    over its volume (split cells where the flux varies steeply), moved with its
+    body. The pulses must all irradiate one layout with one source. A cell's
+    volume is estimated by sampling unless ``Cell(volume=...)`` gives it.
     
     With ``method="r2s"`` and a ``mesh`` (cell-under-mesh R2S), every part of
     a material-filled cell under a voxel is solved instead, with reaction rates
     scored during the transport from the flights inside it at the energies they
-    flew at, as a cell's are, and emits uniformly
-    over that part, so the source follows the flux gradient through thick
-    cells without splitting them. The parts' volumes are estimated by sampling
-    each voxel. Pulses must irradiate with one set of moves, and a cell moved
-    after irradiation needs its ``moves``, as with D1S. Voxels no neutron
+    flew at, as a cell's are, and emits uniformly over that part, so the source
+    follows the flux gradient through thick cells without splitting them. The
+    parts' volumes are estimated by sampling each voxel. Voxels no neutron
     reaches are not activated.
     
     With R2S, ``std_dev`` is the photon transport's statistical error given
     the solved inventories; the neutron transport's is not included.
     
     Args:
-        schedule: A ``PulseSchedule`` whose steps name models.
+        model: The machine: geometry (with bodies to move), materials, and
+            the neutron source of pulses that give none. Its tallies are not
+            used; it is not modified.
+        schedule: A ``PulseSchedule`` of ``Pulse`` and ``Cooldown`` steps.
         tallies: Photon tallies to score the dose in, without
-            ``parent_nuclides`` (they are binned by every radionuclide the
-            irradiations make). Each needs a unique ``name``, and must be valid
-            in every model the schedule observes (a cell filter's cells must
-            exist in each).
-        total_particles: Neutron histories per irradiated model, or ``None``
-            for no cap. Every photon run then has one history per neutron
-            history (with R2S, each step's photon run has this many).
+            ``parent_nuclides`` (the dose is split by radionuclide anyway).
+            Each needs a unique ``name``.
+        total_particles: Histories (each one source neutron per irradiation),
+            or ``None`` for no cap. With R2S, the neutron histories and each
+            step's photon histories.
         max_runtime: Wall-time budget for the whole calculation: seconds, or a
-            ``(value, unit)`` tuple such as ``(10, "min")``. Each transport
-            stops on its share of the time left. With D1S the first neutron
-            run sets the histories the others run, and a photon run that
-            stops early scores the histories it reached. D1S runs in
-            batches of a few million decay photons, so its memory does not
-            grow with the run time. At least one of
+            ``(value, unit)`` tuple such as ``(10, "min")``. At least one of
             ``total_particles`` and ``max_runtime`` is needed.
         seed: Base random seed.
         threads: Worker threads; ``None`` uses all cores.
-        method: ``"d1s"`` (one-step, one photon run per pair of irradiation
-            and observation configurations) or ``"r2s"`` (cell inventories,
-            one photon run per step).
+        method: ``"d1s"`` (one-step) or ``"r2s"`` (cell inventories, one
+            photon run per step).
         mesh: With ``method="r2s"``, a mesh over the activated components for
             cell-under-mesh R2S, each element's part of every material-filled
             cell activated on the element's neutron spectrum: a
@@ -11081,12 +11058,15 @@ def simulate_shutdown_dose(schedule: PulseSchedule, tallies: typing.Sequence[Tal
         ``.to("uSv/h")`` converts a mesh dose tally to a dose rate.
     
     Examples:
+        >>> plug = yamc.Body(name="plug", cells=plug_cells)
+        >>> model = yamc.Model(geometry=yamc.Geometry([yamc.Cell(region=hall, bodies=[plug])]),
+        ...                    source=dt_source)
         >>> schedule = yamc.PulseSchedule([
-        ...     yamc.Pulse(model=dt_reactor, rate=1e18, duration=(1, "a")),
-        ...     yamc.Cooldown(model=opened, duration=(1, "d"),
-        ...                   moves={"blanket": (0, 0, 300)}),
+        ...     yamc.Pulse(rate=1e18, duration=(1, "a")),
+        ...     yamc.Cooldown(duration=(1, "d"), layout={"plug": (0, 0, 300)}),
+        ...     yamc.Cooldown(duration=(7, "d"), layout={"plug": None}),
         ... ])
-        >>> dose = yamc.simulate_shutdown_dose(schedule, tallies=[dose_tally],
+        >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
         ...                                    total_particles=100_000)
         >>> dose["dose"].to("uSv/h").mean[-1]
     """

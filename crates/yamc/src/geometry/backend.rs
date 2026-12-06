@@ -222,6 +222,22 @@ impl GeometryKind {
         }
     }
 
+    /// How cell `cell_index` moves from configuration `from` to `to` (see
+    /// [`Geometry::motion`](crate::geometry::Geometry::motion)); a mesh
+    /// geometry has no bodies, so its cells stay.
+    pub fn motion(
+        &self,
+        cell_index: usize,
+        from: usize,
+        to: usize,
+    ) -> crate::geometry::body::Motion {
+        match self {
+            GeometryKind::Csg(g) => g.motion(cell_index, from, to),
+            #[cfg(feature = "mesh")]
+            GeometryKind::Mesh(_) => crate::geometry::body::Motion::Fixed,
+        }
+    }
+
     /// The cell containing `point` in configuration 0.
     pub fn find_cell_index(&self, point: (f64, f64, f64)) -> Option<usize> {
         self.find_cell_index_in(point, 0)

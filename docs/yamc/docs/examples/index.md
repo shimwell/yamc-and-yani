@@ -20,3 +20,8 @@ page that explains them, which is where every option is listed.
 - [Does my own ENDF evaluation give the same answer as the published library?](endf_to_transport.md)
   Converting an evaluation to yamc's format and comparing its leakage spectrum
   with the published data.
+- [How much does a shield cut the dose beside a port plug pulled out for maintenance?](maintenance_dose.md)
+  A year of DT operation, then a port plug pulled out into the hall and a
+  tungsten wall put up in front of it: the dose rate where a worker stands at
+  each step, and the radionuclides that set it, from one model whose plug and
+  shield are bodies moved, added and taken away by the schedule.

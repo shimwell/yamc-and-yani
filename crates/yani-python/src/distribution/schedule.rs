@@ -56,27 +56,33 @@ pub fn parse_duration(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
     ))
 }
 
-/// Where a step's moved cells sit: cell name -> homogeneous 4x4 rigid motion
-/// from the cell's reference position (cm). Checked to be rigid by yamc.
-pub type Moves = Vec<(String, [[f64; 4]; 4])>;
+/// Where a step's moved bodies sit: body name -> homogeneous 4x4 rigid move
+/// from where the body was built (cm), or `None` for taken out. Checked to be
+/// rigid by yamc.
+pub type Layout = Vec<(String, Option<[[f64; 4]; 4]>)>;
 
-/// One step of a staged schedule, with its machine configuration resolved
-/// (a step that names no `model` takes the previous step's).
-pub struct StagedStep {
+/// One step of a schedule for `yamc.simulate_shutdown_dose`, its layout
+/// resolved (a step that gives none keeps the previous step's).
+pub struct DoseStep {
     pub rate: f64,
     pub duration: f64,
-    pub model: Py<PyAny>,
-    pub moves: Moves,
+    /// The pulse's source, `None` for a cooldown or a pulse that takes the
+    /// model's.
+    pub source: Option<Py<PyAny>>,
+    pub layout: Layout,
 }
 
-/// Parse `moves`: ``{cell or cell name: (dx, dy, dz) or 4x4 matrix}``. A key
-/// that is not a str is read by its ``name``, so a ``Cell`` works directly.
-fn parse_moves(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Moves> {
+/// Parse `layout`: ``{body or body name: None, (dx, dy, dz) or 4x4 matrix}``.
+/// A key that is not a str is read by its ``name``, so a ``Body`` works
+/// directly.
+fn parse_layout(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Layout>> {
     let Some(obj) = obj else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let dict = obj.cast::<PyDict>().map_err(|_| {
-        PyTypeError::new_err("moves must be a dict {cell: translation or 4x4 matrix}")
+        PyTypeError::new_err(
+            "layout must be a dict {body: None, a translation (dx, dy, dz) or a 4x4 matrix}",
+        )
     })?;
     let mut out = Vec::new();
     for (k, v) in dict.iter() {
@@ -89,60 +95,36 @@ fn parse_moves(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Moves> {
                 .flatten()
                 .ok_or_else(|| {
                     PyValueError::new_err(
-                        "moves keys must be cell names or named cells: cells are matched \
-                         across models by name",
+                        "layout keys must be body names or named bodies: a layout moves a \
+                         body by its name",
                     )
                 })?,
         };
-        let m = if let Ok(t) = v.extract::<[f64; 3]>() {
-            [
+        let m = if v.is_none() {
+            None
+        } else if let Ok(t) = v.extract::<[f64; 3]>() {
+            Some([
                 [1.0, 0.0, 0.0, t[0]],
                 [0.0, 1.0, 0.0, t[1]],
                 [0.0, 0.0, 1.0, t[2]],
                 [0.0, 0.0, 0.0, 1.0],
-            ]
+            ])
         } else if let Ok(rows) = v.extract::<[[f64; 4]; 4]>() {
-            rows
+            Some(rows)
         } else {
             return Err(PyValueError::new_err(format!(
-                "moves['{name}'] must be a translation (dx, dy, dz) in cm or a 4x4 rigid \
-                 transformation matrix"
+                "layout['{name}'] must be None (taken out), a translation (dx, dy, dz) in cm \
+                 or a 4x4 rigid transformation matrix"
             )));
         };
         out.push((name, m));
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
-/// The `model` / `moves` pair a step was given, checked for shape only (the
-/// model's type is yamc's to check).
-fn parse_stage(
-    model: Option<&Bound<'_, PyAny>>,
-    moves: Option<&Bound<'_, PyAny>>,
-) -> PyResult<Option<(Py<PyAny>, Moves)>> {
-    let moves = parse_moves(moves)?;
-    match model {
-        Some(m) => Ok(Some((m.clone().unbind(), moves))),
-        None if moves.is_empty() => Ok(None),
-        None => Err(PyValueError::new_err(
-            "moves needs the model the cells moved within: give model= as well",
-        )),
-    }
-}
-
-fn stage_model(py: Python<'_>, stage: &Option<(Py<PyAny>, Moves)>) -> Option<Py<PyAny>> {
-    stage.as_ref().map(|(m, _)| m.clone_ref(py))
-}
-
-fn stage_moves(stage: &Option<(Py<PyAny>, Moves)>) -> BTreeMap<String, [[f64; 4]; 4]> {
-    stage
-        .as_ref()
-        .map(|(_, m)| m.iter().cloned().collect())
-        .unwrap_or_default()
-}
-
-fn clone_stage(py: Python<'_>, stage: &Option<(Py<PyAny>, Moves)>) -> Option<(Py<PyAny>, Moves)> {
-    stage.as_ref().map(|(m, mv)| (m.clone_ref(py), mv.clone()))
+/// `layout` as the getters return it.
+fn layout_dict(layout: &Option<Layout>) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+    layout.as_ref().map(|l| l.iter().cloned().collect())
 }
 
 /// One irradiation campaign: a neutron source held at a constant `rate` (n/s)
@@ -164,9 +146,9 @@ pub struct PyPulse {
     /// transport source distribution and this is an activation-only concern.
     /// It also sits beside `rate`, which is the other half of the flux.
     flux_error: Option<FluxErrorInput>,
-    /// The machine configuration this pulse irradiates in, for
-    /// `yamc.simulate_shutdown_dose`: a yamc `Model` and its moved cells.
-    stage: Option<(Py<PyAny>, Moves)>,
+    /// Where the model's bodies sit during this pulse, for
+    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    layout: Option<Layout>,
 }
 
 /// A pulse's flux error as given, before the spectrum it is relative to is
@@ -218,17 +200,12 @@ impl PyPulse {
     ///         the other. It must be symmetric and positive semi-definite, and
     ///         is checked. Each replica's flux perturbation is drawn through
     ///         its factor, so correlated bins move together.
-    ///     model: The yamc ``Model`` this pulse irradiates, for
-    ///         ``yamc.simulate_shutdown_dose``: its geometry, materials and
-    ///         neutron source are the machine during this pulse. Give it
-    ///         instead of ``source``. A later step without a ``model`` stays in
-    ///         this one.
-    ///     moves: Cells of ``model`` that sit away from their reference
-    ///         position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-    ///         4x4 rigid transformation matrix. Only with ``model``; see
-    ///         ``Cooldown`` for how moves work.
+    ///     layout: Where the bodies of the model sit during this pulse, for
+    ///         ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+    ///         keeps the previous step's layout (the bodies where they were
+    ///         built, for the first step).
     #[new]
-    #[pyo3(signature = (rate, duration, source=None, flux_std_dev=None, flux_covariance=None, model=None, moves=None))]
+    #[pyo3(signature = (rate, duration, source=None, flux_std_dev=None, flux_covariance=None, layout=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rate: f64,
@@ -236,16 +213,9 @@ impl PyPulse {
         source: Option<&Bound<'_, PyAny>>,
         flux_std_dev: Option<Vec<f64>>,
         flux_covariance: Option<Vec<Vec<f64>>>,
-        model: Option<&Bound<'_, PyAny>>,
-        moves: Option<&Bound<'_, PyAny>>,
+        layout: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        if source.is_some() && model.is_some() {
-            return Err(PyValueError::new_err(
-                "give a Pulse a source or a model, not both: a model's own source \
-                 irradiates it",
-            ));
-        }
-        let stage = parse_stage(model, moves)?;
+        let layout = parse_layout(layout)?;
         // Validate any source is a neutron source (activation is by neutrons),
         // but keep the original object so identity grouping works across steps.
         if let Some(s) = source
@@ -288,20 +258,14 @@ impl PyPulse {
             rate,
             duration_seconds: parse_duration(duration)?,
             flux_error,
-            stage,
+            layout,
         })
     }
 
-    /// The Model this pulse irradiates, or ``None``.
+    /// The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
     #[getter]
-    fn model(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        stage_model(py, &self.stage)
-    }
-
-    /// The moved cells, ``{name: 4x4 matrix}``.
-    #[getter]
-    fn moves(&self) -> BTreeMap<String, [[f64; 4]; 4]> {
-        stage_moves(&self.stage)
+    fn layout(&self) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+        layout_dict(&self.layout)
     }
 
     /// The neutron source active during this pulse, or ``None`` if sourceless.
@@ -353,9 +317,9 @@ impl PyPulse {
 #[pyclass(name = "Cooldown")]
 pub struct PyCooldown {
     duration_seconds: f64,
-    /// The machine configuration during cooling, for
-    /// `yamc.simulate_shutdown_dose`.
-    stage: Option<(Py<PyAny>, Moves)>,
+    /// Where the model's bodies sit while it cools, for
+    /// `yamc.simulate_shutdown_dose`; `None` keeps the previous step's.
+    layout: Option<Layout>,
 }
 
 #[gen_stub_pymethods]
@@ -367,41 +331,28 @@ impl PyCooldown {
     ///     duration: A number of seconds, or a ``(value, unit)`` tuple such as
     ///         ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
     ///         year (annum, 365.25 days).
-    ///     model: The yamc ``Model`` the machine is in while it cools, for
-    ///         ``yamc.simulate_shutdown_dose``: the decay photons of every
-    ///         earlier irradiation are transported through its geometry. It
-    ///         needs no source. Cells absent from it have been removed and no
-    ///         longer emit; a cell of the same name is the same component. A
-    ///         later step without a ``model`` stays in this one.
-    ///     moves: Cells of ``model`` that sit away from their reference
-    ///         position (where they were built in the model they were
-    ///         irradiated in, unless that step moved them too), as
-    ///         ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-    ///         transformation matrix. The activation moves with the cell;
-    ///         ``model`` must already hold the cell at its moved position.
+    ///     layout: Where the bodies of the model (``yamc.Body``) sit while it
+    ///         cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+    ///         name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+    ///         or a 4x4 rigid transformation matrix, applied to the body where
+    ///         it was built, or ``None`` for a body taken out. A body not
+    ///         listed is where it was built. Its activation moves with it, and
+    ///         a body taken out no longer emits (what it made still decays,
+    ///         should it come back). ``None`` keeps the previous step's
+    ///         layout; ``{}`` puts every body back where it was built.
     #[new]
-    #[pyo3(signature = (duration, model=None, moves=None))]
-    fn new(
-        duration: &Bound<'_, PyAny>,
-        model: Option<&Bound<'_, PyAny>>,
-        moves: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature = (duration, layout=None))]
+    fn new(duration: &Bound<'_, PyAny>, layout: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         Ok(PyCooldown {
             duration_seconds: parse_duration(duration)?,
-            stage: parse_stage(model, moves)?,
+            layout: parse_layout(layout)?,
         })
     }
 
-    /// The Model the machine cools in, or ``None``.
+    /// The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
     #[getter]
-    fn model(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        stage_model(py, &self.stage)
-    }
-
-    /// The moved cells, ``{name: 4x4 matrix}``.
-    #[getter]
-    fn moves(&self) -> BTreeMap<String, [[f64; 4]; 4]> {
-        stage_moves(&self.stage)
+    fn layout(&self) -> Option<BTreeMap<String, Option<[[f64; 4]; 4]>>> {
+        layout_dict(&self.layout)
     }
 
     /// Cooldown duration in seconds.
@@ -485,7 +436,7 @@ pub fn cooldown_steps(
     let mut previous = 0.0;
     for time in cumulative {
         steps.push(PyCooldown {
-            stage: None,
+            layout: None,
             duration_seconds: time - previous,
         });
         previous = time;
@@ -774,8 +725,8 @@ pub struct PyPulseSchedule {
     sources: Vec<Option<Py<PyAny>>>,
     /// Per-step flux error, parallel to `sources`.
     flux_error: Vec<Option<FluxErrorInput>>,
-    /// Per-step machine configuration as given, parallel to `sources`.
-    stages: Vec<Option<(Py<PyAny>, Moves)>>,
+    /// Per-step layout as given, parallel to `sources`.
+    layouts: Vec<Option<Layout>>,
 }
 
 #[gen_stub_pymethods]
@@ -787,12 +738,12 @@ impl PyPulseSchedule {
         let mut core_steps = Vec::new();
         let mut sources: Vec<Option<Py<PyAny>>> = Vec::new();
         let mut flux_error: Vec<Option<FluxErrorInput>> = Vec::new();
-        let mut stages: Vec<Option<(Py<PyAny>, Moves)>> = Vec::new();
+        let mut layouts: Vec<Option<Layout>> = Vec::new();
         for item in steps.try_iter()? {
             let item = item?;
             if let Ok(pulse) = item.cast::<PyPulse>() {
                 let p = pulse.borrow();
-                stages.push(clone_stage(item.py(), &p.stage));
+                layouts.push(p.layout.clone());
                 sources.push(p.source.as_ref().map(|s| s.clone_ref(item.py())));
                 flux_error.push(p.flux_error.clone());
                 core_steps.push(yani_transmute::ScheduleStep {
@@ -802,7 +753,7 @@ impl PyPulseSchedule {
                 });
             } else if let Ok(cool) = item.cast::<PyCooldown>() {
                 let c = cool.borrow();
-                stages.push(clone_stage(item.py(), &c.stage));
+                layouts.push(c.layout.clone());
                 sources.push(None);
                 flux_error.push(None);
                 core_steps.push(yani_transmute::ScheduleStep {
@@ -817,25 +768,11 @@ impl PyPulseSchedule {
             }
         }
         let schedule = yani_transmute::Schedule::new(core_steps).map_err(PyValueError::new_err)?;
-        if stages.iter().any(Option::is_some) {
-            if stages[0].is_none() {
-                return Err(PyValueError::new_err(
-                    "the first step of a schedule with models needs a model: later steps \
-                     without one stay in the previous step's",
-                ));
-            }
-            if sources.iter().any(Option::is_some) {
-                return Err(PyValueError::new_err(
-                    "a schedule with models takes each pulse's source from its model; \
-                     leave Pulse.source unset",
-                ));
-            }
-        }
         Ok(PyPulseSchedule {
             schedule,
             sources,
             flux_error,
-            stages,
+            layouts,
         })
     }
 
@@ -927,10 +864,10 @@ impl PyPulseSchedule {
         steps: Option<&Bound<'_, PyAny>>,
         data_uncertainty: Option<crate::data_uncertainty::PyDataUncertainty>,
     ) -> PyResult<PyDoseResult> {
-        if self.is_staged() {
+        if self.has_layouts() {
             return Err(PyValueError::new_err(
-                "this schedule changes the machine between steps (its steps have models); \
-                 use yamc.simulate_shutdown_dose(schedule, tallies=...) instead",
+                "this schedule moves bodies between steps (its steps have layouts); \
+                 use yamc.simulate_shutdown_dose(model, schedule, tallies=...) instead",
             ));
         }
         let distinct = self.distinct_sources(py);
@@ -1325,42 +1262,40 @@ impl PyPulseSchedule {
         Ok((spectra, steps))
     }
 
-    /// Distinct pulse sources in first-appearance order, paired with the index
-    /// of the first step that uses each.
-    /// True when the steps carry models (a schedule for
+    /// True when a step gives a layout (a schedule that moves bodies, for
     /// `yamc.simulate_shutdown_dose`).
-    pub fn is_staged(&self) -> bool {
-        self.stages.iter().any(Option::is_some)
+    pub fn has_layouts(&self) -> bool {
+        self.layouts.iter().any(Option::is_some)
     }
 
-    /// Every step with its configuration resolved: a step without a model
-    /// takes the previous step's. Errors if the schedule has no models.
-    pub fn staged_steps(&self, py: Python<'_>) -> PyResult<Vec<StagedStep>> {
-        if !self.is_staged() {
-            return Err(PyValueError::new_err(
-                "simulate_shutdown_dose needs a schedule whose steps name the Model the \
-                 machine is in (Pulse(model=...), Cooldown(model=...)); for one machine \
-                 throughout, use Model(use_decay_photons=True) and \
-                 schedule.time_correct_tally",
-            ));
-        }
-        let mut out: Vec<StagedStep> = Vec::with_capacity(self.stages.len());
-        for (step, stage) in self.schedule.steps().iter().zip(&self.stages) {
-            let (model, moves) = match (stage, out.last()) {
-                (Some((m, mv)), _) => (m.clone_ref(py), mv.clone()),
-                (None, Some(prev)) => (prev.model.clone_ref(py), prev.moves.clone()),
-                (None, None) => unreachable!("the first step's model is checked at construction"),
+    /// Every step with its layout resolved: a step without one keeps the
+    /// previous step's, and the first the bodies as built.
+    pub fn dose_steps(&self, py: Python<'_>) -> Vec<DoseStep> {
+        let mut out: Vec<DoseStep> = Vec::with_capacity(self.layouts.len());
+        for ((step, layout), source) in self
+            .schedule
+            .steps()
+            .iter()
+            .zip(&self.layouts)
+            .zip(&self.sources)
+        {
+            let layout = match (layout, out.last()) {
+                (Some(l), _) => l.clone(),
+                (None, Some(prev)) => prev.layout.clone(),
+                (None, None) => Vec::new(),
             };
-            out.push(StagedStep {
+            out.push(DoseStep {
                 rate: step.rate,
                 duration: step.dt,
-                model,
-                moves,
+                source: source.as_ref().map(|s| s.clone_ref(py)),
+                layout,
             });
         }
-        Ok(out)
+        out
     }
 
+    /// Distinct pulse sources in first-appearance order, paired with the index
+    /// of the first step that uses each.
     fn distinct_sources(&self, py: Python<'_>) -> Vec<(Py<PyAny>, usize)> {
         let mut out: Vec<(Py<PyAny>, usize)> = Vec::new();
         for (i, source) in self.sources.iter().enumerate() {

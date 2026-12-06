@@ -1,86 +1,81 @@
-//! Shutdown dose rate over a reactor that changes along its schedule.
+//! Shutdown dose rate over a machine that changes along its schedule (D1S).
 //!
-//! The single-model D1S run (`use_decay_photons`) activates and transports in
-//! one geometry, so it cannot describe a machine that is DD-irradiated in one
-//! configuration, DT-irradiated in another, then opened, has components
-//! removed or moved and is finally dismantled. This module splits each D1S run
-//! in two:
+//! The machine is one model. Its geometry may hold bodies
+//! ([`crate::geometry::body`]), and each step of the schedule puts it in a
+//! configuration: where each body sits, or whether it is there at all. A
+//! step irradiates (a pulse, with a source and a rate) or not (a cooldown),
+//! and every step is observed at its end.
 //!
-//! 1. **Capture.** For every model a pulse irradiates in, the neutrons are
-//!    transported with decay photons on, but each decay photon is recorded at
-//!    birth (source history, position, direction, energy, weight, parent
-//!    radionuclide, birth cell) instead of being transported.
-//! 2. **Replay.** For every observation stage, replay history `i` transports
-//!    every decay photon that neutron history `i` made in every irradiated
-//!    model, once each and at its own weight, moved with its cell (or dropped
-//!    if its cell is gone).
+//! The calculation is one transport run. A history is one source neutron per
+//! *irradiation stage* (a distinct pair of configuration and source among the
+//! pulses), each transported in its stage's configuration with decay photons
+//! on (D1S). A decay photon is not transported where it is made. For every
+//! *observation view* (a configuration some step is observed in), its emitter
+//! is carried to where it decays in that configuration ([`decay_site`]) and a
+//! copy of the photon is transported from there, in that configuration. Each
+//! copy is tagged with its class: (irradiation stage, observation view,
+//! parent radionuclide).
 //!
-//! The estimator is exact, statistics included. The dose at the end of step `s`
-//! is `D(s) = sum_c sum_p TCF_{c,p}(s) . x_{c,p}`, over the irradiation stages
-//! `c` (whose time correction factors come from their own pulses) and parent
-//! radionuclides `p`, where `x_{c,p}` is the tally of the photons stage `c`'s
-//! capture made with parent `p`. Each replay history's own `D_i(s)` is formed
-//! at the end of the history (a [`BinFold`] on the per-history scores), and the
-//! statistics are those of `D_i(s)` over the histories. The histories are
-//! independent and identically distributed, so the standard error is that of
-//! the whole calculation: the neutron transport's, the photon transport's,
-//! the correlation between parent nuclides scored by one history and between
-//! irradiation stages sharing a capture, and between captures of different
-//! models whose history `i` shares its random numbers. For a machine that never
-//! changes this is the single-model D1S estimator, so the two agree in mean and
-//! in standard deviation. Nothing is resampled, so there is nothing to tune.
+//! The dose at the end of step `s` is
+//! `D(s) = sum_{c,p} TCF_{c,p}(s) x_{c,v(s),p}`, over the irradiation stages
+//! `c` and parents `p`, where `x_{c,v,p}` is the tally of class `(c, v, p)`'s
+//! copies, `v(s)` is the view step `s` is observed in, and `TCF_{c,p}(s)` is
+//! parent `p`'s time correction factor at the end of step `s` under stage
+//! `c`'s pulses alone. Each history's own `D_i(s)` is formed at the end of
+//! the history (a [`ClassFold`] on its scores), and the statistics are those
+//! of `D_i(s)` over the histories. So the standard error covers the neutron
+//! and the photon transport, and every correlation one history carries:
+//! between parents, irradiation stages and views. Nothing is stored between
+//! irradiation and observation, so memory does not grow with the run.
 //!
-//! The captured photons are held in memory until they are replayed, so the
-//! histories run in batches: each batch captures until its photons reach
-//! [`BATCH_BIRTHS`], is replayed into every observation stage, and its
-//! statistics are merged with the batches before it. Memory is then bounded by
-//! the batch, not by the length of the run, and the result is that of one
-//! batch of every history.
+//! For a machine that never changes this is the single-model D1S estimator:
+//! `use_decay_photons` with a `parent_nuclides` tally, time-corrected, has
+//! the same expectation and the same standard error. Every copy of one decay
+//! photon draws from the same random-number streams (its collisions from the
+//! photon's own seed, its flights from one derived from it), so the copies in
+//! several views see common random numbers, and the difference between two
+//! configurations is estimated with less noise than independent runs give.
 //!
-//! The replay draws its random numbers from a stream independent of the
-//! capture's: the photons of history `i` were made from the capture's history
-//! `i` stream, and transporting them on it again would correlate the photon
-//! walk with the neutron history that made it, which biases the result.
-//!
-//! Cells are matched across models by name. A stage's `placements` say where a
-//! named cell sits in that stage's model relative to its reference position,
-//! as a rigid transform; a birth made under placement `T_c` is moved by
-//! `T_o . T_c^-1` into the observation stage (its direction by the rotation).
-//! Geometry is not moved for the user: the observation model must contain the
-//! cell at its new position, and every moved birth is checked to land in the
-//! cell of the same name.
+//! What scores is what a `parent_nuclides` tally of single-model D1S scores:
+//! the decay photons and the copies they bank of themselves (weight-window
+//! splits). The photons a decay photon makes (fluorescence, annihilation,
+//! bremsstrahlung) carry no parent there, so they are not transported here,
+//! and neither are the prompt photons of the irradiation. The neutrons score
+//! nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use yamc_nuclide::config::ChainUse;
-use yamc_nuclide::nuclide_registry::NuclideId;
-use yamc_particle::particle::{Particle, ParticleType};
+use yamc_nuclide::nuclide_registry::{NuclideId, NuclideRegistry};
+use yamc_particle::particle::{Particle, ParticleType, NO_CELL};
+use yamc_physics::photon::decay_photon_production::DecayPhotonNuclideData;
 use yamc_physics::util::bank::ParticleBank;
+use yamc_source::source::{ParticleSource, SourceSelector};
 use yamc_tallies::filter::Filter;
-use yamc_tallies::welford::{BinFold, WelfordTallyStats};
+use yamc_tallies::welford::{ClassFold, WelfordTallyStats};
 use yamc_tallies::{ParentNuclideFilter, Tally};
 
-use crate::geometry::body::Placement;
+use crate::geometry::backend::GeometryKind;
+use crate::geometry::body::{Motion, Placement};
 use crate::model::{Model, TransportSettings};
 
-/// One configuration of the machine: a model and where its moved cells sit.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Stage {
-    /// Index into the `models` slice.
-    pub model: usize,
-    /// Cell name -> placement relative to the cell's reference position. A
-    /// cell not listed is at its reference position.
-    pub placements: BTreeMap<String, Placement>,
-}
+/// Where the named bodies sit in one configuration, each relative to where
+/// it was built (its placement in the model's configuration 0): a rigid
+/// move, or `None` for taken out. A body not named stays where it was built.
+pub type Layout = BTreeMap<String, Option<Placement>>;
 
 /// One schedule step: a source `rate` (n/s, 0 for cooling) held for
-/// `duration` (s) in stage `stage`.
+/// `duration` (s), the machine in configuration `configuration`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Step {
     pub rate: f64,
     pub duration: f64,
-    pub stage: usize,
+    /// Index into the configurations ([`Layout`]s).
+    pub configuration: usize,
+    /// For a pulse, the index of the sources it irradiates with; `None` for
+    /// the model's own.
+    pub source: Option<usize>,
 }
 
 /// The time-corrected dose of one tally, one row per schedule step.
@@ -99,238 +94,410 @@ pub struct ShutdownDose {
     pub times: Vec<f64>,
     /// One per input tally, in order.
     pub tallies: Vec<DoseTally>,
-    /// The parent radionuclides the tallies were binned by.
+    /// The radionuclides whose decay photons scored, sorted.
     pub radionuclides: Vec<String>,
 }
 
-/// One decay photon recorded at birth by a capture run.
+/// `model` with its geometry's configurations set from `layouts`, in order
+/// (configuration `i` is `layouts[i]`).
+pub(crate) fn configure(model: &Model, layouts: &[Layout]) -> Result<Model, String> {
+    if layouts.is_empty() {
+        return Err("a schedule needs at least one configuration".into());
+    }
+    let mut model = model.clone();
+    match &mut model.geometry {
+        GeometryKind::Csg(g) => {
+            let built: Vec<Option<Placement>> =
+                g.bodies.iter().map(|b| b.placement(0).copied()).collect();
+            let mut resolved = Vec::with_capacity(layouts.len());
+            for layout in layouts {
+                let mut placements = built.clone();
+                for (name, step) in layout {
+                    let b = g.body_index(name).ok_or_else(|| {
+                        let names: Vec<&str> =
+                            g.bodies.iter().filter_map(|b| b.name.as_deref()).collect();
+                        format!(
+                            "a layout moves body '{name}', but the geometry has no body of \
+                             that name (its bodies: {names:?})"
+                        )
+                    })?;
+                    placements[b] = match step {
+                        None => None,
+                        Some(m) => Some(m.after(&built[b].ok_or_else(|| {
+                            format!("body '{name}' is not in the model as built, so it cannot move")
+                        })?)),
+                    };
+                }
+                resolved.push(placements);
+            }
+            g.set_configurations(resolved)?;
+        }
+        #[cfg(feature = "mesh")]
+        GeometryKind::Mesh(_) => {
+            if layouts.len() > 1 || layouts.iter().any(|l| !l.is_empty()) {
+                return Err("a mesh geometry has no bodies to move; give no layouts".into());
+            }
+        }
+    }
+    Ok(model)
+}
+
+/// A decay-photon emitter as it was made: where, in which configuration, by
+/// which irradiation stage and which radionuclide emits.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Birth {
-    /// Global index of the neutron history that made it.
-    pub history: u64,
+pub(crate) struct Emitter {
+    /// The cell it was made in (index into the geometry's cells).
+    pub cell: usize,
     pub position: [f64; 3],
+    /// The direction its photon was emitted in.
     pub direction: [f64; 3],
-    pub energy: f64,
-    pub weight: f64,
-    /// Index into [`Captured::parents`]; in a [`ReplayPlan`], its class.
-    pub parent: u16,
-    /// Birth cell index in the capture model's geometry.
-    pub cell: u32,
+    /// The configuration it was made in.
+    pub configuration: usize,
+    /// The irradiation stage that made it, whose pulses set its history.
+    pub stage: usize,
+    /// Its radionuclide (index into the run's parents), whose decay chain
+    /// sets when it decays.
+    pub parent: usize,
 }
 
-/// A raw birth as the transport loop records it, before the run's nuclide ids
-/// are turned into names.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RawBirth {
-    pub history: u64,
-    pub position: [f64; 3],
-    pub direction: [f64; 3],
-    pub energy: f64,
-    pub weight: f64,
-    pub parent: NuclideId,
-    pub cell: u32,
+/// Where `emitter` decays, and the direction its photon then has, when the
+/// machine is observed in configuration `to`; `None` when it is not there
+/// (its body is taken out).
+///
+/// The one place that says where activation goes between production and
+/// decay:
+/// - a cell fixed in the geometry (not part of a body): where it was made;
+/// - a cell of a body: moved with the body, by `T_to . T_from^-1`.
+///
+/// Every decay photon of a shutdown dose run and every R2S source photon
+/// goes through here, so another kind of emitter is added here alone. A
+/// fluid cell on a flow path, say, would decay somewhere along the path,
+/// sampled from the atom's age at decay. That age follows from
+/// `emitter.parent`'s decay chain and from the time between
+/// `emitter.stage`'s pulses and the step observed, so the copies of such an
+/// emitter would be made per observed step (each step its own view) rather
+/// than per configuration, with the position sampled on the photon's own
+/// stream.
+pub(crate) fn decay_site(
+    geometry: &GeometryKind,
+    emitter: &Emitter,
+    to: usize,
+) -> Option<([f64; 3], [f64; 3])> {
+    match geometry.motion(emitter.cell, emitter.configuration, to) {
+        Motion::Fixed => Some((emitter.position, emitter.direction)),
+        Motion::Rigid(m) => Some((m.apply(emitter.position), m.rotate(emitter.direction))),
+        Motion::Absent => None,
+    }
 }
 
-/// Every decay photon a capture run made, in history order.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Captured {
-    pub births: Vec<Birth>,
-    pub parents: Vec<String>,
-    pub histories: u64,
+/// An irradiation stage: one source neutron per history, from `sources`, in
+/// configuration `configuration`.
+pub(crate) struct IrradiationStage {
+    pub configuration: usize,
+    pub sources: Vec<ParticleSource>,
+    selector: SourceSelector,
 }
 
-impl Captured {
-    /// Name the raw births' parents from the run's registry, in history order
-    /// (stable, so a history's births keep the order it made them in, and a
-    /// seed gives the same result whatever the thread count).
-    pub(crate) fn from_raw(
-        mut raw: Vec<RawBirth>,
-        registry: &yamc_nuclide::nuclide_registry::NuclideRegistry,
-        histories: u64,
-    ) -> Self {
-        raw.sort_by_key(|b| b.history);
-        let mut index: HashMap<NuclideId, u16> = HashMap::new();
-        let mut parents = Vec::new();
-        let mut births = Vec::with_capacity(raw.len());
-        for b in raw {
-            let next = index.len();
-            let parent = *index.entry(b.parent).or_insert_with(|| {
-                parents.push(registry.name(b.parent).to_string());
-                next as u16
-            });
-            births.push(Birth {
-                history: b.history,
-                position: b.position,
-                direction: b.direction,
-                energy: b.energy,
-                weight: b.weight,
-                parent,
-                cell: b.cell,
-            });
+/// A schedule laid out for the run: its irradiation stages and views.
+pub(crate) struct DosePlan {
+    pub stages: Vec<IrradiationStage>,
+    /// The configuration of each observation view.
+    pub views: Vec<usize>,
+    /// Per step: its irradiation stage (pulses only) and its view.
+    stage_of_step: Vec<Option<usize>>,
+    view_of_step: Vec<usize>,
+    durations: Vec<f64>,
+    rates: Vec<f64>,
+    chain: Arc<std::collections::HashMap<String, yani::ChainNuclide>>,
+}
+
+/// The classes of a run: one per (irradiation stage, view, parent), each
+/// with its time correction factor on the rows (steps) its view observes.
+pub(crate) struct DoseClasses {
+    n_views: usize,
+    n_parents: usize,
+    pub coeffs: Arc<Vec<Vec<(u32, f64)>>>,
+}
+
+impl DoseClasses {
+    #[inline]
+    pub(crate) fn class(&self, stage: usize, view: usize, parent: usize) -> u32 {
+        ((stage * self.n_views + view) * self.n_parents + parent) as u32
+    }
+
+    /// Whether class `k` has a nonzero factor at any step.
+    #[inline]
+    pub(crate) fn scores(&self, k: u32) -> bool {
+        !self.coeffs[k as usize].is_empty()
+    }
+}
+
+impl DosePlan {
+    /// Lay out `steps` over `model` (already configured) and its pulses'
+    /// `sources`.
+    fn new(model: &Model, sources: &[Vec<ParticleSource>], steps: &[Step]) -> Result<Self, String> {
+        let mut stages: Vec<IrradiationStage> = Vec::new();
+        let mut keys: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut views: Vec<usize> = Vec::new();
+        let mut stage_of_step = Vec::with_capacity(steps.len());
+        let mut view_of_step = Vec::with_capacity(steps.len());
+        for s in steps {
+            let v = match views.iter().position(|&c| c == s.configuration) {
+                Some(v) => v,
+                None => {
+                    views.push(s.configuration);
+                    views.len() - 1
+                }
+            };
+            view_of_step.push(v);
+            if s.rate == 0.0 {
+                stage_of_step.push(None);
+                continue;
+            }
+            let key = (s.configuration, s.source);
+            let c = match keys.iter().position(|k| *k == key) {
+                Some(c) => c,
+                None => {
+                    let list = match s.source {
+                        Some(i) => sources.get(i).ok_or_else(|| {
+                            format!("a pulse names source set {i}, which does not exist")
+                        })?,
+                        None => &model.sources,
+                    };
+                    if list.is_empty() {
+                        return Err("a pulse irradiates with no source: give the pulse a \
+                                    source, or the model one"
+                            .into());
+                    }
+                    if list
+                        .iter()
+                        .any(|s| s.particle_type() != ParticleType::Neutron)
+                    {
+                        return Err("a pulse's sources must be neutron sources".into());
+                    }
+                    keys.push(key);
+                    stages.push(IrradiationStage {
+                        configuration: s.configuration,
+                        selector: SourceSelector::new(list),
+                        sources: list.clone(),
+                    });
+                    stages.len() - 1
+                }
+            };
+            stage_of_step.push(Some(c));
         }
-        Self {
-            births,
+        let chain = yani_transmute::load_configured_chain(ChainUse::Activation)
+            .map_err(|e| format!("Failed to load transmutation chain for decay photons: {e}"))?
+            .chain;
+        Ok(Self {
+            stages,
+            views,
+            stage_of_step,
+            view_of_step,
+            durations: steps.iter().map(|s| s.duration).collect(),
+            rates: steps.iter().map(|s| s.rate).collect(),
+            chain,
+        })
+    }
+
+    /// The classes over `parents`: each stage's time correction factors,
+    /// from its own pulses, on the steps of each view.
+    fn classes(&self, parents: &[String]) -> Result<DoseClasses, String> {
+        let (n_views, n_parents) = (self.views.len(), parents.len().max(1));
+        let mut coeffs = vec![Vec::new(); self.stages.len() * n_views * n_parents];
+        for c in 0..self.stages.len() {
+            let rates: Vec<f64> = self
+                .rates
+                .iter()
+                .zip(&self.stage_of_step)
+                .map(|(&r, &st)| if st == Some(c) { r } else { 0.0 })
+                .collect();
+            let tcf =
+                yani_decay::time_correction_factors(parents, &self.durations, &rates, &self.chain)?;
+            for (p, name) in parents.iter().enumerate() {
+                let f = &tcf[name];
+                for (s, &v) in self.view_of_step.iter().enumerate() {
+                    if f[s + 1] != 0.0 {
+                        coeffs[(c * n_views + v) * n_parents + p].push((s as u32, f[s + 1]));
+                    }
+                }
+            }
+        }
+        Ok(DoseClasses {
+            n_views,
+            n_parents,
+            coeffs: Arc::new(coeffs),
+        })
+    }
+
+    /// Everything the transport loop needs. The parents are the decay-photon
+    /// tags the run's D1S data `decay_data` (indexed by nuclide id) can stamp
+    /// on a photon, as `registry` interned them.
+    pub(crate) fn setup<'a>(
+        &'a self,
+        registry: &NuclideRegistry,
+        decay_data: &[Vec<DecayPhotonNuclideData>],
+        tallies: &[&Tally],
+    ) -> Result<DoseSetup<'a>, String> {
+        let targets: BTreeSet<u16> = decay_data
+            .iter()
+            .flatten()
+            .flat_map(|d| d.channels.iter().map(|ch| ch.target_id.get()))
+            .collect();
+        let mut parent_of_id = vec![NO_PARENT; registry.len()];
+        let parents: Vec<String> = targets
+            .into_iter()
+            .enumerate()
+            .map(|(p, id)| {
+                parent_of_id[id as usize - 1] = p as u32;
+                registry
+                    .name(NuclideId::new(id).expect("a nuclide id is nonzero"))
+                    .to_string()
+            })
+            .collect();
+        let classes = self.classes(&parents)?;
+        let folds = tallies
+            .iter()
+            .map(|t| {
+                ClassFold::new(t.num_bins(), self.rates.len(), Arc::clone(&classes.coeffs))
+                    .map(Arc::new)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(DoseSetup {
+            plan: self,
             parents,
-            histories,
-        }
+            parent_of_id,
+            classes,
+            folds,
+        })
     }
 }
 
-/// What a replay transports and how it scores: the photons of every capture
-/// as they sit in the observation stage, in history order and tagged with
-/// their class (irradiation stage x parent), the class names the tallies' and
-/// photons' parent tags use, and each tally's fold onto the steps.
-#[derive(Debug, Clone)]
-pub(crate) struct ReplayPlan {
-    births: Vec<Birth>,
-    pub(crate) classes: Vec<String>,
-    pub(crate) folds: Vec<Option<Arc<BinFold>>>,
+/// [`DoseSetup::parent_of_id`] of a nuclide id no decay photon carries.
+const NO_PARENT: u32 = u32::MAX;
+
+/// A [`DosePlan`] set up for one run.
+pub(crate) struct DoseSetup<'a> {
+    pub plan: &'a DosePlan,
+    /// The radionuclides (decay-photon tags) decay photons can carry, in
+    /// nuclide id order.
+    pub parents: Vec<String>,
+    /// Index into `parents` of nuclide id `i + 1`, [`NO_PARENT`] for one no
+    /// decay photon carries.
+    pub parent_of_id: Vec<u32>,
+    pub classes: DoseClasses,
+    /// One per tally.
+    pub folds: Vec<Arc<ClassFold>>,
 }
 
-impl ReplayPlan {
-    /// Put every photon neutron history `history` made into `bank`, each on a
-    /// stream of its own derived from the replay history's `seed`. `ids` are
-    /// the run's ids of `classes`.
-    pub(crate) fn load(&self, history: u64, bank: &mut ParticleBank, seed: u32, ids: &[NuclideId]) {
-        let start = self.births.partition_point(|b| b.history < history);
-        let end = start + self.births[start..].partition_point(|b| b.history == history);
-        for (j, b) in self.births[start..end].iter().enumerate() {
-            let mut p = Particle::new(b.position, b.direction, b.energy);
-            p.particle_type = ParticleType::Photon;
-            p.weight = b.weight;
-            p.parent_nuclide = Some(ids[b.parent as usize]);
-            bank.add_source_particle(p, yamc_rng::secondary_seed(seed, j as u32));
+impl DoseSetup<'_> {
+    /// The source neutron of irradiation stage `stage`.
+    pub(crate) fn source_particle<R: rand::Rng + ?Sized>(
+        &self,
+        model: &Model,
+        stage: usize,
+        rng: &mut R,
+    ) -> Particle {
+        let st = &self.plan.stages[stage];
+        let mut p = model.sample_from(&st.sources, &st.selector, rng);
+        p.configuration = st.configuration as u16;
+        p
+    }
+
+    /// Put into `bank` a copy of decay photon `photon` (made by irradiation
+    /// stage `stage`) for every view it scores in, where its emitter decays
+    /// there, each on the photon's own stream `seed`.
+    pub(crate) fn emit_copies(
+        &self,
+        geometry: &GeometryKind,
+        photon: &Particle,
+        parent: NuclideId,
+        stage: usize,
+        seed: u32,
+        bank: &mut ParticleBank,
+    ) {
+        let parent = match self.parent_of_id.get(parent.get() as usize - 1) {
+            Some(&p) if p != NO_PARENT => p as usize,
+            _ => return,
+        };
+        let from = photon.configuration as usize;
+        let cell = if photon.current_cell_index != NO_CELL {
+            photon.current_cell_index as usize
+        } else {
+            let p = photon.position;
+            match geometry.find_cell_index_in((p[0], p[1], p[2]), from) {
+                Some(c) => c,
+                None => return,
+            }
+        };
+        let emitter = Emitter {
+            cell,
+            position: photon.position,
+            direction: photon.direction,
+            configuration: from,
+            stage,
+            parent,
+        };
+        for (v, &to) in self.plan.views.iter().enumerate() {
+            let class = self.classes.class(emitter.stage, v, emitter.parent);
+            if !self.classes.scores(class) {
+                continue;
+            }
+            let Some((position, direction)) = decay_site(geometry, &emitter, to) else {
+                continue;
+            };
+            let mut copy = photon.clone();
+            if to != from {
+                copy.position = position;
+                copy.direction = direction;
+                copy.current_cell_index = NO_CELL;
+                copy.previous_cell_index = NO_CELL;
+                copy.configuration = to as u16;
+            }
+            copy.decay_class = class;
+            bank.add_source_particle(copy, seed);
         }
+    }
+
+    /// The stage count.
+    pub(crate) fn n_stages(&self) -> usize {
+        self.plan.stages.len()
     }
 }
 
-/// A replay's folded statistics and raw sums, per tally.
-pub(crate) struct ReplayStats {
+/// What a shutdown dose run hands back.
+pub(crate) struct DoseRun {
+    pub parents: Vec<String>,
+    pub coeffs: Arc<Vec<Vec<(u32, f64)>>>,
+    pub n_parents: usize,
+    /// Per tally: the statistics of its folded bins, `steps x bins`.
     pub per_tally: Vec<WelfordTallyStats>,
-    pub raw_sums: Vec<Option<Vec<f64>>>,
+    /// Per tally: each scoring class's raw per-bin sums.
+    pub class_sums: Vec<Vec<(u32, Vec<f64>)>>,
 }
 
-/// The decay photons one batch holds, summed over its captures: about 80
-/// bytes each, so some 340 MB, and a few times that while they are moved
-/// into the observation stages and replayed.
-pub(crate) const BATCH_BIRTHS: usize = 1 << 22;
-
-/// Where a capture stops besides its settings: once it holds `births` decay
-/// photons, or has run `histories` histories (checked between chunks).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CaptureLimit {
-    pub births: usize,
-    pub histories: Option<u64>,
+impl DoseSetup<'_> {
+    /// The run's result, from the folded statistics.
+    pub(crate) fn finish(&self, per_tally: Vec<WelfordTallyStats>) -> DoseRun {
+        DoseRun {
+            parents: self.parents.clone(),
+            coeffs: Arc::clone(&self.classes.coeffs),
+            n_parents: self.classes.n_parents,
+            per_tally,
+            class_sums: self.folds.iter().map(|f| f.take_sums()).collect(),
+        }
+    }
 }
 
-/// What `Model::run_staged` does with decay photons, beyond a normal run.
-/// `first` is the global index of the run's first history.
+/// What `Model::run_staged` does beyond a normal run.
 pub(crate) enum StagedRun<'a> {
-    /// Record each decay photon at birth into `out` instead of tracking it.
-    Capture {
-        out: &'a mut Option<Captured>,
-        first: u64,
-        limit: Option<CaptureLimit>,
-    },
-    /// Make each history the photons `plan` holds for it instead of a source
-    /// particle, and hand back the folded statistics in `out`.
-    Replay {
-        plan: &'a ReplayPlan,
-        out: &'a mut Option<ReplayStats>,
-        first: u64,
+    /// A shutdown dose run over `plan`, its result handed back in `out`.
+    ShutdownDose {
+        plan: &'a DosePlan,
+        out: &'a mut Option<DoseRun>,
     },
     /// Draw the source particles from activated regions' decay photons (R2S).
     Cells(&'a crate::r2s::CellDecaySource<'a>),
-}
-
-/// The base seed of the replay runs: a stream independent of the capture's.
-fn replay_seed(seed: u64) -> u64 {
-    yamc_rng::expand_seed(yamc_rng::fold_base_seed(seed ^ 0xD15C_0DE5_0F5D_1D00))
-}
-
-/// Cell name -> index, refusing a name used twice (it could not say which
-/// cell a birth belongs to).
-pub(crate) fn cell_names(model: &Model) -> Result<HashMap<&str, usize>, String> {
-    let mut out = HashMap::new();
-    for (i, cell) in model.geometry.cells().iter().enumerate() {
-        if let Some(name) = cell.name.as_deref()
-            && out.insert(name, i).is_some()
-        {
-            return Err(format!(
-                "two cells are named '{name}'; shutdown dose stages match cells across \
-                 models by name, so names must be unique"
-            ));
-        }
-    }
-    Ok(out)
-}
-
-/// The births of capture `cap` (made in stage `from`) as they sit in stage
-/// `to`: dropped where their cell is not in `to`'s model, moved with their
-/// cell otherwise, and checked to land in it.
-fn transfer(
-    cap: &Captured,
-    models: &[Model],
-    from: &Stage,
-    to: &Stage,
-) -> Result<Vec<Birth>, String> {
-    let (src, dst) = (&models[from.model], &models[to.model]);
-    if from.model == to.model && from.placements == to.placements {
-        return Ok(cap.births.clone());
-    }
-    let dst_names = cell_names(dst)?;
-    let src_cells = src.geometry.cells();
-    // Per source cell: (destination cell index, motion), or None if removed.
-    let mut plan: HashMap<u32, Option<(usize, Placement)>> = HashMap::new();
-    let mut out = Vec::with_capacity(cap.births.len());
-    for b in &cap.births {
-        let step = match plan.get(&b.cell) {
-            Some(s) => *s,
-            None => {
-                let cell = &src_cells[b.cell as usize];
-                let name = cell.name.as_deref().ok_or_else(|| {
-                    format!(
-                        "decay photons are born in an unnamed cell (id {}); name every \
-                         activated cell so later stages can find it in their models",
-                        cell.cell_id.map_or("None".into(), |i| i.to_string())
-                    )
-                })?;
-                let s = dst_names.get(name).map(|&i| {
-                    let at = |st: &Stage| st.placements.get(name).copied().unwrap_or_default();
-                    (i, at(to).after(&at(from).inverse()))
-                });
-                plan.insert(b.cell, s);
-                s
-            }
-        };
-        let Some((dst_cell, motion)) = step else {
-            continue;
-        };
-        let position = motion.apply(b.position);
-        let landed = dst
-            .geometry
-            .find_cell_index((position[0], position[1], position[2]));
-        if landed != Some(dst_cell) {
-            let name = src_cells[b.cell as usize]
-                .name
-                .as_deref()
-                .unwrap_or_default();
-            return Err(format!(
-                "activated cell '{name}' does not line up with its placement: a decay \
-                 photon born in it at {:?} moves to {position:?}, which is outside cell \
-                 '{name}' in the later model. Build that model's '{name}' at the position \
-                 its `moves` describe",
-                b.position
-            ));
-        }
-        out.push(Birth {
-            position,
-            direction: motion.rotate(b.direction),
-            cell: dst_cell as u32,
-            ..*b
-        });
-    }
-    Ok(out)
 }
 
 /// `tally` with a parent-nuclide filter over `classes` appended (the bin
@@ -349,11 +516,13 @@ pub(crate) fn binned(tally: &Tally, classes: &[String]) -> Result<Arc<Tally>, St
         ));
     }
     let mut config = tally.to_serde();
-    config
-        .filters
-        .push(Filter::ParentNuclide(ParentNuclideFilter::new(
-            classes.to_vec(),
-        )));
+    if !classes.is_empty() {
+        config
+            .filters
+            .push(Filter::ParentNuclide(ParentNuclideFilter::new(
+                classes.to_vec(),
+            )));
+    }
     let t = Tally::from(config);
     t.validate()?;
     Ok(Arc::new(t))
@@ -370,21 +539,6 @@ pub(crate) fn step_times(steps: &[Step]) -> Vec<f64> {
         .collect()
 }
 
-/// Refuse a model a pulse irradiates in that has no neutron source.
-pub(crate) fn need_neutron_source(model: &Model, m: usize) -> Result<(), String> {
-    if model
-        .sources
-        .iter()
-        .any(|s| s.particle_type() == ParticleType::Neutron)
-    {
-        Ok(())
-    } else {
-        Err(format!(
-            "a pulse irradiates in model {m}, which has no neutron source"
-        ))
-    }
-}
-
 /// The wall-time left of `settings.max_runtime` for the whole calculation,
 /// shared equally between the transports still to run, so each stops on its
 /// share and the calculation ends near the budget.
@@ -399,11 +553,6 @@ impl Budget {
             start: crate::util::timer::Timer::start(),
             total: settings.max_runtime,
         }
-    }
-
-    /// Seconds since the calculation started.
-    pub(crate) fn elapsed(&self) -> f64 {
-        self.start.elapsed_secs()
     }
 
     /// `settings` for the next of `runs_left` transports: its `max_runtime`
@@ -425,15 +574,13 @@ impl Budget {
     }
 }
 
-/// Check the schedule, tallies and settings before any transport, and return
-/// the irradiation stages (a pulse with a rate) and the observation stages.
+/// Check the schedule, tallies and settings before any transport.
 pub(crate) fn check_inputs(
-    models: &[Model],
-    stages: &[Stage],
+    n_configurations: usize,
     steps: &[Step],
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
-) -> Result<(Vec<usize>, BTreeSet<usize>), String> {
+) -> Result<(), String> {
     if steps.is_empty() {
         return Err("the schedule has no steps".into());
     }
@@ -444,17 +591,13 @@ pub(crate) fn check_inputs(
         return Err("the shutdown dose needs total_particles, max_runtime or both".into());
     }
     for t in tallies {
-        // Checked before any transport rather than when the tallies are binned.
         binned(t, &[])?;
     }
     for (i, s) in steps.iter().enumerate() {
-        let stage = stages
-            .get(s.stage)
-            .ok_or_else(|| format!("step {i} names stage {}, which does not exist", s.stage))?;
-        if stage.model >= models.len() {
+        if s.configuration >= n_configurations {
             return Err(format!(
-                "stage {} names model {}, which does not exist",
-                s.stage, stage.model
+                "step {i} names configuration {}, which does not exist",
+                s.configuration
             ));
         }
         if !(s.rate.is_finite() && s.rate >= 0.0 && s.duration.is_finite() && s.duration >= 0.0) {
@@ -463,543 +606,139 @@ pub(crate) fn check_inputs(
             ));
         }
     }
-    // Irradiation stages (a pulse with a rate) and observation stages (all).
-    let campaigns: Vec<usize> = steps
-        .iter()
-        .filter(|s| s.rate > 0.0)
-        .map(|s| s.stage)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let observed: BTreeSet<usize> = steps.iter().map(|s| s.stage).collect();
-    if campaigns.is_empty() {
+    if steps.iter().all(|s| s.rate == 0.0) {
         return Err("the schedule irradiates nothing: no pulse has a positive rate".into());
     }
-    Ok((campaigns, observed))
+    Ok(())
 }
 
-/// Simulate the shutdown dose rate over `steps`, whose configurations are
-/// `stages` over `models`.
+/// Simulate the shutdown dose rate over `steps` by D1S, the machine being
+/// `model` put in `configurations` and irradiated by `sources` (or its own).
 ///
-/// Every step is observed at its end, in its own stage. A model needs a
-/// neutron source only if a pulse irradiates in it; tallies are scored in
-/// every observation stage's model. The `models` are not modified. The run
-/// stops on `settings.total_particles`, `settings.max_runtime` or both. It
-/// runs in batches (see the module docs): in each, the first capture
-/// transports neutron histories until it reaches its share of the time, of
-/// [`BATCH_BIRTHS`] or of the histories left, every other capture the same
-/// histories, and every replay up to one photon history per neutron history
-/// within its share. See the module docs for the method.
+/// One transport run: `settings.total_particles` histories (each one source
+/// neutron per irradiation stage), or as many as `settings.max_runtime`
+/// allows. See the module docs for the method. `model` is not modified.
 pub fn simulate_shutdown_dose(
-    models: &[Model],
-    stages: &[Stage],
+    model: &Model,
+    configurations: &[Layout],
+    sources: &[Vec<ParticleSource>],
     steps: &[Step],
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
 ) -> Result<ShutdownDose, String> {
-    simulate_batched(models, stages, steps, tallies, settings, BATCH_BIRTHS)
+    check_inputs(configurations.len(), steps, tallies, settings)?;
+    let mut model = configure(model, configurations)?;
+    let plan = DosePlan::new(&model, sources, steps)?;
+    // The sources are sampled per stage; the model holds them all so they
+    // are checked like any run's.
+    model.sources = plan
+        .stages
+        .iter()
+        .flat_map(|s| s.sources.iter().cloned())
+        .collect();
+    model.use_decay_photons = true;
+    model.transport_secondary_photons = true;
+    model.tallies = tallies
+        .iter()
+        .map(|t| binned(t, &[]))
+        .collect::<Result<_, _>>()?;
+    model.convergence_targets = Vec::new();
+    let mut out = None;
+    model.run_staged(
+        settings,
+        StagedRun::ShutdownDose {
+            plan: &plan,
+            out: &mut out,
+        },
+    )?;
+    let run = out.ok_or("the shutdown dose run returned no statistics")?;
+    Ok(assemble(run, steps, &model.tallies))
 }
 
-/// [`simulate_shutdown_dose`] in batches of about `batch_births` decay photons.
-fn simulate_batched(
-    models: &[Model],
-    stages: &[Stage],
-    steps: &[Step],
-    tallies: &[Arc<Tally>],
-    settings: &TransportSettings,
-    batch_births: usize,
-) -> Result<ShutdownDose, String> {
-    let (campaigns, observed) = check_inputs(models, stages, steps, tallies, settings)?;
-    let budget = Budget::new(settings);
-    let irradiated_models: BTreeSet<usize> = campaigns.iter().map(|&c| stages[c].model).collect();
-    for &m in &irradiated_models {
-        need_neutron_source(&models[m], m)?;
-    }
-    let times = step_times(steps);
-    let timesteps: Vec<f64> = steps.iter().map(|s| s.duration).collect();
-    let widths: Vec<usize> = tallies
+/// Each step's row of every tally, and the per-radionuclide shares.
+fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDose {
+    let n_steps = steps.len();
+    let scored: BTreeSet<usize> = run
+        .class_sums
         .iter()
-        .map(|t| binned(t, &[]).map(|b| b.num_bins()))
-        .collect::<Result<_, _>>()?;
-    let replay_settings = TransportSettings {
-        seed: replay_seed(settings.seed),
-        ..settings.clone()
-    };
-    let runs = irradiated_models.len() + observed.len();
-
-    // Every radionuclide the irradiations have made so far, sorted, and each
-    // irradiation stage's time correction factors for them, from its own
-    // pulses.
-    let mut parents: Vec<String> = Vec::new();
-    let mut chain = None;
-    let mut tcfs: Vec<HashMap<String, Vec<f64>>> = vec![HashMap::new(); campaigns.len()];
-    // Per observation stage and tally: the merged statistics, and the raw
-    // per-parent sums [parent][row][bin] behind the per-parent means.
-    let mut stats: BTreeMap<usize, Vec<WelfordTallyStats>> = BTreeMap::new();
-    let mut sums: Vec<BTreeMap<String, Vec<Vec<f64>>>> = vec![BTreeMap::new(); tallies.len()];
-    // Histories captured, and the first not yet replayed: histories captured
-    // before any radionuclide appeared made no photon, and are replayed (as
-    // nothing) with the first batch that has some.
-    let (mut captured, mut replayed) = (0u64, 0u64);
-
-    loop {
-        let left = settings.total_particles.map(|t| t as u64 - captured);
-        if left == Some(0) || settings.max_runtime.is_some_and(|t| budget.elapsed() >= t) {
-            break;
-        }
-        let mut timed_out = false;
-
-        // 1. Capture once per irradiated model, all on the same seed: history
-        //    `i` of every capture is replayed together, so whatever their
-        //    shared random numbers correlate is inside one replay history.
-        let mut captures: BTreeMap<usize, Captured> = BTreeMap::new();
-        for &m in &irradiated_models {
-            let mut model = models[m].clone();
-            model.use_decay_photons = true;
-            model.transport_secondary_photons = true;
-            model.tallies = Vec::new();
-            model.convergence_targets = Vec::new();
-            // The first capture runs until its share of the time, of the
-            // batch's photons or of the histories left; the others transport
-            // the same histories, as each replay history needs all of them.
-            let (capture_settings, limit) = match captures.values().next() {
-                None => (
-                    TransportSettings {
-                        total_particles: None,
-                        ..budget.share(settings, runs)
-                    },
-                    Some(CaptureLimit {
-                        births: batch_births / irradiated_models.len(),
-                        histories: left,
-                    }),
-                ),
-                Some(first) => (
-                    TransportSettings {
-                        total_particles: Some(first.histories as usize),
-                        max_runtime: None,
-                        ..settings.clone()
-                    },
-                    None,
-                ),
-            };
-            let mut out = None;
-            model.run_staged(
-                &capture_settings,
-                StagedRun::Capture {
-                    out: &mut out,
-                    first: captured,
-                    limit,
-                },
-            )?;
-            timed_out |= model.last_stop_reason == Some(crate::model::StopReason::MaxRuntime);
-            captures.insert(m, out.ok_or("capture run recorded nothing")?);
-        }
-        let histories = captures.values().next().map_or(0, |c| c.histories);
-        if captures.values().any(|c| c.histories != histories) {
-            return Err("the capture runs transported different numbers of histories".into());
-        }
-        if histories == 0 {
-            break;
-        }
-        captured += histories;
-
-        // 2. The radionuclides new in this batch, and their factors.
-        let new: Vec<String> = captures
-            .values()
-            .flat_map(|c| c.parents.iter())
-            .filter(|p| parents.binary_search(p).is_err())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if !new.is_empty() {
-            let chain = match &chain {
-                Some(c) => Arc::clone(c),
-                None => {
-                    let c = yani_transmute::load_configured_chain(ChainUse::Activation)
-                        .map_err(|e| {
-                            format!("Failed to load transmutation chain for decay photons: {e}")
-                        })?
-                        .chain;
-                    chain = Some(Arc::clone(&c));
-                    c
-                }
-            };
-            for (tcf, &c) in tcfs.iter_mut().zip(&campaigns) {
-                let rates: Vec<f64> = steps
-                    .iter()
-                    .map(|s| if s.stage == c { s.rate } else { 0.0 })
-                    .collect();
-                tcf.extend(yani_decay::time_correction_factors(
-                    &new, &timesteps, &rates, &chain,
-                )?);
-            }
-            parents.extend(new);
-            parents.sort();
-        }
-        let n_p = parents.len();
-        if n_p == 0 {
-            // Nothing made so far emits a decay photon: nothing to replay yet.
-            if timed_out {
-                break;
-            }
-            continue;
-        }
-        // Class k = (irradiation stage ci, parent pi) = ci * n_p + pi.
-        let classes: Vec<String> = (0..campaigns.len())
-            .flat_map(|ci| parents.iter().map(move |p| format!("{p}@{ci}")))
-            .collect();
-
-        // 3. One replay per observation stage, folded onto the steps it
-        //    observes. Each stops on its share of the time left, after the
-        //    histories it got through: a replay of the first n histories is a
-        //    valid estimate.
-        for (done, &o) in observed.iter().enumerate() {
-            let rows: Vec<usize> = (0..steps.len()).filter(|&i| steps[i].stage == o).collect();
-            let mut births = Vec::new();
-            for (ci, &c) in campaigns.iter().enumerate() {
-                let cap = &captures[&stages[c].model];
-                let global: Vec<u16> = cap
-                    .parents
-                    .iter()
-                    .map(|p| (ci * n_p + parents.binary_search(p).expect("collected above")) as u16)
-                    .collect();
-                births.extend(
-                    transfer(cap, models, &stages[c], &stages[o])?
-                        .into_iter()
-                        .map(|b| Birth {
-                            parent: global[b.parent as usize],
-                            ..b
-                        }),
-                );
-            }
-            births.sort_by_key(|b| b.history);
-            // coeffs[k][row]: class k's factor at the end of step rows[row].
-            let coeffs: Vec<Vec<f64>> = (0..classes.len())
-                .map(|k| {
-                    let tcf = &tcfs[k / n_p][&parents[k % n_p]];
-                    rows.iter().map(|&s| tcf[s + 1]).collect()
-                })
-                .collect();
-            let fresh: Vec<Arc<Tally>> = tallies
-                .iter()
-                .map(|t| binned(t, &classes))
-                .collect::<Result<_, _>>()?;
-            let folds = fresh
-                .iter()
-                .map(|t| {
-                    let inner = t.num_energy_bins() * t.num_mesh_bins();
-                    BinFold::new(t.num_bins(), inner, rows.len(), &coeffs)
-                        .map(|f| Some(Arc::new(f)))
-                })
-                .collect::<Result<_, _>>()?;
-            let plan = ReplayPlan {
-                births,
-                classes: classes.clone(),
-                folds,
-            };
-            let mut model = models[stages[o].model].clone();
-            model.sources = Vec::new();
-            model.use_decay_photons = false;
-            model.transport_secondary_photons = true;
-            model.tallies = fresh.clone();
-            model.convergence_targets = Vec::new();
-            let mut out = None;
-            model.run_staged(
-                &TransportSettings {
-                    total_particles: Some((captured - replayed) as usize),
-                    ..budget.share(&replay_settings, observed.len() - done)
-                },
-                StagedRun::Replay {
-                    plan: &plan,
-                    out: &mut out,
-                    first: replayed,
-                },
-            )?;
-            timed_out |= model.last_stop_reason == Some(crate::model::StopReason::MaxRuntime);
-            let out = out.ok_or("replay run returned no statistics")?;
-            // Per-parent sums: linear, so from the raw sums.
-            for (k, t) in fresh.iter().enumerate() {
-                let raw = out.raw_sums[k].as_ref().ok_or("replay kept no raw sums")?;
-                let inner = t.num_energy_bins() * t.num_mesh_bins();
-                let w = widths[k];
-                for (idx, &x) in raw.iter().enumerate().filter(|(_, x)| **x != 0.0) {
-                    let i = idx % inner;
-                    let c = (idx / inner) % classes.len();
-                    let u = (idx / (inner * classes.len())) * inner + i;
-                    let rows_of = sums[k]
-                        .entry(parents[c % n_p].clone())
-                        .or_insert_with(|| vec![vec![0.0; w]; steps.len()]);
-                    for (r, &step) in rows.iter().enumerate() {
-                        rows_of[step][u] += coeffs[c][r] * x;
-                    }
-                }
-            }
-            match stats.get_mut(&o) {
-                Some(acc) => {
-                    for (a, b) in acc.iter_mut().zip(&out.per_tally) {
-                        a.combine(b)?;
-                    }
-                }
-                None => {
-                    stats.insert(o, out.per_tally);
-                }
-            }
-        }
-        replayed = captured;
-        if timed_out {
-            break;
-        }
-    }
-
-    // 4. Each step's row from its observation stage's merged statistics.
-    let mut out: Vec<DoseTally> = widths
-        .iter()
-        .map(|&w| DoseTally {
-            mean: vec![vec![0.0; w]; steps.len()],
-            std_dev: vec![vec![0.0; w]; steps.len()],
-            by_nuclide: parents
-                .iter()
-                .map(|p| (p.clone(), vec![vec![0.0; w]; steps.len()]))
-                .collect(),
-        })
+        .flatten()
+        .map(|(k, _)| *k as usize % run.n_parents)
         .collect();
-    for (&o, per_tally) in &stats {
-        let rows: Vec<usize> = (0..steps.len()).filter(|&i| steps[i].stage == o).collect();
-        for ((d, s), w) in out.iter_mut().zip(per_tally).zip(&widths) {
-            let std = s.std_err();
-            for (r, &step) in rows.iter().enumerate() {
-                d.mean[step].copy_from_slice(&s.mean[r * w..(r + 1) * w]);
-                d.std_dev[step].copy_from_slice(&std[r * w..(r + 1) * w]);
-            }
-        }
-    }
-    // The per-parent sums over each row's own stage's histories.
-    for (d, by) in out.iter_mut().zip(sums) {
-        for (p, rows_of) in by {
-            let mine = d.by_nuclide.get_mut(&p).expect("every parent");
-            for (step, row) in rows_of.into_iter().enumerate() {
-                let Some(s) = stats.get(&steps[step].stage) else {
-                    continue;
-                };
-                let n = s[0].n_histories.max(1) as f64;
-                for (m, x) in mine[step].iter_mut().zip(row) {
-                    *m = x / n;
+    let mut out = Vec::with_capacity(tallies.len());
+    for ((t, stats), sums) in tallies.iter().zip(&run.per_tally).zip(&run.class_sums) {
+        let w = t.num_bins();
+        let std = stats.std_err();
+        let n = stats.n_histories.max(1) as f64;
+        let mut by_nuclide: BTreeMap<String, Vec<Vec<f64>>> = scored
+            .iter()
+            .map(|&p| (run.parents[p].clone(), vec![vec![0.0; w]; n_steps]))
+            .collect();
+        for (k, x) in sums {
+            let rows = by_nuclide
+                .get_mut(&run.parents[*k as usize % run.n_parents])
+                .expect("every scored parent");
+            for &(s, c) in &run.coeffs[*k as usize] {
+                for (m, v) in rows[s as usize].iter_mut().zip(x) {
+                    *m += c * v / n;
                 }
             }
         }
+        out.push(DoseTally {
+            mean: (0..n_steps)
+                .map(|s| stats.mean[s * w..(s + 1) * w].to_vec())
+                .collect(),
+            std_dev: (0..n_steps)
+                .map(|s| std[s * w..(s + 1) * w].to_vec())
+                .collect(),
+            by_nuclide,
+        });
     }
-    Ok(ShutdownDose {
-        times,
+    let mut radionuclides: Vec<String> =
+        scored.into_iter().map(|p| run.parents[p].clone()).collect();
+    radionuclides.sort();
+    ShutdownDose {
+        times: step_times(steps),
         tallies: out,
-        radionuclides: parents,
-    })
+        radionuclides,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn birth(history: u64, parent: u16) -> Birth {
-        Birth {
-            history,
-            position: [history as f64, 0.0, 0.0],
-            direction: [0.0, 0.0, 1.0],
-            energy: 1e6,
-            weight: 0.25 * (parent as f64 + 1.0),
-            parent,
-            cell: 0,
+    #[test]
+    fn a_class_is_its_stage_view_and_parent() {
+        let classes = DoseClasses {
+            n_views: 3,
+            n_parents: 5,
+            coeffs: Arc::new(vec![Vec::new(); 2 * 3 * 5]),
+        };
+        let mut seen = BTreeSet::new();
+        for c in 0..2 {
+            for v in 0..3 {
+                for p in 0..5 {
+                    let k = classes.class(c, v, p);
+                    assert!(seen.insert(k));
+                    assert_eq!(k as usize % 5, p);
+                }
+            }
         }
+        assert_eq!(seen.len(), 30);
+        assert_eq!(*seen.last().unwrap(), 29);
     }
 
     #[test]
-    fn a_replay_history_is_every_photon_of_its_neutron_history() {
-        let plan = ReplayPlan {
-            births: vec![birth(0, 0), birth(2, 1), birth(2, 0), birth(5, 1)],
-            classes: vec!["Mn56@0".into(), "Mn54@0".into()],
-            folds: Vec::new(),
+    fn step_times_accumulate() {
+        let step = |duration| Step {
+            rate: 0.0,
+            duration,
+            configuration: 0,
+            source: None,
         };
-        let mut reg = yamc_nuclide::nuclide_registry::NuclideRegistry::new();
-        let ids: Vec<NuclideId> = plan.classes.iter().map(|c| reg.intern(c)).collect();
-        let mut bank = ParticleBank::new();
-        for (history, expect) in [(0, 1), (1, 0), (2, 2), (3, 0), (5, 1), (9, 0)] {
-            bank.clear();
-            plan.load(history, &mut bank, 7, &ids);
-            let mut got = Vec::new();
-            let mut seeds = Vec::new();
-            while let Some(p) = bank.pop_particle() {
-                assert_eq!(p.particle_type, ParticleType::Photon);
-                assert_eq!(p.position[0], history as f64);
-                seeds.push(bank.walk_seed());
-                got.push(p);
-            }
-            assert_eq!(got.len(), expect, "history {history}");
-            // Each photon at its recorded weight and parent, on its own stream.
-            for p in &got {
-                let k = ids
-                    .iter()
-                    .position(|&i| Some(i) == p.parent_nuclide)
-                    .unwrap();
-                assert_eq!(p.weight, 0.25 * (k as f64 + 1.0));
-            }
-            seeds.dedup();
-            assert_eq!(seeds.len(), expect);
-        }
-    }
-
-    /// An iron ball around a 14 MeV point source: irradiated for a month,
-    /// then cooled for a day, the decay-photon flux in the ball.
-    fn iron_ball() -> Option<(Model, Arc<Tally>)> {
-        use crate::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
-        use crate::geometry::cell::Cell;
-        use crate::geometry::Geometry;
-        use yamc_materials::Material;
-        use yamc_source::distribution::angular::AngularDistribution;
-        use yamc_source::distribution::energy::Discrete;
-        use yamc_source::distribution::spatial::Point;
-        use yamc_source::source::{
-            ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-        };
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-        let at = |n: &str| dir.join(n).to_string_lossy().into_owned();
-        let chain = dir.join("transmutation-endf-b8.1-sfr.arrow");
-        let iron = [
-            ("Fe54", 0.0585),
-            ("Fe56", 0.9175),
-            ("Fe57", 0.0212),
-            ("Fe58", 0.0028),
-        ];
-        if !chain.join("reactions").is_dir()
-            || !dir.join("Fe.arrow").exists()
-            || iron
-                .iter()
-                .any(|(n, _)| !dir.join(format!("{n}.arrow")).exists())
-        {
-            return None;
-        }
-        {
-            use yamc_nuclide::config::SubsectionSource;
-            let mut cfg = yamc_nuclide::config::Config::global();
-            let chain = chain.to_string_lossy().into_owned();
-            cfg.transmutation_decay_data = Some(chain.clone());
-            cfg.transmutation_reactions = SubsectionSource::Set(chain.clone());
-            cfg.transmutation_fission_yields = SubsectionSource::Set(chain);
-        }
-        let composition = iron.iter().map(|&(n, f)| (n.to_string(), f)).collect();
-        let mut m = Material::new(composition, "atom", "g/cm3", Some(7.874)).ok()?;
-        m.set_temperature("294");
-        let paths = iron
-            .iter()
-            .map(|(n, _)| (n.to_string(), at(&format!("{n}.arrow"))));
-        let photons = HashMap::from([("Fe".to_string(), at("Fe.arrow"))]);
-        m.read_nuclear_data(&paths.collect(), Some(&photons)).ok()?;
-        let sphere = |id, radius, boundary| {
-            Arc::new(Surface {
-                surface_id: Some(id),
-                kind: SurfaceKind::Sphere {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    radius,
-                },
-                boundary,
-                name: None,
-            })
-        };
-        let (ball, world) = (
-            sphere(1, 15.0, BoundaryType::Transmission),
-            sphere(2, 100.0, BoundaryType::Vacuum),
+        assert_eq!(
+            step_times(&[step(1.0), step(2.0), step(0.0)]),
+            vec![1.0, 3.0, 3.0]
         );
-        let inside = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&ball)));
-        let outside = Region::new_from_halfspace(HalfspaceType::Above(ball))
-            .intersection(&Region::new_from_halfspace(HalfspaceType::Below(world)));
-        let cells = vec![
-            Cell::new(Some(1), inside, Some("ball".into()), Some(0)),
-            Cell::new(Some(2), outside, Some("space".into()), None),
-        ];
-        let geometry = Geometry::new(cells, vec![Arc::new(m)]).ok()?;
-        let source = ParticleSource::Neutron(Source {
-            space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-            angle: AngularDistribution::Isotropic,
-            energy: SourceEnergyDistribution::Discrete(
-                Discrete::new(vec![1.406e7], vec![1.0]).ok()?,
-            ),
-            strength: 1.0,
-        });
-        let mut model = Model::new(geometry, vec![source], vec![]);
-        model.verbose = crate::model::Verbose::silent();
-        let mut tally = Tally::new();
-        tally.name = Some("ball".into());
-        tally.scores = vec![yamc_tallies::score::Score::Flux(
-            yamc_tallies::score::FluxScore,
-        )];
-        tally.filters = vec![Filter::Cell(yamc_tallies::CellFilter::from_ids(vec![1]))];
-        Some((model, Arc::new(tally)))
-    }
-
-    /// Many small batches give the dose one batch of every history gives:
-    /// the same photons on the same streams, only their statistics merged.
-    #[test]
-    fn batches_give_the_dose_of_one_batch() {
-        let Some((model, tally)) = iron_ball() else {
-            eprintln!("skipping: nuclear-data fixtures missing");
-            return;
-        };
-        let steps = [
-            Step {
-                rate: 1e12,
-                duration: 30.0 * 86_400.0,
-                stage: 0,
-            },
-            Step {
-                rate: 0.0,
-                duration: 86_400.0,
-                stage: 0,
-            },
-        ];
-        let settings = TransportSettings {
-            total_particles: Some(2000),
-            seed: 3,
-            ..Default::default()
-        };
-        let run = |births| {
-            simulate_batched(
-                std::slice::from_ref(&model),
-                &[Stage::default()],
-                &steps,
-                std::slice::from_ref(&tally),
-                &settings,
-                births,
-            )
-            .unwrap()
-        };
-        let (one, many) = (run(usize::MAX), run(200));
-        assert_eq!(one.radionuclides, many.radionuclides);
-        assert!(!one.radionuclides.is_empty());
-        let close = |a: &[Vec<f64>], b: &[Vec<f64>]| {
-            a.iter()
-                .flatten()
-                .zip(b.iter().flatten())
-                .all(|(x, y)| (x - y).abs() <= 1e-9 * x.abs().max(y.abs()))
-        };
-        let (a, b) = (&one.tallies[0], &many.tallies[0]);
-        assert!(a.mean[1][0] > 0.0);
-        assert!(close(&a.mean, &b.mean), "{:?} vs {:?}", a.mean, b.mean);
-        assert!(close(&a.std_dev, &b.std_dev));
-        for (p, rows) in &a.by_nuclide {
-            assert!(close(rows, &b.by_nuclide[p]), "{p}");
-        }
-    }
-
-    #[test]
-    fn replay_stream_is_not_the_capture_stream() {
-        for seed in [0, 1, 2, 12345] {
-            let r = replay_seed(seed);
-            assert_ne!(r, seed);
-            assert_ne!(
-                yamc_rng::history_seed(r, 0),
-                yamc_rng::history_seed(seed, 0)
-            );
-        }
     }
 }

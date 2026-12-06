@@ -206,6 +206,20 @@ fn rotation_matrix(degrees: [f64; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
+/// How a cell of the geometry moves between two configurations.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Motion {
+    /// The cell is in the same place in both: a cell of the geometry
+    /// itself, or of a body placed alike in both.
+    Fixed,
+    /// The cell belongs to a body placed differently: a point of it in the
+    /// first configuration is at `m.apply(point)` in the second, `m` being
+    /// `T_to . T_from^-1`.
+    Rigid(Placement),
+    /// The cell belongs to a body absent from one of the two.
+    Absent,
+}
+
 /// Which part a cell plays in a body. Stored on [`Cell`] so the hot-path
 /// geometry queries branch without any lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

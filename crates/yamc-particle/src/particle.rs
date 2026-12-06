@@ -85,6 +85,10 @@ pub fn urr_from_option(value: Option<f64>) -> f64 {
 /// No forward-importance ledger entry (see [`Particle::importance_entry`]).
 pub const NO_IMPORTANCE_ENTRY: u32 = u32::MAX;
 
+/// Sentinel for [`Particle::decay_class`]: the particle is not a shutdown
+/// dose decay photon (or one of its copies).
+pub const NO_DECAY_CLASS: u32 = u32::MAX;
+
 #[derive(Debug, Clone)]
 pub struct CollisionEvent {
     pub energy_before: f64,
@@ -155,6 +159,12 @@ pub struct Particle {
     /// `yamc::geometry::body`). 0 unless a run sets several configurations.
     /// Secondaries take their parent's (the bank stamps it).
     pub configuration: u16,
+    /// In a shutdown dose run, the class a decay photon scores in: which
+    /// irradiation made its emitter, which configuration it is observed in
+    /// and which radionuclide emits it (see `yamc::shutdown_dose`).
+    /// [`NO_DECAY_CLASS`] otherwise. A copy of the particle keeps it; a new
+    /// particle a reaction makes does not.
+    pub decay_class: u32,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
     pub history: Vec<CollisionEvent>,
@@ -182,6 +192,7 @@ impl Particle {
             replica: None,
             importance_entry: NO_IMPORTANCE_ENTRY,
             configuration: 0,
+            decay_class: NO_DECAY_CLASS,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
         }

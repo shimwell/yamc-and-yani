@@ -243,21 +243,16 @@ class Cooldown:
     A cooling step: no source, the materials just decay for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model the machine cools in, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def duration(self) -> builtins.float:
         r"""
         Cooldown duration in seconds.
         """
-    def __new__(cls, duration: typing.Any, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Cooldown:
+    def __new__(cls, duration: typing.Any, layout: typing.Optional[typing.Any] = None) -> Cooldown:
         r"""
         Create a cooling step.
         
@@ -265,18 +260,15 @@ class Cooldown:
             duration: A number of seconds, or a ``(value, unit)`` tuple such as
                 ``(7, "d")``. Units: s (and ms, us, ns), min, h, d, and a for a
                 year (annum, 365.25 days).
-            model: The yani ``Model`` the machine is in while it cools, for
-                ``yamc.simulate_shutdown_dose``: the decay photons of every
-                earlier irradiation are transported through its geometry. It
-                needs no source. Cells absent from it have been removed and no
-                longer emit; a cell of the same name is the same component. A
-                later step without a ``model`` stays in this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position (where they were built in the model they were
-                irradiated in, unless that step moved them too), as
-                ``{cell or cell name: (dx, dy, dz)}`` in cm or a 4x4 rigid
-                transformation matrix. The activation moves with the cell;
-                ``model`` must already hold the cell at its moved position.
+            layout: Where the bodies of the model (``yamc.Body``) sit while it
+                cools, for ``yamc.simulate_shutdown_dose``, as ``{body or body
+                name: move}``. A move is a translation ``(dx, dy, dz)`` in cm
+                or a 4x4 rigid transformation matrix, applied to the body where
+                it was built, or ``None`` for a body taken out. A body not
+                listed is where it was built. Its activation moves with it, and
+                a body taken out no longer emits (what it made still decays,
+                should it come back). ``None`` keeps the previous step's
+                layout; ``{}`` puts every body back where it was built.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -2801,14 +2793,9 @@ class Pulse:
     for `duration`.
     """
     @property
-    def model(self) -> typing.Optional[typing.Any]:
+    def layout(self) -> typing.Optional[builtins.dict[builtins.str, typing.Optional[builtins.list[builtins.list[builtins.float]]]]]:
         r"""
-        The Model this pulse irradiates, or ``None``.
-        """
-    @property
-    def moves(self) -> builtins.dict[builtins.str, builtins.list[builtins.list[builtins.float]]]:
-        r"""
-        The moved cells, ``{name: 4x4 matrix}``.
+        The layout given, ``{body name: 4x4 matrix or None}``, or ``None``.
         """
     @property
     def source(self) -> typing.Optional[typing.Any]:
@@ -2835,7 +2822,7 @@ class Pulse:
         r"""
         Pulse duration in seconds.
         """
-    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, model: typing.Optional[typing.Any] = None, moves: typing.Optional[typing.Any] = None) -> Pulse:
+    def __new__(cls, rate: builtins.float, duration: typing.Any, source: typing.Optional[typing.Any] = None, flux_std_dev: typing.Optional[typing.Sequence[builtins.float]] = None, flux_covariance: typing.Optional[typing.Sequence[typing.Sequence[builtins.float]]] = None, layout: typing.Optional[typing.Any] = None) -> Pulse:
         r"""
         Create an irradiation pulse.
         
@@ -2875,15 +2862,10 @@ class Pulse:
                 the other. It must be symmetric and positive semi-definite, and
                 is checked. Each replica's flux perturbation is drawn through
                 its factor, so correlated bins move together.
-            model: The yani ``Model`` this pulse irradiates, for
-                ``yamc.simulate_shutdown_dose``: its geometry, materials and
-                neutron source are the machine during this pulse. Give it
-                instead of ``source``. A later step without a ``model`` stays in
-                this one.
-            moves: Cells of ``model`` that sit away from their reference
-                position, as ``{cell or cell name: (dx, dy, dz)}`` in cm or a
-                4x4 rigid transformation matrix. Only with ``model``; see
-                ``Cooldown`` for how moves work.
+            layout: Where the bodies of the model sit during this pulse, for
+                ``yamc.simulate_shutdown_dose``; see ``Cooldown``. ``None``
+                keeps the previous step's layout (the bodies where they were
+                built, for the first step).
         """
     def __repr__(self) -> builtins.str: ...
 

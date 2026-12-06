@@ -525,6 +525,66 @@ impl Geometry {
         !self.bodies.is_empty()
     }
 
+    /// How cell `cell_index` moves when the geometry goes from configuration
+    /// `from` to configuration `to` (see [`Motion`](crate::geometry::body::Motion)).
+    pub fn motion(
+        &self,
+        cell_index: usize,
+        from: usize,
+        to: usize,
+    ) -> crate::geometry::body::Motion {
+        use crate::geometry::body::{BodyRole, Motion};
+        let Some(BodyRole::Member { body, .. }) = self.cells[cell_index].body_role else {
+            return Motion::Fixed;
+        };
+        let body = &self.bodies[body as usize];
+        match (body.placement(from), body.placement(to)) {
+            (Some(a), Some(b)) if a == b => Motion::Fixed,
+            (Some(a), Some(b)) => Motion::Rigid(b.after(&a.inverse())),
+            _ => Motion::Absent,
+        }
+    }
+
+    /// A box holding every point of cell `cell_index` in configuration
+    /// `config`, `None` when the cell is not there (its body is taken out).
+    /// A body's cell gets its own bounds, placed, rather than its host's.
+    pub fn cell_bounds_in(
+        &self,
+        cell_index: usize,
+        config: usize,
+    ) -> Option<crate::geo::BoundingBox> {
+        use crate::geometry::body::{BodyContent, BodyRole};
+        let cell = &self.cells[cell_index];
+        let region = cell.region.bounding_box();
+        let Some(BodyRole::Member { body, local }) = cell.body_role else {
+            return Some(region);
+        };
+        let body = &self.bodies[body as usize];
+        let placement = body.placement(config)?;
+        let local_box = match &body.content {
+            BodyContent::Csg(u) => u.cells[local as usize]
+                .region
+                .bounding_box()
+                .intersection(body.local_bounds()),
+            #[cfg(feature = "mesh")]
+            BodyContent::Mesh(_) => body.local_bounds().clone(),
+        };
+        let mut placed = crate::geo::BoundingBox::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for corner in 0..8 {
+            let c = std::array::from_fn(|k| {
+                if corner >> k & 1 == 0 {
+                    local_box.lower_left[k]
+                } else {
+                    local_box.upper_right[k]
+                }
+            });
+            let p = placement.apply(c);
+            placed.expand_to_include(&crate::geo::BoundingBox::new(p, p));
+        }
+        // The proxy cell's region is the host's, which clips the body.
+        Some(placed.intersection(&region))
+    }
+
     /// Refine a spatially-located cell through its bodies: when
     /// `cell_index` hosts bodies, a point inside a body present in
     /// configuration `config` maps to the member cell holding it; anywhere
