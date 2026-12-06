@@ -1515,10 +1515,10 @@ impl TransmutationTallies {
                         point.clipped * track_length,
                     );
                 }
-                if point.extrapolated && produced > 0.0 {
+                if point.held_share > 0.0 && produced > 0.0 {
                     atomic_add_f64(
                         &mat_data.diagnostic_batch[list.slot + 1],
-                        produced * track_length,
+                        point.held_share * produced * track_length,
                     );
                 }
             }

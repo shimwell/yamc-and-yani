@@ -25,7 +25,13 @@
 //! share list's listed values are all zero under a live total (below every
 //! threshold of the list, or past a list that ends in zeros) the nearest
 //! defined split is held. Either is an extrapolation of the evaluation, and
-//! the rate it carries is reported.
+//! the rate it carries is reported: all of the reaction's where the whole
+//! split is held, and where each curve stands for itself in a sum (a complete
+//! list, the particles a reaction emits) the held curves' part of it. A
+//! residual of MT=5 whose yield is tabulated from 1e-13 some MeV above the
+//! reaction's threshold (JEFF-4.0's proton evaluations of the light and
+//! structural nuclides do this) is held at 1e-13 below it, and that is what
+//! is reported, not the reaction.
 //!
 //! Where the rule meets a value it cannot represent (absolute partials above
 //! the transport total, isomer yields summing above one, a negative partial)
@@ -184,6 +190,15 @@ pub(crate) struct Point {
     pub(crate) clipped: f64,
     /// Whether any value at this energy was held beyond its tabulated range.
     pub(crate) extrapolated: bool,
+    /// The share of this point's production that rests on such a value: one
+    /// where the whole split does (an absolute list past its last point, a
+    /// split held from a node, an isomers-only list whose ground state takes
+    /// what the held fraction leaves), and where each curve stands for itself
+    /// in a sum (a complete list, the particles a reaction emits) the held
+    /// curves' part of that sum. A residual whose yield is tabulated from
+    /// 1e-13 a few MeV above the reaction's threshold is held below it at
+    /// 1e-13, which is an extrapolation of nothing.
+    pub(crate) held_share: f64,
     /// Whether a share list's split here is the one held from a node, whose
     /// two factors need not meet a neighbour's.
     pub(crate) held: bool,
@@ -566,6 +581,7 @@ impl Bound<'_, '_> {
                     curve_interp(&c.energy, &c.values, e)
                 } else {
                     point.extrapolated = true;
+                    point.held_share = 1.0;
                     match self.tail.get(k).copied().flatten() {
                         Some(share) => share * t,
                         None => c.values[c.values.len() - 1],
@@ -596,18 +612,23 @@ impl Bound<'_, '_> {
         // What is held only matters where there is a total to share out.
         let live = t > 0.0;
         let (mut sum, mut negative, mut over) = (0.0, 0.0, 0.0);
+        // The counted values that are held, to say what share of the sum
+        // rests on them.
+        let mut held_sum = 0.0;
         for (k, c) in rule.curves.iter().enumerate() {
+            let mut held = false;
             let mut v = if rule.yields && e < c.energy[0] {
                 // A yield starting at zero starts at its threshold, and
                 // holding the zero below it says nothing the tape does not.
-                point.extrapolated |= live && c.values[0] != 0.0;
+                held = live && c.values[0] != 0.0;
                 c.values[0]
             } else {
                 curve_interp(&c.energy, &c.values, e)
             };
             if e > c.energy[c.energy.len() - 1] {
-                point.extrapolated |= live;
+                held = live;
             }
+            point.extrapolated |= held;
             let counted = rule.produces[k] || rule.denominator == Denominator::ListedSum;
             if v < 0.0 {
                 if counted {
@@ -627,7 +648,20 @@ impl Bound<'_, '_> {
             out[k] = v;
             if counted {
                 sum += v;
+                if held {
+                    held_sum += v;
+                }
             }
+        }
+        if point.extrapolated {
+            // An isomers-only list's ground state is what its fractions
+            // leave, so all of the reaction rests on a held one.
+            let alone = rule.denominator == Denominator::ListedSum || rule.emits;
+            point.held_share = if alone && sum > 0.0 {
+                held_sum / sum
+            } else {
+                1.0
+            };
         }
         // A negative value is impossible and is taken as zero, and a value
         // above its bound as the bound. What either would have moved is its
@@ -657,6 +691,9 @@ impl Bound<'_, '_> {
                     // evaluation; below a common threshold it is only what
                     // the walk needs to integrate up to the next node.
                     point.extrapolated |= live;
+                    if live {
+                        point.held_share = 1.0;
+                    }
                     point.held = true;
                     let (held, node) = self.held_split(e, out);
                     point.factor = if rule.yields {
@@ -1074,7 +1111,18 @@ fn removal_without_anything(rates: &yani::ReactionRates, parent: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Warn when too much of the material's neutron removal rests on
+/// The particle these rates are of, for a message: the projectile of the
+/// first reaction that names one, a neutron when none does.
+fn projectile_of_rates(rates: &yani::ReactionRates) -> endf::Projectile {
+    let mut kinds: Vec<&String> = rates.values().flat_map(|kinds| kinds.keys()).collect();
+    kinds.sort();
+    kinds
+        .into_iter()
+        .find_map(|kind| endf::Projectile::of_reaction(kind))
+        .unwrap_or(endf::NEUTRON)
+}
+
+/// Warn when too much of the material's removal by the projectile rests on
 /// MT=5 residuals the chain does not model.
 ///
 /// What is weighed is the material's own composition, `densities` (atoms per
@@ -1148,15 +1196,17 @@ pub(crate) fn unmodelled_mt5_warning(
             )
         })
         .collect();
+    let projectile = projectile_of_rates(rates);
+    let (particle, symbol) = (projectile.name(), projectile.symbol);
     Some(format!(
         "yani: warning: continuing with an incomplete inventory. {:.3}% of this \
-         material's neutron removal rate is MT=5 (n,anything) whose residual nuclei \
+         material's {particle} removal rate is MT=5 ({symbol},anything) whose residual nuclei \
          the chain does not model, above the {:.1}% MT=5 warning threshold: {}. \
          Parent removal and listed light-particle production are retained, but missing \
          residual nuclei are not produced. This fraction does not bound the error in \
          activity or decay heat. No residual products are invented and no libraries \
          are substituted. Re-converting a source evaluation with no residual products cannot \
-         recover them. Use compatible neutron cross-section and reaction data whose \
+         recover them. Use compatible {particle} cross-section and reaction data whose \
          evaluations model MT=5 residual production. Changing only the reaction data \
          changes the residual-production model rather than repairing the original \
          evaluation; retain all library provenance and inspect the branching report.",
@@ -1166,8 +1216,8 @@ pub(crate) fn unmodelled_mt5_warning(
     ))
 }
 
-/// Refuse a run where too much of the material's neutron removal rests on
-/// production a branching list clipped as impossible or held beyond the
+/// Refuse a run where too much of the material's removal by the projectile
+/// rests on production a branching list clipped as impossible or held beyond the
 /// evaluation's range.
 ///
 /// Weighed by the material, as [`unmodelled_mt5_warning`] is and for the same
@@ -1260,9 +1310,10 @@ pub(crate) fn refuse_clipped_or_held(
         }
     }
     named.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let particle = projectile_of_rates(rates).name();
     Err(format!(
         "the branching cannot be applied to this spectrum without resting more than {:.1}% of \
-         the material's neutron removal rate on values the evaluation does not give \
+         the material's {particle} removal rate on values the evaluation does not give \
          ({:.3}% clipped, {:.3}% held): {}. Nothing is clipped or extrapolated silently: use an \
          evaluation that covers this spectrum consistently with the cross-section library, or \
          leave the branching overlay out for these nuclides.",
@@ -1384,6 +1435,43 @@ mod tests {
         assert!(!p.extrapolated);
         let (_, p) = point(&curves, "(n,gamma)", 1.0e-6, 3.0);
         assert!(p.extrapolated);
+    }
+
+    /// What rests on a held value is that value's part of a complete list's
+    /// sum: a residual tabulated from next to nothing above the reaction's
+    /// threshold is held at next to nothing below it, and the rest of the
+    /// list is as the evaluation gives it.
+    #[test]
+    fn a_held_value_carries_its_share_of_a_complete_list() {
+        let late = |first: f64| {
+            [
+                curve("X", BranchQuantity::Yield, &[1.0, 10.0], &[1.0, 1.0], true),
+                curve(
+                    "Y",
+                    BranchQuantity::Yield,
+                    &[4.0, 10.0],
+                    &[first, 0.5],
+                    true,
+                ),
+            ]
+        };
+        let (out, p) = point(&late(1.0e-13), "(n,gamma)", 2.0, 3.0);
+        assert!(p.extrapolated);
+        assert!(
+            p.held_share > 0.0 && p.held_share < 2.0e-13,
+            "{}",
+            p.held_share
+        );
+        assert!((out[0] - 1.0).abs() < 1.0e-12);
+        // A held value that is a quarter of the sum carries a quarter.
+        let (_, p) = point(&late(1.0 / 3.0), "(n,gamma)", 2.0, 3.0);
+        assert!((p.held_share - 0.25).abs() < 1.0e-15, "{}", p.held_share);
+        // Inside every curve's range nothing is held.
+        let (_, p) = point(&late(1.0 / 3.0), "(n,gamma)", 5.0, 3.0);
+        assert!(!p.extrapolated && p.held_share == 0.0);
+        // Past the last point of both, all of it is.
+        let (_, p) = point(&late(1.0 / 3.0), "(n,gamma)", 11.0, 3.0);
+        assert_eq!(p.held_share, 1.0);
     }
 
     /// A complete list's split is held from the nearest node where its
