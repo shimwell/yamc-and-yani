@@ -18,12 +18,7 @@ const EVALUATION: &[u8] = include_bytes!("../../endf/fixtures/synthetic-law2-pho
 
 #[test]
 fn a_law_2_capture_photon_carries_its_energy() {
-    if std::process::Command::new("njoy")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP: no njoy on PATH; this test checked nothing");
+    if !yamc_test_cache::njoy_on_path() {
         return;
     }
     let tmp = tempfile::tempdir().expect("tempdir");

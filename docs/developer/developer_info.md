@@ -71,6 +71,18 @@ under [Node.js](https://nodejs.org), so they need `node` on PATH. Without it
 they fail rather than skip, since a skip would pass having checked nothing; the
 GitHub-hosted runners CI uses ship Node.
 
+The converter's NJOY tests (in `crates/yamc-convert/tests` and `crates/endf`)
+run the real NJOY, so they need `njoy` on PATH. The NJOY2016 wheel puts it
+there:
+
+```bash
+python -m pip install --extra-index-url https://shimwell.github.io/wheels njoy2016
+```
+
+Without it they skip, loudly. `YAMC_REQUIRE_NJOY=1`, which CI sets after
+installing the wheel, turns that skip into a failure. The evaluations they
+convert are committed in `crates/yamc-convert/tests/fixtures`.
+
 ### GPU tests - run single-threaded
 
 The GPU path shares a **process-global cubecl client/device** (a cached
