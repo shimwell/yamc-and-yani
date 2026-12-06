@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn acer_tables_with_zero_probability_are_refused() {
         let dist = &acer_photon().distribution[0];
-        let err = crate::distributions::check_photon_cdf(102, dist).unwrap_err();
+        let err = crate::distributions::check_cdfs(102, "photon", dist).unwrap_err();
         assert!(err.to_string().contains("CDF ending at 0"), "{err}");
     }
 }
