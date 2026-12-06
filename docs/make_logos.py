@@ -122,7 +122,9 @@ def logo(kind):
     body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, top)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
     ax = xs[1] + LETTERS["A"][0] / 2                   # middle of the A, on its crossbar
-    return svg(w, top + CAP + pad, body + motif(kind, ax, top + 128, w - 30, 22))
+    # yamc's neutron track ends above the middle of the C; yani's gamma runs on past the I
+    ex = xs[-1] + LETTERS["C"][0] / 2 if kind == "yamc" else w - 30
+    return svg(w, top + CAP + pad, body + motif(kind, ax, top + 128, ex, 22))
 
 
 def favicon(kind):
