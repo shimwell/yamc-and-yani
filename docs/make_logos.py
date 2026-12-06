@@ -167,27 +167,32 @@ def logo(kind):
     return svg(w, top + 2 * RZ + pad, body + motif(kind, mid(0), mid(-1), top))
 
 
-def favicon(kind, bold=24, row=28, gap=4, top=4):
-    """Square icon: the word in two rows, YA in blue over MC / NI in red, each lower letter
-    centred under the upper one (M or N under Y, C or I under A). Y and A are spaced as in
-    the logo, or wider if the lower row needs it to keep its letters apart.
+def favicon(kind, bold=24, row=28, gap=4, top=4, columns=False):
+    """Square icon: the word in two rows, YA in blue over MC / NI in red. Each row is spaced
+    by the logo's kerning and centred; columns=True instead centres each lower letter under
+    the upper one (M or N under Y, C or I under A), spacing Y and A wider where needed.
 
     Drawn for a 16 px tab: the letters are bolder than the logo's (bold, letter units), and
     each row is `row` units tall with its edges on whole pixels at 16 px (every 4 units)."""
     (y_, a_), (b1, b2) = kind.upper()[:2], kind.upper()[2:]
     wd = lambda ch: LETTERS[ch][0] + bold              # width as drawn, outline included
-    space = 12                                         # least letter spacing, letter units
-    d = max(advance(y_, a_) + bold,                    # A's offset from Y
-            (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + space)
-    c1, c2 = wd(y_) / 2, d + wd(a_) / 2                # centres of the two columns
-    left, right = min(0, c1 - wd(b1) / 2), max(d + wd(a_), c2 + wd(b2) / 2)
+    d = advance(y_, a_) + bold                         # A's offset from Y
+    if columns:
+        d = max(d, (wd(y_) + wd(b1) + wd(b2) - wd(a_)) / 2 + 12)
+        c1, c2 = wd(y_) / 2, d + wd(a_) / 2            # centres of the two columns
+        x1, x2 = c1 - wd(b1) / 2, c2 - wd(b2) / 2
+    else:
+        e = advance(b1, b2) + bold                     # second lower letter's offset from the first
+        x1 = (d + wd(a_) - e - wd(b2)) / 2             # lower row centred under the upper one
+        x2 = x1 + e
+    left, right = min(0, x1), max(d + wd(a_), x2 + wd(b2))
     s = min(row / (CAP + bold), 63 / (right - left))
     x0 = (64 - (right - left) * s) / 2 - left * s
     def place(ch, x, y, col):                          # (x, y): top-left of the outlined letter
         return letters(ch, [col], x0 + (x + bold / 2) * s, y + bold / 2 * s, s, bold)[0]
     y2 = top + row + gap
     return svg(64, 64, place(y_, 0, top, NEUTRON) + place(a_, d, top, NEUTRON)
-               + place(b1, c1 - wd(b1) / 2, y2, PROTON) + place(b2, c2 - wd(b2) / 2, y2, PROTON))
+               + place(b1, x1, y2, PROTON) + place(b2, x2, y2, PROTON))
 
 
 def dark(text):
