@@ -5917,12 +5917,16 @@ impl Model {
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
         if is_root && self.verbose.summary {
+            // A shutdown dose run's statistics are folded per step and handed
+            // back in its DoseResult; its tallies' own accumulators stay empty,
+            // so their per-tally lines would read zero.
             self.print_run_summary(
                 elapsed_secs,
                 data_load_secs,
                 transport_secs,
                 total_particles,
                 particles_per_second,
+                dose_plan.is_none(),
             );
         }
         if is_root && windowed {
@@ -6016,6 +6020,7 @@ impl Model {
         transport_secs: f64,
         total_particles: usize,
         particles_per_second: u64,
+        tally_statistics: bool,
     ) {
         // Format numbers with thousand separators
         let format_with_commas = |n: u64| -> String {
@@ -6049,7 +6054,7 @@ impl Model {
         // against the converged state at end-of-run. Mesh / multi-bin
         // tallies also get min/median/max across nonzero per-bin FOMs so
         // the aggregate doesn't hide bin-level spread on dense meshes.
-        if !self.tallies.is_empty() {
+        if tally_statistics && !self.tallies.is_empty() {
             println!("Tally statistics:");
             for tally in &self.tallies {
                 let name = tally.name.as_deref().unwrap_or("(unnamed)");
