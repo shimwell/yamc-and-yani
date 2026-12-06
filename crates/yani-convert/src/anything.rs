@@ -56,6 +56,12 @@
 //!   same null-target row.
 //! * `unnamed_products`: a product that names no nuclide (a ZAP or LIP the
 //!   format does not allow), left out.
+//! * `unordered_products`: a product whose multiplicity is tabulated at
+//!   energies that go down somewhere, which the format does not allow and
+//!   which is no function of energy to fold. JENDL-5's proton evaluation of
+//!   O18 gives its He4 at 918600 eV and then at 915900 eV. The product is
+//!   left out, with the pair of energies named; putting the points in order
+//!   or moving one would be a guess at what the evaluator meant.
 //! * `mf10_mt5`: MF=9 or MF=10 MT=5 radionuclide production, which is not
 //!   read. Where both are given (ENDF/B-VIII.1's Cr and W isotopes, Pt190,
 //!   Pt192, Al27, Si29 and U235) MF=10 repeats MF=6's yield times MT=5 for the
@@ -409,6 +415,7 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
     let mut residuals_not_one = Vec::new();
     let mut no_product_data = Vec::new();
     let mut unnamed = Vec::new();
+    let mut unordered = Vec::new();
     let mut radionuclide = Vec::new();
     let mut zero_curves = 0usize;
 
@@ -439,6 +446,27 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
             );
             continue;
         };
+
+        // A multiplicity tabulated at energies that go down is no function
+        // to read, here or in the solver, so the product is left out.
+        let mut ordered: Vec<Product> = Vec::with_capacity(products.len());
+        for p in products {
+            match p
+                .energy
+                .windows(2)
+                .find(|w| w[0].is_nan() || w[1].is_nan() || w[0] > w[1])
+            {
+                Some(w) => unordered.push(serde_json::json!({
+                    "nuclide": parent,
+                    "zap": p.zap,
+                    "lip": p.lip,
+                    "energy_eV": w[0],
+                    "followed_by_eV": w[1],
+                })),
+                None => ordered.push(p.clone()),
+            }
+        }
+        let products = &ordered;
 
         let balance = conservation(evaluation, products);
         let worst = |key: &str| balance[key].as_f64().unwrap_or(0.0).abs();
@@ -604,6 +632,10 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
     );
     record.insert("unnamed_products".to_string(), serde_json::json!(unnamed));
     record.insert(
+        "unordered_products".to_string(),
+        serde_json::json!(unordered),
+    );
+    record.insert(
         "zero_multiplicities_left_out".to_string(),
         serde_json::json!(zero_curves),
     );
@@ -626,6 +658,70 @@ mod tests {
             curve_at(&[1.0, 2.0, 2.0, 3.0], &[0.0, 1.0, 5.0, 5.0], 2.0),
             5.0
         );
+    }
+
+    /// One evaluation of Fe56 plus a proton: MT=5 open from 1 to 10 MeV, a
+    /// residual Co56 per reaction with a neutron, and `extra` beside them.
+    fn iron(extra: Product) -> BTreeMap<String, Evaluation> {
+        let flat = |zap| Product {
+            zap,
+            lip: 0,
+            energy: vec![1.0e6, 1.0e7],
+            multiplicity: vec![1.0, 1.0],
+        };
+        let evaluation = Evaluation {
+            parent: "Fe56".to_string(),
+            z: 26,
+            a: 56,
+            projectile: endf::PROTON,
+            q_value: -5.0e6,
+            sigma: Tabulated1D::new(vec![1.0e6, 2.0e6, 1.0e7], vec![0.0, 1.0, 1.0]),
+            products: Some(vec![flat(1), flat(27056), extra]),
+            radionuclide_states: Vec::new(),
+        };
+        BTreeMap::from([("Fe56".to_string(), evaluation)])
+    }
+
+    #[test]
+    fn a_product_tabulated_at_energies_that_go_down_is_left_out_and_named() {
+        // JENDL-5's p+O18 gives its He4 like this: a point below the one
+        // before it, which no fold can read.
+        let alpha = |energy: Vec<f64>| Product {
+            zap: 2004,
+            lip: 0,
+            multiplicity: vec![0.1; energy.len()],
+            energy,
+        };
+        let parents = BTreeSet::from(["Fe56".to_string()]);
+        let targets = |named: &Named| -> Vec<Option<String>> {
+            named.rows["Fe56"]
+                .rows
+                .iter()
+                .map(|r| r.target.clone())
+                .collect()
+        };
+
+        let named = name_all(&iron(alpha(vec![1.0e6, 9.186e6, 9.159e6, 1.0e7])), &parents);
+        assert_eq!(targets(&named), vec![Some("Co56".to_string())]);
+        assert_eq!(
+            named.record["unordered_products"],
+            serde_json::json!([{
+                "nuclide": "Fe56", "zap": 2004, "lip": 0,
+                "energy_eV": 9.186e6, "followed_by_eV": 9.159e6,
+            }])
+        );
+        // Every curve written is one the chain reader takes.
+        for row in &named.rows["Fe56"].rows {
+            assert!(row.energy.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
+        }
+
+        // A repeated energy is a jump, which the format allows.
+        let named = name_all(&iron(alpha(vec![1.0e6, 9.186e6, 9.186e6, 1.0e7])), &parents);
+        assert_eq!(
+            targets(&named),
+            vec![Some("Co56".to_string()), Some("He4".to_string())]
+        );
+        assert_eq!(named.record["unordered_products"], serde_json::json!([]));
     }
 
     #[test]
