@@ -71,7 +71,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use endf::function::Tabulated1D;
 use endf::Material;
 
-use crate::branching::{linearize, merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
+use crate::branching::{merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
 
 pub use endf::chain::ANYTHING;
 
@@ -195,7 +195,7 @@ pub fn read(material: &Material) -> Option<Evaluation> {
             // nothing a nucleus count can see.
             .filter(|p| p.zap > 0)
             .map(|p| {
-                let (energy, multiplicity) = linearize(&p.yield_, DEFAULT_LINEARIZE_TOL);
+                let (energy, multiplicity) = p.yield_.linearized(DEFAULT_LINEARIZE_TOL);
                 Product {
                     zap: p.zap,
                     lip: p.lip,
