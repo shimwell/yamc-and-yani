@@ -185,14 +185,30 @@ letting it fly on in the wrong volume:
 
 A sound mesh takes neither path, so these checks cost it nothing.
 
-### Mesh inside CSG
+### Bodies inside a host cell
 
-A mesh can fill a CSG cell, with a translation and rotation. Its volumes
-become cells inside the host, and the host's material fills the space between
-them. The next boundary is the nearer of the CSG exit and the mesh crossing.
-The mesh crossing wins only if it is at least $10^{-8}$ cm nearer, so a mesh
-face lying on the host surface does not trap the particle. A mesh that sticks
-out of its host is refused unless clipping is explicitly allowed.
+A body, CSG cells or a mesh in a frame of its own, is placed in a host cell
+by a rigid motion (a rotation, then a translation). Its cells become cells of
+the geometry, and the host's material fills the space around them. A point
+is first located among the ordinary cells; if it falls in a host, each body
+there maps it into its own frame and claims it if one of its cells holds it.
+
+From the host, the next boundary is the nearer of the host's exit and the
+entry into each body whose bounding box the flight reaches: for a CSG body,
+the nearest crossing of any of its surfaces from where the flight enters the
+box (the particle is then located again), for a mesh body the next facet hit.
+From a body's cell it is the nearer of the host's exit and the cell's own
+exit in the body's frame. A body crossing wins only if it is at least
+$10^{-8}$ cm nearer, so a body face lying on the host surface does not trap
+the particle, and a body that sticks out of its host is clipped by the host's
+surfaces. Construction refuses a body that sticks out, unless clipping is
+explicitly allowed, and two bodies of one host that overlap.
+
+A geometry can hold several configurations, each giving every body a
+placement or leaving it out. Every particle carries the index of its
+configuration, and the queries above use that configuration's placements:
+the cells, the bodies' structure and the materials are shared, so a
+configuration costs a few transforms.
 
 ### Boundaries and lost particles
 
@@ -240,7 +256,7 @@ $(\Sigma_\text{maj} - \Sigma_t)\,\bar{\ell}$, exceeds 1, where $\bar{\ell} = 4V/
 is the mean chord of its bounding box. Thin, dense cells in a mostly light
 model are then tracked by surfaces, and everything else by Woodcock.
 
-Woodcock and hybrid tracking are CPU only and do not support mesh fills.
+Woodcock and hybrid tracking are CPU only and do not support bodies.
 
 ## Neutron collisions
 

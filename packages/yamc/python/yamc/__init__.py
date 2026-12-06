@@ -34,6 +34,7 @@ from yamc._core import data, materials, parallel, shapes, sources  # noqa: F401
 # honor that convention yet, so the API docs additionally mark these public
 # via docs/griffe_ext.py:PublicApi.
 from yamc._core import (  # noqa: F811
+    Body as Body,
     Cell as Cell,
     DataUncertainty as DataUncertainty,
     Geometry as Geometry,

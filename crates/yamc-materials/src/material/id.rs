@@ -12,7 +12,7 @@
 //! An id is a label, and two materials can still share one: an explicit id
 //! set later can repeat an automatic one, and a copy keeps the id of the
 //! material it copies. A Python geometry refuses two different `Material`
-//! objects with one id wherever they meet, in its cells or their mesh fills,
+//! objects with one id wherever they meet, in its cells or their bodies,
 //! and a material filter refuses one id twice. No computed result goes by an
 //! id's value, since an automatic id depends on what else the process built:
 //! the model fingerprint, `combine_results` and the statistical uncertainty

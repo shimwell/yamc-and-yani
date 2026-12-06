@@ -41,6 +41,7 @@ impl PyParticle {
                 birth_mt: 0,
                 replica: None,
                 importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
+                configuration: 0,
                 #[cfg(feature = "debug_history")]
                 history: Vec::new(),
             },

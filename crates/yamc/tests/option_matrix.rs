@@ -449,7 +449,7 @@ mod gpu_guards {
     #[cfg(feature = "mesh")]
     #[test]
     fn gpu_rejects_mesh_filled_cells() {
-        use yamc::geometry::fill::CellFillSpec;
+        use yamc::geometry::body::{BodyGeometry, BodySpec};
         use yamc::geometry::mesh::MeshGeometry;
         let li6 = li6_fe56_material();
         let materials: HashMap<String, Arc<Material>> = HashMap::from([
@@ -478,12 +478,13 @@ mod gpu_guards {
             Some("host".to_string()),
             Some(0),
         );
-        let geometry = Geometry::new_with_fills(
+        let geometry = Geometry::new_with_bodies(
             vec![host],
             vec![li6],
-            vec![CellFillSpec {
+            vec![BodySpec {
                 host_cell_index: 0,
-                mesh_geometry: mesh,
+                name: None,
+                geometry: BodyGeometry::Mesh(mesh),
                 translation: [0.0; 3],
                 rotation_degrees: [0.0; 3],
                 allow_clipping: false,
@@ -495,8 +496,8 @@ mod gpu_guards {
         m.verbose = Verbose::silent();
         let s = err_string(&mut m);
         assert!(
-            s.contains("mesh-filled"),
-            "hybrid model must hit the mesh-fill guard, got: {s}"
+            s.contains("does not support bodies"),
+            "hybrid model must hit the bodies guard, got: {s}"
         );
     }
 

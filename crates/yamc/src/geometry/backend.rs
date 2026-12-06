@@ -181,74 +181,95 @@ impl GeometryKind {
     /// Segment-occlusion check for spatial tracking verification: is a
     /// foreign surface strictly inside the current cell along the accepted
     /// crossing segment? Verification targets adjacency-tracked crossings,
-    /// so it covers the mesh backend and the mesh fills of a CSG geometry;
+    /// so it covers the mesh backend and the mesh bodies of a CSG geometry;
     /// ordinary CSG cells (which re-locate spatially) always return false.
+    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
     pub(crate) fn crossing_blocked(
         &self,
         cell_index: usize,
         origin: [f64; 3],
         direction: [f64; 3],
         t_max: f64,
+        config: usize,
     ) -> bool {
         match self {
-            GeometryKind::Csg(g) => g.crossing_blocked(cell_index, origin, direction, t_max),
+            GeometryKind::Csg(g) => {
+                g.crossing_blocked(cell_index, origin, direction, t_max, config)
+            }
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(g) => g.crossing_blocked(cell_index, origin, direction, t_max),
         }
     }
 
-    /// True when any cell is filled by a mesh body. The GPU
-    /// kernel and Woodcock/hybrid delta tracking cannot see mesh fills
-    /// and reject such models up front.
-    pub fn has_mesh_fills(&self) -> bool {
+    /// True when any cell hosts a body. The GPU kernel and Woodcock/hybrid
+    /// delta tracking cannot see bodies and reject such models up front.
+    pub fn has_bodies(&self) -> bool {
         match self {
-            GeometryKind::Csg(g) => g.has_mesh_fills(),
+            GeometryKind::Csg(g) => g.has_bodies(),
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(_) => false,
         }
     }
 
-    /// Refine a spatially-located cell through any mesh fill: a point in
-    /// a fill host's region resolves to the embedded mesh-volume cell it
-    /// falls in (or stays with the host, the complement). No-op for the
-    /// mesh backend and for ordinary CSG cells.
-    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
-    #[inline]
-    pub(crate) fn resolve_fill_at(&self, cell_index: usize, point: (f64, f64, f64)) -> usize {
+    /// Number of configurations (see
+    /// [`Geometry::set_configurations`](crate::geometry::Geometry::set_configurations));
+    /// 1 for the mesh backend.
+    pub fn n_configurations(&self) -> usize {
         match self {
+            GeometryKind::Csg(g) => g.n_configurations(),
             #[cfg(feature = "mesh")]
-            GeometryKind::Csg(g) => g.resolve_fill_at(cell_index, point),
-            #[cfg(not(feature = "mesh"))]
-            GeometryKind::Csg(_) => cell_index,
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(_) => cell_index,
+            GeometryKind::Mesh(_) => 1,
         }
     }
 
+    /// The cell containing `point` in configuration 0.
     pub fn find_cell_index(&self, point: (f64, f64, f64)) -> Option<usize> {
+        self.find_cell_index_in(point, 0)
+    }
+
+    /// The cell containing `point` in configuration `config`: a host cell
+    /// resolves to the member of a body present there that holds the point.
+    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
+    pub fn find_cell_index_in(&self, point: (f64, f64, f64), config: usize) -> Option<usize> {
         match self {
-            GeometryKind::Csg(g) => g.find_cell_index(point),
+            GeometryKind::Csg(g) => g.find_cell_index_in(point, config),
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(g) => g.find_cell_index(point),
         }
     }
 
-    /// The cell containing `point`, searched from `hint` (the cell the
-    /// particle was last in), or `None` outside the geometry.
+    /// The cell containing `point` in configuration `config`, searched from
+    /// `hint` (the cell the particle was last in), or `None` outside the
+    /// geometry.
     ///
-    /// CSG asks the cells `hint` has learned as neighbours first, then every
-    /// cell. A mesh asks `hint`'s volume first, then every volume, by point
-    /// containment: its cells carry placeholder CSG regions that contain
-    /// every point, so a neighbour-list search over them would put every
-    /// point in the first cell.
+    /// CSG first asks the host when `hint` takes part in a body (a particle
+    /// crossing a body surface stays in the host region), then the cells
+    /// `hint` has learned as neighbours, then every cell, and resolves a host
+    /// to the member of a body holding the point. A mesh asks `hint`'s
+    /// volume first, then every volume, by point containment: its cells
+    /// carry placeholder CSG regions that contain every point, so a
+    /// neighbour-list search over them would put every point in the first
+    /// cell.
+    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
     pub(crate) fn locate_cell(
         &self,
         neighbor_lists: &mut crate::geometry::neighbor_lists::NeighborLists,
         point: (f64, f64, f64),
         hint: usize,
+        config: usize,
     ) -> Option<usize> {
         match self {
-            GeometryKind::Csg(g) => neighbor_lists.find_cell(&g.cells, point, hint),
+            GeometryKind::Csg(g) => {
+                if !g.bodies.is_empty()
+                    && let Some(host) = g.body_host_of(hint)
+                    && g.cells[host].contains(point)
+                {
+                    return Some(g.resolve_bodies_at(host, point, config));
+                }
+                neighbor_lists
+                    .find_cell(&g.cells, point, hint)
+                    .map(|i| g.resolve_bodies_at(i, point, config))
+            }
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(g) => g.locate_cell(point, hint),
         }
@@ -270,14 +291,24 @@ impl GeometryKind {
         point: (f64, f64, f64),
         direction: [f64; 3],
     ) -> Option<usize> {
+        self.find_cell_index_along_in(point, direction, 0)
+    }
+
+    /// [`GeometryKind::find_cell_index_along`] in configuration `config`.
+    pub fn find_cell_index_along_in(
+        &self,
+        point: (f64, f64, f64),
+        direction: [f64; 3],
+        config: usize,
+    ) -> Option<usize> {
         let step = birth_step([point.0, point.1, point.2], direction);
         let ahead = (
             point.0 + step * direction[0],
             point.1 + step * direction[1],
             point.2 + step * direction[2],
         );
-        self.find_cell_index(ahead)
-            .or_else(|| self.find_cell_index(point))
+        self.find_cell_index_in(ahead, config)
+            .or_else(|| self.find_cell_index_in(point, config))
     }
 
     /// Find the first cell containing the given point.
@@ -288,8 +319,9 @@ impl GeometryKind {
     /// Find the closest boundary crossing from a position along a direction.
     ///
     /// For CSG: tests all surfaces of the cell and returns the nearest
-    /// exit; cells involved in a mesh fill additionally test the next
-    /// mesh-surface crossing and return the nearer of the two.
+    /// exit; cells taking part in a body additionally test the body's
+    /// surfaces and return the nearer (see
+    /// [`Geometry::closest_boundary_within`]). Configuration 0.
     /// For Mesh: fires a ray in the volume using the surface BVH.
     ///
     /// `on_surface` names the surface the particle has just crossed, if
@@ -301,13 +333,22 @@ impl GeometryKind {
         direction: [f64; 3],
         on_surface: Option<OnSurface>,
     ) -> Option<BoundaryHit> {
-        self.closest_boundary_within(cell_index, position, direction, on_surface, f64::INFINITY)
+        self.closest_boundary_within(
+            cell_index,
+            position,
+            direction,
+            on_surface,
+            f64::INFINITY,
+            0,
+        )
     }
 
-    /// [`GeometryKind::closest_boundary`] for a caller that only needs
-    /// crossings nearer than `cap`: a hit at or beyond `cap` means none
-    /// before it (only free-form CSG surfaces use the cap).
+    /// [`GeometryKind::closest_boundary`] in configuration `config`, for a
+    /// caller that only needs crossings nearer than `cap`: a hit at or
+    /// beyond `cap` means none before it (only free-form CSG surfaces use
+    /// the cap).
     #[inline]
+    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
     pub fn closest_boundary_within(
         &self,
         cell_index: usize,
@@ -315,10 +356,11 @@ impl GeometryKind {
         direction: [f64; 3],
         on_surface: Option<OnSurface>,
         cap: f64,
+        config: usize,
     ) -> Option<BoundaryHit> {
         match self {
             GeometryKind::Csg(g) => {
-                g.closest_boundary_within(cell_index, position, direction, on_surface, cap)
+                g.closest_boundary_within(cell_index, position, direction, on_surface, cap, config)
             }
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(g) => g.closest_boundary(cell_index, position, direction),
@@ -328,7 +370,6 @@ impl GeometryKind {
     /// Work out the cell beyond a crossing the particle is about to take, when
     /// [`GeometryKind::closest_boundary`] deferred it (see
     /// [`BoundaryHit::relocate_triangle`]). No-op otherwise.
-    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
     #[inline]
     pub fn resolve_crossing(
         &self,
@@ -336,15 +377,15 @@ impl GeometryKind {
         hit: &mut BoundaryHit,
         position: [f64; 3],
         direction: [f64; 3],
+        config: usize,
     ) {
         if hit.relocate_triangle.is_none() {
             return;
         }
         match self {
-            #[cfg(feature = "mesh")]
-            GeometryKind::Csg(g) => g.resolve_fill_crossing(cell_index, hit, position, direction),
-            #[cfg(not(feature = "mesh"))]
-            GeometryKind::Csg(_) => {}
+            GeometryKind::Csg(g) => {
+                g.resolve_body_crossing(cell_index, hit, position, direction, config)
+            }
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(g) => g.resolve_crossing(cell_index, hit, position, direction),
         }

@@ -115,6 +115,11 @@ pub struct ParticleBank {
     /// next [`bank_secondary`](Self::bank_secondary) will use. Reset on every
     /// pop, so each walk numbers its own secondaries from 0.
     walk_secondaries: u32,
+    /// Geometry configuration of the walk currently being transported (see
+    /// `Particle::configuration`). Every secondary it banks is stamped with
+    /// it, so the physics that makes secondaries need not know about
+    /// configurations.
+    walk_configuration: u16,
     /// Cumulative count of weight-window split copies created during the
     /// current history. Used to bound splitting to a per-history budget so a
     /// deep, heavily-splitting history cannot explode the population; reset by
@@ -156,6 +161,7 @@ impl ParticleBank {
             seeds: Vec::with_capacity(capacity),
             walk_seed: 0,
             walk_secondaries: 0,
+            walk_configuration: 0,
             ww_splits: 0,
             fission_progeny: 0,
             ww_cut: 0,
@@ -272,6 +278,7 @@ impl ParticleBank {
     /// still keys them on the source seed rather than on nothing.
     #[inline]
     pub fn add_source_particle(&mut self, particle: Particle, seed: u32) {
+        self.walk_configuration = particle.configuration;
         self.stack.push(particle);
         self.seeds.push(seed);
         self.walk_seed = seed;
@@ -282,9 +289,11 @@ impl ParticleBank {
     ///
     /// The secondary's collision stream is derived HERE, from the banking
     /// walk's seed and the secondary's ordinal within that walk, so it does not
-    /// depend on when the secondary is later popped.
+    /// depend on when the secondary is later popped. The secondary takes
+    /// the banking walk's geometry configuration.
     #[inline]
-    pub fn bank_secondary(&mut self, particle: Particle) {
+    pub fn bank_secondary(&mut self, mut particle: Particle) {
+        particle.configuration = self.walk_configuration;
         let seed = secondary_seed(self.walk_seed, self.walk_secondaries);
         self.walk_secondaries += 1;
         self.stack.push(particle);
@@ -311,6 +320,7 @@ impl ParticleBank {
             .pop()
             .expect("bank seed stack must stay parallel to the particle stack");
         self.walk_secondaries = 0;
+        self.walk_configuration = particle.configuration;
         Some(particle)
     }
 
@@ -370,6 +380,7 @@ impl ParticleBank {
         self.seeds.clear();
         self.walk_seed = 0;
         self.walk_secondaries = 0;
+        self.walk_configuration = 0;
         self.ww_splits = 0;
         self.ww_cut = 0;
         self.fission_progeny = 0;

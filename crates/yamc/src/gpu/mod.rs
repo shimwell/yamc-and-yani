@@ -18,7 +18,7 @@
 //! `translate_for_gpu` rejects models that use features outside this
 //! slice with a clear `GpuTranslateError`. The slice includes:
 //!
-//! - **Geometry**: CSG only (no mesh geometry, no mesh-filled cells).
+//! - **Geometry**: CSG only (no mesh geometry, no bodies).
 //!   Cells carry a flat CSG region program the kernel evaluates during
 //!   cell finding, so unions, complements and rings are all in scope;
 //!   a cell whose bounding box cannot be derived is rejected.

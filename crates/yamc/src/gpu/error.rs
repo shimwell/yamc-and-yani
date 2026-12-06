@@ -11,9 +11,9 @@ use std::fmt;
 pub enum GpuTranslateError {
     /// Mesh geometry isn't supported by the GPU kernel -- only CSG.
     MeshGeometryUnsupported,
-    /// A CSG cell is filled by a mesh body; the kernel has
-    /// no mesh-in-cell tracking.
-    MeshFillUnsupported,
+    /// A CSG cell hosts a body (a CSG universe or mesh body); the kernel
+    /// has no body tracking.
+    BodiesUnsupported,
     /// A surface kind the kernel has no arm for yet: flux, offset and
     /// implicit surfaces run on the CPU only for now.
     SurfaceKindUnsupported { kind: &'static str },
@@ -57,9 +57,10 @@ impl fmt::Display for GpuTranslateError {
                 f,
                 "mesh geometry is not supported by the GPU kernel -- use CSG geometry"
             ),
-            Self::MeshFillUnsupported => write!(
+            Self::BodiesUnsupported => write!(
                 f,
-                "mesh-filled cells are not supported by the GPU kernel -- run with compute='cpu'"
+                "bodies (Cell(bodies=...)) are not supported by the GPU \
+                 kernel -- run with compute='cpu'"
             ),
             Self::SurfaceKindUnsupported { kind } => write!(
                 f,

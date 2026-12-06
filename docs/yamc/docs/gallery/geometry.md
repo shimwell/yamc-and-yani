@@ -215,11 +215,11 @@ for name, volume in zip(cad_module.volume_names, cad_module.volume_measures):
 
 The volumes come from the mesh itself, which keeps each solid's CAD volume.
 
-## Hybrid CSG with a CAD fill
+## Hybrid CSG with a CAD body
 
-A CAD body can fill a CSG cell, so the detailed part is CAD and the rest of
-the model stays CSG. The module above sits in front of a CSG shield block,
-inside a void room. ``translation`` places it in the CSG frame:
+A CAD body can sit inside a CSG cell, so the detailed part is CAD and the
+rest of the model stays CSG. The module above sits in front of a CSG shield
+block, inside a void room. ``translation`` places it in the CSG frame:
 
 ```python
 slot = yamc.Sphere(x0=0.0, radius=40.0)
@@ -231,7 +231,10 @@ shield_block = (
 room = yamc.Sphere(radius=200.0, boundary="vacuum")
 hybrid = yamc.Geometry(
     [
-        yamc.Cell(region=slot.below, fill=cad_module, translation=(5.0, 0.0, 0.0)),
+        yamc.Cell(
+            region=slot.below,
+            bodies=[yamc.Body(mesh=cad_module, translation=(5.0, 0.0, 0.0))],
+        ),
         yamc.Cell(region=shield_block, material=eurofer),
         yamc.Cell(region=room.below & slot.above & ~shield_block),
     ]
@@ -239,7 +242,7 @@ hybrid = yamc.Geometry(
 hybrid.plot(basis="xz", width=(240.0, 240.0), color_by="material").to_png("hybrid.png")
 ```
 
-![CAD module filling a CSG cell, beside a CSG shield block](geometry/hybrid.png)
+![CAD module inside a CSG cell, beside a CSG shield block](geometry/hybrid.png)
 
-The space between the module and the sphere it fills is the cell's own
+The space between the module and the sphere that hosts it is the cell's own
 ``material``, void here.

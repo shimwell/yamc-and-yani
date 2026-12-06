@@ -1,13 +1,13 @@
-"""Plots of a mesh-filled CSG cell must show the mesh body.
+"""Plots of a CSG cell holding a mesh body must show the mesh body.
 
 ``Model.plot`` / ``Geometry.plot`` return an interactive plot whose HTML is
-normally re-sampled in the browser from the geometry JSON. A fill serializes as
-an identity fingerprint rather than triangles, so that sampler cannot see a fill
+normally re-sampled in the browser from the geometry JSON. A body serializes as
+an identity fingerprint rather than triangles, so that sampler cannot see the
 body: the viewer drew the bare CSG frame while the legend listed embedded mesh
 cells that never appeared, and the PNG (rendered server-side) disagreed with the
 HTML for the same model.
 
-The fix ships the server-rendered, fill-resolving raster for filled models and
+The fix ships the server-rendered, body-resolving raster for models with bodies and
 has the viewer refuse to re-sample. These tests pin both halves.
 """
 
@@ -42,7 +42,7 @@ def _filled_geometry():
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION, {"fuel": fuel, "moderator": moderator})
     sphere = yamc.Sphere(x0=0.5, y0=0.5, z0=0.5, radius=3.0, boundary="vacuum")
     chamber = yamc.Cell(
-        region=sphere.below, material=complement, name="chamber", fill=mesh
+        region=sphere.below, material=complement, name="chamber", bodies=[yamc.Body(mesh=mesh)]
     )
     return yamc.Geometry([chamber])
 
@@ -85,7 +85,7 @@ def test_filled_cell_plot_shows_the_mesh_body(via):
         plot = geometry.plot(**_plot_kwargs())
 
     html = plot.html
-    assert "const HAS_MESH_FILLS = true" in html, (
+    assert "const HAS_BODIES = true" in html, (
         "the viewer must know the model has fills, else it re-samples the bare "
         "CSG frame in the browser"
     )
@@ -100,7 +100,7 @@ def test_filled_cell_plot_shows_the_mesh_body(via):
 def test_plain_csg_plot_is_unchanged():
     """No fills, no embedded raster: the browser sampler is correct and fast."""
     html = _plain_geometry().plot(**_plot_kwargs()).html
-    assert "const HAS_MESH_FILLS = false" in html
+    assert "const HAS_BODIES = false" in html
     assert "const PRESAMPLED_B64 = null" in html, (
         "embedding the raster for plain CSG would re-add megabytes of base64 for "
         "no benefit"

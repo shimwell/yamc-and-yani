@@ -10,7 +10,8 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
-use yamc::shutdown_dose::{Placement, Stage, Step};
+use yamc::geometry::body::Placement;
+use yamc::shutdown_dose::{Stage, Step};
 use yani_python::distribution::{PyDoseResult, PyPulseSchedule};
 
 use crate::geometry::{PyRegularCylindricalMesh, PyRegularRectangularMesh};

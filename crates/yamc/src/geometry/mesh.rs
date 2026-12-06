@@ -332,7 +332,7 @@ impl MeshGeometry {
                 region: dummy_region.clone(),
                 material_idx,
                 volume: vol_measure,
-                fill_role: None,
+                body_role: None,
                 cached_surfaces: Vec::new(), // Not used -- mesh handles boundaries
                 has_free_form: false,
                 search_box: None,
@@ -379,7 +379,7 @@ impl MeshGeometry {
             region: dummy_region,
             material_idx: ic_material_idx,
             volume: None,
-            fill_role: None,
+            body_role: None,
             cached_surfaces: Vec::new(),
             has_free_form: false,
             search_box: None,
@@ -913,7 +913,7 @@ mod tests {
         );
     }
 
-    /// Issue #503: a model, a mesh fill and a tally each take a clone of the
+    /// Issue #503: a model, a mesh body and a tally each take a clone of the
     /// geometry, so a clone must share the mesh rather than copy it, while
     /// the parts a model changes (cells, materials, the vacuum box) stay its
     /// own.
