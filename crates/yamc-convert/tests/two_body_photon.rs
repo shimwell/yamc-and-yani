@@ -13,6 +13,7 @@ use yamc_convert::entry::{convert_neutron_transport, Provenance, Source};
 use yamc_nuclide::heating_local::capture_photon_gap_at;
 use yamc_nuclide::load_scope::LoadScope;
 use yamc_nuclide::nuclide_arrow::read_nuclide_from_arrow;
+use yamc_nuclide::reaction_product::AngleEnergyDistribution;
 
 const EVALUATION: &[u8] = include_bytes!("../../endf/fixtures/synthetic-law2-photon.endf.xz");
 
@@ -53,6 +54,34 @@ fn a_law_2_capture_photon_carries_its_energy() {
             (gap.from_products - line).abs() < 1.0,
             "{} eV of photons per capture at {e} eV, not {line}",
             gap.from_products
+        );
+    }
+
+    // ACER writes the photon isotropic. The evaluation's P1 coefficient,
+    // 0.01 min(E / 1 MeV, 1) in the laboratory frame, is the mean cosine of
+    // each table the conversion takes from it instead.
+    let photon = &n.reactions[0][&102].products[0];
+    let AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } = &photon.distribution[0]
+    else {
+        panic!("an uncorrelated capture photon");
+    };
+    assert_eq!(
+        angle.energy.len(),
+        155,
+        "one table per incident energy given"
+    );
+    for (e, t) in angle.energy.iter().zip(&angle.mu) {
+        let mean: f64 =
+            t.x.windows(2)
+                .zip(t.p.windows(2))
+                .map(|(x, p)| {
+                    (x[1] - x[0]) / 6.0 * (p[0] * (2.0 * x[0] + x[1]) + p[1] * (x[0] + 2.0 * x[1]))
+                })
+                .sum();
+        let a1 = 0.01 * (e / 1e6).min(1.0);
+        assert!(
+            (mean - a1).abs() < 1e-9,
+            "mean cosine {mean} at {e} eV, not {a1}"
         );
     }
 }
