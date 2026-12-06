@@ -16,7 +16,8 @@ installed, and skips them with a message if it is not.
 import math
 from pathlib import Path
 
-PROTON, NEUTRON = "#c43a33", "#4094c7"   # the usual red protons and blue neutrons; the letters too
+PROTON, NEUTRON = "#c43a33", "#2670ab"   # the usual red protons and blue neutrons; the letters too,
+                                         # this blue as strong against white as the red
 TRACK = "#1a1a1a"                        # tracks, gammas and the plus sign
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
