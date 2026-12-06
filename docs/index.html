@@ -6,6 +6,7 @@
 <title>yamc and yani documentation</title>
 <meta name="description" content="Documentation for yamc (Monte Carlo neutron and photon transport) and yani (nuclide inventory) fusion neutronics codes.">
 <link rel="icon" href="yamc/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="yamc/assets/apple-touch-icon.png">
 <style>
   :root { --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --accent: #3f51b5; --bg: #fff; }
   @media (prefers-color-scheme: dark) {
@@ -43,7 +44,10 @@
   <div class="codes">
     <div class="column">
       <a class="code" href="yamc/">
-        <img src="yamc/assets/logo.svg" alt="yamc">
+        <picture>
+          <source srcset="yamc/assets/logo-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="yamc/assets/logo.svg" alt="yamc">
+        </picture>
         <p>Yet Another Monte Carlo. Neutron and photon transport over CSG, CAD or mesh geometry, with tallies, variance reduction, coupled transmutation and shutdown dose.</p>
         <span>yamc docs &rarr;</span>
       </a>
@@ -54,7 +58,10 @@
     </div>
     <div class="column">
       <a class="code" href="yani/">
-        <img src="yani/assets/logo.svg" alt="yani">
+        <picture>
+          <source srcset="yani/assets/logo-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="yani/assets/logo.svg" alt="yani">
+        </picture>
         <p>Yet Another Nuclide Inventory. A material, an irradiation schedule and a neutron spectrum in; inventories, activity, decay heat and contact dose out.</p>
         <span>yani docs &rarr;</span>
       </a>

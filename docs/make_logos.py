@@ -10,8 +10,11 @@ a nucleus, and the gamma that leaves it. The letters are polygons defined here, 
 output does not depend on which fonts are installed. To change the look, edit
 the constants and shapes below and run the script again.
 
-The SVGs are the source. The script also writes PNG copies if cairosvg is
-installed, and skips them with a message if it is not.
+Each docs site's docs/assets gets logo.svg and logo-dark.svg (the dark theme's
+colours, for a dark page), favicon.svg (which switches to the dark colours on
+its own when the browser is in dark mode), and, if cairosvg is installed, PNG
+copies of the logo and favicon plus apple-touch-icon.png, the 180 px icon a
+phone uses for a bookmark on its home screen.
 """
 import math
 from pathlib import Path
@@ -19,6 +22,8 @@ from pathlib import Path
 PROTON, NEUTRON = "#c43a33", "#2670ab"   # the usual red protons and blue neutrons; the letters too,
                                          # this blue as strong against white as the red
 TRACK = "#1a1a1a"                        # tracks, gammas and the plus sign
+# The same three for a dark background, the blue and red again equally strong against it.
+DARK = {NEUTRON: "#4f9fd8", PROTON: "#ec6b62", TRACK: "#e8eaed"}
 CAP = 200                        # letter height; the stroke weight is about 54
 
 # Letters as (width, outlines): each outline a closed polygon, drawn with the
@@ -185,23 +190,44 @@ def favicon(kind, bold=24, row=28, gap=4, top=4):
                + place(b1, c1 - wd(b1) / 2, y2, PROTON) + place(b2, c2 - wd(b2) / 2, y2, PROTON))
 
 
+def dark(text):
+    """An SVG redrawn in the dark-background colours."""
+    for light, dk in DARK.items():
+        text = text.replace(f'"{light}"', f'"{dk}"')
+    return text
+
+
+def follows_theme(text):
+    """An SVG that switches to the dark colours by itself when the browser is in dark mode."""
+    rules = "".join(f'[fill="{a}"]{{fill:{b}}}[stroke="{a}"]{{stroke:{b}}}' for a, b in DARK.items())
+    return text.replace(">", f"><style>@media (prefers-color-scheme: dark){{{rules}}}</style>", 1)
+
+
+def home_icon(kind):
+    """The favicon on a white square with a margin: a home-screen icon must be opaque, and
+    the phone rounds its corners."""
+    inner = favicon(kind).replace("<svg ", '<svg x="9" y="9" ', 1)
+    return svg(82, 82, f'<rect width="82" height="82" fill="#fff"/>{inner}')
+
+
 def main():
     here = Path(__file__).parent
-    files = []
     for kind in ("yamc", "yani"):
         out = here / kind / "docs" / "assets"
-        for name, text in (("logo", logo(kind)), ("favicon", favicon(kind))):
+        svgs = {"logo": logo(kind), "logo-dark": dark(logo(kind)), "favicon": follows_theme(favicon(kind))}
+        for name, text in svgs.items():
             (out / f"{name}.svg").write_text(text)
-            files.append(out / f"{name}.svg")
-    try:
-        import cairosvg
-    except ImportError:
-        print("cairosvg not installed (pip install cairosvg): wrote the SVGs only")
-        return
-    for f in files:   # the logo at its own size, the favicon at 512 px
-        cairosvg.svg2png(url=str(f), write_to=str(f.with_suffix(".png")),
-                         output_height=512 if f.stem == "favicon" else None)
-    print("wrote", ", ".join(str(f.relative_to(here)) for f in files), "and their PNGs")
+        try:
+            import cairosvg
+        except ImportError:
+            print("cairosvg not installed (pip install cairosvg): wrote the SVGs only")
+            continue
+        cairosvg.svg2png(bytestring=svgs["logo"].encode(), write_to=str(out / "logo.png"))
+        cairosvg.svg2png(bytestring=favicon(kind).encode(), write_to=str(out / "favicon.png"), output_height=512)
+        cairosvg.svg2png(bytestring=home_icon(kind).encode(), write_to=str(out / "apple-touch-icon.png"),
+                         output_height=180)
+        print("wrote", out.relative_to(here))
+
 
 if __name__ == "__main__":
     main()

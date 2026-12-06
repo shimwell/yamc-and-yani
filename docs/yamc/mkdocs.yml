@@ -32,12 +32,26 @@ theme:
     - content.code.copy
     # Styles the hover text on the column headings of the library tables.
     - content.tooltips
+  # Logo switching between the light and dark schemes, and the home-screen icon.
+  custom_dir: ../shared/overrides
   palette:
-    # White header so the blue/orange yamc logo shows clearly (it blended into
-    # the default indigo banner). Accent stays indigo for links/controls.
-    - scheme: default
+    # Follows the reader's system setting at first, with a toggle in the header.
+    # White header in light mode so the logo shows clearly; black in dark mode,
+    # where the header shows logo-dark.svg.
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: white
       accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
 
 plugins:
   - search
