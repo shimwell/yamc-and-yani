@@ -2,8 +2,8 @@
 
     python docs/make_logos.py
 
-Each logo is a wordmark with a motif in the counter of its "A". yamc, a
-transport code, shows a neutron (green) flying off along a straight track.
+Each logo is a wordmark with a motif under it, starting below the middle of the "Y". yamc, a
+transport code, shows a neutron (green) flying off along a straight horizontal track.
 yani, a decay and transmutation code, shows a nucleus emitting a gamma ray
 (a wavy line). The letters are polygons defined here, not font glyphs, so the
 output does not depend on which fonts are installed. To change the look, edit
@@ -17,7 +17,6 @@ from pathlib import Path
 
 BLUE, ORANGE, GREEN = "#16547f", "#ee761b", "#499659"   # sampled from the original yamc logo
 PROTON, NEUTRON = "#c43a33", "#4094c7"
-HALO = 9                         # white outline that separates the motif from the letters
 GAP = 14                         # space between letters
 CAP = 200                        # letter height; the stroke weight is about 54
 
@@ -61,12 +60,7 @@ def letters(word, colours, x0, y0, scale=1.0):
     return "\n".join(out), xs
 
 
-def halo(shape, h):
-    """A filled shape drawn over a white outline h wide."""
-    return shape.replace("/>", f' stroke="#fff" stroke-width="{2 * h:g}" stroke-linejoin="round"/>', 1) + shape
-
-
-def track(x0, y0, x1, y1, width, h, wavy=False):
+def track(x0, y0, x1, y1, width, wavy=False):
     """A straight (neutron) or wavy (gamma) line from (x0,y0) to an arrow whose tip is at (x1,y1)."""
     ang, size = math.atan2(y1 - y0, x1 - x0), 2.6 * width
     ux, uy = math.cos(ang), math.sin(ang)
@@ -83,32 +77,32 @@ def track(x0, y0, x1, y1, width, h, wavy=False):
                            f'stroke-linejoin="round" d="{d}"/>')
     head = _poly(*((x1 + f * size * math.cos(ang + da), y1 + f * size * math.sin(ang + da))
                    for f, da in ((1, 0), (0.8, 2.4), (0.8, -2.4))))
-    return line("#fff", width + 2 * h) + halo(f'<path fill="{BLUE}" d="{head}"/>', h) + line(BLUE, width)
+    return line(BLUE, width) + f'<path fill="{BLUE}" d="{head}"/>'
 
 
-def neutron(cx, cy, r, h):
-    return halo(f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" fill="{GREEN}"/>', h)
+def neutron(cx, cy, r):
+    return f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" fill="{GREEN}"/>'
 
 
-def nucleus(cx, cy, r, h):
+def nucleus(cx, cy, r):
     """Seven nucleons: one in the middle and a ring of six, protons and neutrons alternating."""
     rn = r / 3
     pos = [(0, 0)] + [(2.05 * rn * math.cos(a), 2.05 * rn * math.sin(a))
                       for a in (math.pi / 3 * k + math.pi / 6 for k in range(6))]
     cols = [PROTON] + [NEUTRON if k % 2 else PROTON for k in range(6)]
-    return (f'<circle cx="{cx:g}" cy="{cy:g}" r="{r + h:g}" fill="#fff"/>'
-            + "".join(f'<circle cx="{cx + dx:.1f}" cy="{cy + dy:.1f}" r="{rn:.1f}" fill="{c}"/>'
-                      for (dx, dy), c in zip(pos, cols)))
+    return "".join(f'<circle cx="{cx + dx:.1f}" cy="{cy + dy:.1f}" r="{rn:.1f}" fill="{c}"/>'
+                   for (dx, dy), c in zip(pos, cols))
 
 
-def motif(kind, cx, cy, ex, ey, s=1.0):
-    """The particle at (cx,cy) in the A and its track out to (ex,ey), all sized by s."""
-    h = HALO * s
+R = {"yamc": 23, "yani": 32}      # radius of the neutron and of the nucleus
+
+
+def motif(kind, cx, cy, ex, s=1.0):
+    """The particle at (cx,cy) and its horizontal track out to x=ex, all sized by s."""
+    r = R[kind] * s
     if kind == "yamc":
-        return track(cx, cy, ex, ey, 11 * s, h) + neutron(cx, cy, 23 * s, h)
-    r, ang = 38 * s, math.atan2(ey - cy, ex - cx)
-    return (track(cx + r * math.cos(ang), cy + r * math.sin(ang), ex, ey, 9 * s, h, wavy=True)
-            + nucleus(cx, cy, r, h))
+        return track(cx + r + 10 * s, cy, ex, cy, 11 * s) + neutron(cx, cy, r)
+    return track(cx + r + 10 * s, cy, ex, cy, 9 * s, wavy=True) + nucleus(cx, cy, r)
 
 
 def svg(w, h, body):
@@ -117,21 +111,21 @@ def svg(w, h, body):
 
 
 def logo(kind):
-    word = kind.upper()
-    pad, top = 12, 60                                  # space above the letters is for the track
-    body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, top)
+    """The wordmark, with the particle under the middle of the Y and its track running
+    right beneath the letters, so it covers none of them."""
+    word, pad, gap = kind.upper(), 12, 14
+    body, xs = letters(word, [BLUE, BLUE, ORANGE, ORANGE], pad, pad)
     w = xs[-1] + LETTERS[word[-1]][0] + pad
-    ax = xs[1] + LETTERS["A"][0] / 2                   # middle of the A, on its crossbar
-    # yamc's neutron track ends above the middle of the C; yani's gamma runs on past the I
-    ex = xs[-1] + LETTERS["C"][0] / 2 if kind == "yamc" else w - 30
-    return svg(w, top + CAP + pad, body + motif(kind, ax, top + 128, ex, 22))
+    cy = pad + CAP + gap + R[kind]
+    h = pad + CAP + gap + 2 * max(R.values()) + pad   # same height for both, so they line up side by side
+    return svg(w, h, body + motif(kind, xs[0] + LETTERS["Y"][0] / 2, cy, w - pad))
 
 
 def favicon(kind):
-    """Square icon: the A and its motif alone, which still reads at 16 px."""
-    s = 0.27                                           # the A is 220 x 200 before scaling
-    body, _ = letters("A", [BLUE], 2, 64 - CAP * s, s)
-    return svg(64, 64, body + motif(kind, 2 + 110 * s, 64 - CAP * s + 128 * s, 59, 6, 0.42 if kind == "yamc" else 0.3))
+    """Square icon: the Y with the particle and a short track under it, which still reads at 16 px."""
+    s, m = 0.22, 8 / R[kind]                           # scale of the Y (196 x 200); particle radius 8
+    body, _ = letters("Y", [BLUE], 2, 1, s)
+    return svg(64, 64, body + motif(kind, 2 + 98 * s, 1 + CAP * s + 3 + 8, 63, m))
 
 
 def main():
