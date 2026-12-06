@@ -625,6 +625,25 @@ impl Geometry {
             found
         }
     }
+    /// Every cell located by point search (not a mesh fill's embedded
+    /// cells) whose region holds `point`, into `out`: more than one where
+    /// cells overlap.
+    pub fn cells_containing(&self, point: (f64, f64, f64), out: &mut Vec<usize>) {
+        out.clear();
+        self.bvh.find([point.0, point.1, point.2], |idx| {
+            if self.cells[idx as usize].contains(point) {
+                out.push(idx as usize);
+            }
+            false
+        });
+    }
+
+    /// Whether point search finds cell `index` itself (a mesh fill's
+    /// embedded cells are found through their host).
+    pub fn in_bvh(&self, index: usize) -> bool {
+        !is_embedded_fill_cell(&self.cells[index])
+    }
+
     /// Compute the bounding box of the entire geometry (enclosing all cells' regions)
     pub fn bounding_box(&self) -> crate::geo::BoundingBox {
         let mut bbox_opt: Option<crate::geo::BoundingBox> = None;

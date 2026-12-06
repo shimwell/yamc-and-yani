@@ -439,6 +439,23 @@ for cell_id, result in volumes.items():
     print(f"Cell {cell_id}: {result.volume:.2f} cm^3")
 ```
 
+Volume calculation assumes cells do not overlap: an overlap is counted in
+every cell that holds it. ``Geometry.check_overlaps`` looks for overlapping
+cells, and for gaps inside the vacuum boundary that no cell holds. It tests
+each sampled point against every cell that could hold it, in the geometry's
+box and in each cell's own box, so an overlap with a small cell is found too.
+When every cell and the space inside the vacuum boundary have exact volumes,
+it compares their sums first and samples only if they differ. "No overlaps"
+means none larger than ``missed_volume`` was seen.
+
+<!-- doctest: skip -->
+```python
+report = geometry.check_overlaps()  # or samples=..., max_runtime=...
+for overlap in report.overlaps:
+    print(f"cells {overlap.cell_ids} share {overlap.volume:.3g} cm^3")
+print(report.gap_volume, report.missed_volume, report.stop_reason)
+```
+
 Meshed geometries do not need stochastic volume calculation. Each volume's
 size is computed analytically (via the divergence theorem over its bounding
 triangles) when the mesh is loaded, and is available as

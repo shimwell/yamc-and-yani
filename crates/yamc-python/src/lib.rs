@@ -132,6 +132,8 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_class::<geometry::PyGeometry>()?;
     m.add_class::<geometry::PyVolumeResult>()?;
+    m.add_class::<geometry::PyCellOverlap>()?;
+    m.add_class::<geometry::PyOverlapReport>()?;
     m.add_class::<geometry::PyBoundingBox>()?;
     m.add_class::<id_map_helper::PyGeometrySliceData>()?;
     m.add_class::<id_map_helper::PyVoxelData>()?;
