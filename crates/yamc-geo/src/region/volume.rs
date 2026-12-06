@@ -3,7 +3,8 @@
 //! The region's indicator function is expanded into a signed sum of
 //! intersections of "positive" literals: the inside of a plane halfspace,
 //! sphere, cylinder, torus or cone (`1_{~A} = 1 - 1_A`,
-//! `1_{A|B} = 1_A + 1_B - 1_{A&B}`, `1_{A&B} = 1_A 1_B`). Each intersection
+//! `1_{A|B} = 1 - 1_{~A} 1_{~B}`, `1_{A&B} = 1_A 1_B`; a plane's two
+//! sides are literals of their own). Each intersection
 //! is then solved by finding one bounded body among its literals (a sphere,
 //! a torus, a cylinder or cone closed by planes perpendicular to its axis,
 //! or the polyhedron of all its planes) that every other literal provably
@@ -652,18 +653,6 @@ fn product(p: &Poly, q: &Poly) -> Option<Poly> {
     Some(out)
 }
 
-/// `p + q - p q`: the indicator of a union.
-fn either(p: &Poly, q: &Poly) -> Option<Poly> {
-    let mut out = p.clone();
-    for (k, c) in q {
-        add(&mut out, k.clone(), *c);
-    }
-    for (k, c) in product(p, q)? {
-        add(&mut out, k, -c);
-    }
-    (out.len() <= MAX_TERMS).then_some(out)
-}
-
 /// The literals of one region, each surface side met once.
 #[derive(Default)]
 struct Literals {
@@ -700,14 +689,27 @@ impl Literals {
                 Some(p)
             }
             RegionExpr::Complement(inner) => self.expand(inner, !negate),
-            RegionExpr::Intersection(a, b) | RegionExpr::Union(a, b) => {
-                let (p, q) = (self.expand(a, negate)?, self.expand(b, negate)?);
-                // De Morgan: a complement swaps intersection and union.
-                if matches!(expr, RegionExpr::Intersection(..)) != negate {
-                    product(&p, &q)
-                } else {
-                    either(&p, &q)
+            // The complement of an intersection or union is one minus it, so
+            // that inside a bounded region it is the region minus the body
+            // (De Morgan would split it into unbounded pieces).
+            _ if negate => {
+                let mut p = Poly::from([(vec![], 1)]);
+                for (k, c) in self.expand(expr, false)? {
+                    add(&mut p, k, -c);
                 }
+                Some(p)
+            }
+            RegionExpr::Intersection(a, b) => {
+                product(&self.expand(a, false)?, &self.expand(b, false)?)
+            }
+            // A | B = ~(~A & ~B): a union of a body's flipped sides (the
+            // outside of a frustum, say) is then one minus the body.
+            RegionExpr::Union(a, b) => {
+                let mut p = Poly::from([(vec![], 1)]);
+                for (k, c) in product(&self.expand(a, true)?, &self.expand(b, true)?)? {
+                    add(&mut p, k, -c);
+                }
+                Some(p)
             }
         }
     }
@@ -895,6 +897,20 @@ mod tests {
         .unwrap();
         let fr = and(&[hs(&f.side, true), hs(&f.base, false), hs(&f.top, true)]);
         close(fr.exact_volume(), PI * 4.0 * (9.0 + 3.0 + 1.0) / 3.0);
+        // The rest of a ball around the frustum: one minus the frustum.
+        let ball = hs(&sphere(0.0, 0.0, 0.0, 20.0), true);
+        close(
+            ball.intersection(&fr.complement()).exact_volume(),
+            4.0 / 3.0 * PI * 8000.0 - PI * 4.0 * 13.0 / 3.0,
+        );
+        // The same, with the outside written as a union of the flipped sides.
+        let flipped = hs(&f.side, false)
+            .union(&hs(&f.base, true))
+            .union(&hs(&f.top, false));
+        close(
+            ball.intersection(&flipped).exact_volume(),
+            4.0 / 3.0 * PI * 8000.0 - PI * 4.0 * 13.0 / 3.0,
+        );
         // A two-nappe cone across its apex.
         let cone = Surface::new_cone([0.0; 3], [0.0, 0.0, 1.0], 0.25, ConeSheet::Both, None, None);
         let [a, b] = slab(2, -2.0, 4.0);

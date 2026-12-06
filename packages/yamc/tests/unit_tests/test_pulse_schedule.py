@@ -341,11 +341,12 @@ def test_dose_units_are_the_tally_per_second(dp_result):
     np.testing.assert_allclose(last.mean, converted.mean[-1], rtol=1e-12)
 
 
-def test_a_per_volume_unit_needs_the_bin_volumes(dp_result):
-    """The tally's cell has no volume, so a per-volume unit cannot be formed."""
+def test_a_per_volume_unit_uses_the_cells_exact_volume(dp_result):
+    """The tally's cell is a closed cylinder, so it has its exact volume and a
+    per-volume unit divides by it."""
     dose = _sched(_dt_source()).time_correct_tally(dp_result)
-    with pytest.raises(ValueError, match="volumes of these bins are not known"):
-        dose.to("1/(cm2 s)")
+    volume = np.pi * 5.0**2 * 10.0
+    np.testing.assert_allclose(dose.to("1/(cm2 s)").mean, np.asarray(dose.mean) / volume, rtol=1e-12)
     with pytest.raises(ValueError, match="cannot give cm/s"):
         dose.to("Sv/h")
 
