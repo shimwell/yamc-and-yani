@@ -31,6 +31,8 @@ fn whole_evaluation(name: &str) -> (tempfile::TempDir, PathBuf) {
     let compressed: &[u8] = match name {
         "n-003_Li_006.endf" => include_bytes!("fixtures/n-003_Li_006.endf.xz"),
         "n-092_U_240.endf" => include_bytes!("fixtures/n-092_U_240.endf.xz"),
+        "photoat-026_Fe_000.endf" => include_bytes!("fixtures/photoat-026_Fe_000.endf.xz"),
+        "atom-026_Fe_000.endf" => include_bytes!("fixtures/atom-026_Fe_000.endf.xz"),
         other => panic!("no such fixture: {other}"),
     };
     let dir = tempfile::tempdir().expect("tempdir");
@@ -924,20 +926,15 @@ fn a_nuclide_with_fission_partials_still_gets_its_total_nu() {
 
 /// The photon route writes all four sections and they load through the reader.
 ///
-/// A photoatomic evaluation needs no NJOY, so unlike the neutron tests this
-/// one only needs the data to be on disk. It checks the two things a column
+/// A photoatomic evaluation needs no NJOY, so this one runs everywhere, on
+/// ENDF/B-VIII.1's Fe from `tests/fixtures`. It checks the two things a column
 /// comparison does not: that the auxiliary tabulations shipped in the wheel
 /// are found and parsed, and that `compton.arrow` is written, which depends on
 /// the subshell rows being in most-bound-first order.
 #[test]
 fn the_photon_route_writes_every_section() {
-    let root = yamc_test_cache::endf_evaluations();
-    let photoatomic = root.join("photoat-version.VIII.1/photoat-026_Fe_000.endf");
-    let relaxation = root.join("atomic_relax-version.VIII.1/atom-026_Fe_000.endf");
-    if !photoatomic.is_file() || !relaxation.is_file() {
-        eprintln!("SKIP: no ENDF/B-VIII.1 Fe photoatomic data; this test checked nothing");
-        return;
-    }
+    let (_photoatomic_dir, photoatomic) = whole_evaluation("photoat-026_Fe_000.endf");
+    let (_relaxation_dir, relaxation) = whole_evaluation("atom-026_Fe_000.endf");
 
     // The tabulations that ship in the wheel. No evaluation carries them.
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
@@ -979,6 +976,45 @@ fn the_photon_route_writes_every_section() {
     ] {
         assert!(out.join(f).is_file(), "{f} was not written");
     }
+
+    // And the reader takes them. Inspecting rather than loading leaves the
+    // process-wide Compton and bremsstrahlung grids alone.
+    let fe = yamc_element::photon_arrow::inspect_photon_interaction_from_arrow(out)
+        .expect("the reader loads the photon sections");
+    assert_eq!((fe.name.as_str(), fe.atomic_number), ("Fe", 26));
+    // Fe's ten subshells, K (7.1 keV) to N1, most bound first.
+    let binding: Vec<f64> = fe.shells.iter().map(|s| s.binding_energy).collect();
+    assert_eq!(fe.shells.len(), 10, "subshell binding energies {binding:?}");
+    assert_eq!(
+        fe.shells[0].index_subshell, 1,
+        "the first subshell is not K"
+    );
+    assert!(
+        (7.0e3..7.2e3).contains(&binding[0]),
+        "K binds at {} eV",
+        binding[0]
+    );
+    assert!(
+        binding.windows(2).all(|b| b[0] >= b[1]),
+        "subshells are not most bound first: {binding:?}"
+    );
+    assert!(
+        fe.has_atomic_relaxation && !fe.shells[0].transitions.is_empty(),
+        "the relaxation file's transitions did not reach the K shell"
+    );
+    // Biggs's seven Compton shells, 1s to 4s, whose shares of the 26 electrons
+    // add up to all of them.
+    assert_eq!(
+        fe.binding_energy.len(),
+        7,
+        "Compton shells {:?}",
+        fe.binding_energy
+    );
+    let electrons: f64 = fe.electron_pdf.iter().sum();
+    assert!(
+        (electrons - 1.0).abs() < 1e-12,
+        "Compton shell occupancy sums to {electrons}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
