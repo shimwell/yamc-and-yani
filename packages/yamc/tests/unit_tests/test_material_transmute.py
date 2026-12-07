@@ -284,8 +284,9 @@ def test_every_accessor_shares_the_index_of_times():
     assert len(steps) == len(results.timesteps) == len(results.times) == 3
     assert results.timesteps == [0.0, DAY, DAY]
     assert results.get_source_rates(mat_id) == [0.0, RATE, 0.0]
-    assert results.cooling_times(mat_id) == [None, 0.0, DAY]
-    assert results.cooling_times(mat_id, units="d") == [None, 0.0, pytest.approx(1.0)]
+    assert results.cooling_times(mat_id) == [-DAY, 0.0, DAY]
+    assert results.cooling_times(mat_id, units="d") == [pytest.approx(-1.0), 0.0, pytest.approx(1.0)]
+    assert results.cooling_times(mat_id + 1) == []
     assert dict(steps[1].nuclides) == dict(results.get_material(mat_id, 1).nuclides)
     assert dict(steps[-1].nuclides) == dict(
         results.get_final_material(mat_id).nuclides

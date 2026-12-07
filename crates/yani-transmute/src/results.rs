@@ -953,20 +953,18 @@ impl TransmutationResults {
     }
 
     /// For each state of `material_id`, the time since the end of its last
-    /// irradiating step (one with a non-zero source rate), in seconds, or
-    /// `None` for a state before it. A schedule that never irradiates cools
-    /// from the start. `None` when the material is unknown.
-    pub fn cooling_times(&self, material_id: u32) -> Option<Vec<Option<f64>>> {
-        let rates = self.get_source_rates(material_id)?;
+    /// irradiating step (one with a non-zero source rate), in seconds:
+    /// negative for a state before it. A schedule that never irradiates cools
+    /// from the start. Empty when the material is unknown, as `step_materials`.
+    pub fn cooling_times(&self, material_id: u32) -> Vec<f64> {
+        let Some(rates) = self.get_source_rates(material_id) else {
+            return Vec::new();
+        };
         let shutdown = rates.iter().rposition(|&r| r > 0.0).map_or(0, |s| s + 1);
-        let t0 = self.times[shutdown];
-        Some(
-            self.times
-                .iter()
-                .enumerate()
-                .map(|(i, &t)| (i >= shutdown).then_some(t - t0))
-                .collect(),
-        )
+        self.times
+            .iter()
+            .map(|t| t - self.times[shutdown])
+            .collect()
     }
 
     /// Get number of timesteps (not counting initial state).
@@ -1342,16 +1340,10 @@ mod tests {
     fn cooling_times_count_from_the_last_irradiating_step() {
         let mut results = TransmutationResults::new(vec![1.0, 2.0, 4.0, 8.0]);
         results.add_initial(7, material("initial"), vec![1.0, 0.0, 1.0, 0.0]);
-        assert_eq!(
-            results.cooling_times(7),
-            Some(vec![None, None, None, Some(0.0), Some(8.0)])
-        );
+        assert_eq!(results.cooling_times(7), vec![-7.0, -6.0, -4.0, 0.0, 8.0]);
         results.add_initial(8, material("initial"), vec![0.0; 4]);
-        assert_eq!(
-            results.cooling_times(8),
-            Some(vec![Some(0.0), Some(1.0), Some(3.0), Some(7.0), Some(15.0)])
-        );
-        assert_eq!(results.cooling_times(9), None);
+        assert_eq!(results.cooling_times(8), vec![0.0, 1.0, 3.0, 7.0, 15.0]);
+        assert!(results.cooling_times(9).is_empty());
     }
 
     #[test]

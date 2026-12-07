@@ -313,7 +313,7 @@ for e, i in keep[:4]:
 
 `days` above is the cumulative cooling time of each step, which is what the
 plots use for their x axis. `results.cooling_times(foil.id, units="d")` gives
-the same numbers off the results, one per state, with `None` for the states
+the same numbers off the results, one per state, negative for the states
 before shutdown.
 
 `transmute()` returns a `TransmutationResults`, keyed by material id.

@@ -443,8 +443,8 @@ impl PyTransmutationResults {
     /// Time since shutdown for each state, indexed as ``times``.
     ///
     /// Shutdown is the end of the material's last step with a non-zero source
-    /// rate, so a cooling curve's x axis is one call; a state before it is
-    /// ``None``. A schedule that never irradiates cools from the start.
+    /// rate, so a cooling curve's x axis is one call; a state before it has a
+    /// negative time. A schedule that never irradiates cools from the start.
     ///
     /// Args:
     ///     material_id: Material ID number.
@@ -452,20 +452,22 @@ impl PyTransmutationResults {
     ///         ``"a"`` for years and the like.
     ///
     /// Returns:
-    ///     list[float | None] | None: None if the material is not in the
-    ///     results.
+    ///     list[float]: Empty if the material is not in the results, as for
+    ///     ``step_materials``.
     ///
     /// Examples:
-    ///     >>> cooling = results.cooling_times(m.id, units="a")
-    ///     >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)]
-    ///     >>> after = [(t, d) for t, d in zip(cooling, doses) if t is not None]
+    ///     >>> # A single pulse then cooling: step 1 is shutdown, cooling follows.
+    ///     >>> years = results.cooling_times(m.id, units="a")[2:]
+    ///     >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
     #[pyo3(signature = (material_id, units="s"))]
-    fn cooling_times(&self, material_id: u32, units: &str) -> PyResult<Option<Vec<Option<f64>>>> {
+    fn cooling_times(&self, material_id: u32, units: &str) -> PyResult<Vec<f64>> {
         let factor = yamc_units::convert("s", units).map_err(PyValueError::new_err)?;
         Ok(self
             .inner
             .cooling_times(material_id)
-            .map(|times| times.into_iter().map(|t| t.map(|t| t * factor)).collect()))
+            .into_iter()
+            .map(|t| t * factor)
+            .collect())
     }
 
     /// The rate each step drove a material at, indexed as ``times``: entry
