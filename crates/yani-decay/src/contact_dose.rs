@@ -94,17 +94,19 @@ impl DoseQuantity {
         }
     }
 
-    /// The factor from this quantity's own unit to `units` (`"uSv/h"`,
-    /// `"mGy/h"`, `"Gy/s"`), or 1 for `None`. A dose rate is already per unit
-    /// of something, so `units` must be a dose rate of the same kind: Gy for
-    /// the absorbed dose in air, Sv for the effective dose.
-    pub fn unit_factor(&self, units: Option<&str>) -> Result<f64, String> {
-        match units {
-            None => Ok(1.0),
-            Some(u) => {
-                yamc_units::convert(self.units(), u).map_err(|e| format!("contact_dose: {e}"))
-            }
-        }
+    /// The quantity a dose-rate unit names, and the factor from that
+    /// quantity's own unit to it: any rate in Sv (`"uSv/h"`, `"Sv/s"`) is the
+    /// effective dose, any rate in Gy (`"mGy/h"`) the absorbed dose in air.
+    pub fn from_units(units: &str) -> Result<(Self, f64), String> {
+        [DoseQuantity::Effective, DoseQuantity::AbsorbedAir]
+            .into_iter()
+            .find_map(|q| yamc_units::convert(q.units(), units).ok().map(|f| (q, f)))
+            .ok_or_else(|| {
+                format!(
+                    "contact_dose: units must be a dose rate in Sv (effective dose) or Gy \
+                     (absorbed dose in air), such as 'uSv/h' or 'mGy/h', got '{units}'"
+                )
+            })
     }
 }
 
@@ -454,6 +456,15 @@ pub fn contact_dose_total(
 mod tests {
     use super::*;
     use yani::DecaySource;
+
+    #[test]
+    fn the_units_name_the_dose_quantity() {
+        let (q, f) = DoseQuantity::from_units("uSv/h").unwrap();
+        assert_eq!((q, f), (DoseQuantity::Effective, 1e6));
+        let (q, f) = DoseQuantity::from_units("mGy/h").unwrap();
+        assert_eq!((q, f), (DoseQuantity::AbsorbedAir, 1e3));
+        assert!(DoseQuantity::from_units("Bq").unwrap_err().contains("'Bq'"));
+    }
 
     /// Co60: the 1173 keV and 1332 keV lines, at the intensities a chain file
     /// records -- per atom per second, so `0.9985 * ln2 / 1.663e8 s` and

@@ -415,7 +415,7 @@ def test_time_below_a_limit_already_met_is_zero():
 def test_time_below_reads_the_quantity_off_the_units():
     """A dose rate in Sv/h is effective dose, and the decay is the same."""
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    start = mat.contact_dose(dose_quantity="effective", units="uSv/h")
+    start = mat.contact_dose(units="uSv/h")
     expected = math.log(10.0) / _co60_decay_constant(mat)
     assert mat.time_below(start / 10.0, "uSv/h") == pytest.approx(expected, rel=1e-5)
 
@@ -465,7 +465,7 @@ def test_contact_dose_matches_openmc():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
 
     assert mat.contact_dose() == pytest.approx(380.0531883582, rel=1e-9)
-    assert mat.contact_dose(dose_quantity="effective") == pytest.approx(
+    assert mat.contact_dose(units="Sv/h") == pytest.approx(
         380.6934275503, rel=1e-9
     )
 
@@ -507,10 +507,10 @@ def test_contact_dose_self_shielding_lowers_a_denser_host():
     assert in_lead < in_iron
 
 
-def test_contact_dose_rejects_an_unknown_quantity():
+def test_contact_dose_rejects_units_that_name_no_dose_quantity():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    with pytest.raises(ValueError, match="absorbed-air"):
-        mat.contact_dose(dose_quantity="banana")
+    with pytest.raises(ValueError, match="Sv"):
+        mat.contact_dose(units="banana")
 
 
 def test_contact_dose_rejects_a_non_positive_build_up():

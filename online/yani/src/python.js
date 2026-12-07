@@ -255,7 +255,7 @@ activity = [m.activity(by_nuclide=True${unitsArg("plot-activity")}) for m in ste
 heat = [m.decay_heat(by_nuclide=True${unitsArg("plot-heat")}) for m in steps]
 # Left at its defaults deliberately: absorbed dose in air with a build-up factor
 # of 2.0 is exactly what the page reports, so these numbers and the browser's
-# are the same numbers. Pass dose_quantity="effective" for Sv/h instead.
+# are the same numbers. Pass units="uSv/h" for the effective dose instead.
 dose = [m.contact_dose(by_nuclide=True${unitsArg("plot-dose")}) for m in steps]
 
 print(f"{len(steps)} steps, {sum(activity[0].values()):.3e} ${unitOf("plot-activity", "Bq")} at the end of the first")
