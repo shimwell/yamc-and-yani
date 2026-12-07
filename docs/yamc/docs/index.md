@@ -7,6 +7,10 @@ It supports constructive solid and mesh-based geometries, coupled neutron-photon
 transmutation, shutdown dose rate analysis, CAD geometry import, flexible tallies, and
 convenient post-processing, all accessible through a Python API.
 
+Its sister code [YANI](https://fusion-neutronics.github.io/yamc-and-yani/yani/) (Yet Another
+Nuclide Inventory) is the inventory solver behind YAMC's transmutation, also available on its own
+(`pip install yani`) for activation and depletion from a spectrum you already have.
+
 !!! tip "Try it without installing anything"
 
     [**yamc online**](https://fusion-neutronics.github.io/yamc-and-yani/yamc-online/)

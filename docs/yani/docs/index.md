@@ -8,6 +8,10 @@ inventories, activity, decay heat, contact dose, decay photon spectra,
 clearance indices and displacement damage (dpa) come out at every step, all
 through a Python API.
 
+Its sister code [YAMC](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) (Yet Another
+Monte Carlo) is a neutron and photon transport code for fusion that uses the same nuclear data and
+runs YANI coupled to transport, for when the spectrum has to come from a geometry.
+
 ```bash
 pip install yani
 ```
