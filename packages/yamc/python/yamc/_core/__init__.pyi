@@ -2581,6 +2581,72 @@ class Material:
             >>> [name for name, r in results.items() if r.clearable]
             ['Fetter', 'NRC_long', ...]
         """
+    def time_below(self, limit: builtins.float, units: builtins.str, *, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before a quantity stays below a
+        limit.
+        
+        The unit says which quantity: an activity for a unit such as ``"Bq"``,
+        ``"Bq/g"`` or ``"Ci"``, a decay heat for ``"W"``, ``"W/kg"`` or
+        ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
+        ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
+        those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
+        dose with their default ``build_up``).
+        
+        The inventory is decayed exactly, on the configured transmutation
+        chain, to whatever time it takes, so the answer does not depend on a
+        cooling schedule's steps and is never cut off at the last of them.
+        Call it on the material at shutdown, such as the irradiated step of
+        ``results.step_materials(...)``.
+        
+        The time returned is the one after which the limit holds for good. A
+        daughter growing in can lift a quantity back over a limit it had passed,
+        and passing it only to fail it later is not meeting it. Every
+        radionuclide decays away in the end, so a positive limit is always met.
+        
+        Args:
+            limit (float): The limit, in ``units``.
+            units (str): The unit of ``limit``, which also picks the quantity.
+                A total (``"Bq"``, ``"W"``) needs the material's ``volume``.
+            time_units (str): The unit of the time returned: ``"s"`` (the
+                default), ``"min"``, ``"h"``, ``"d"`` or ``"a"``.
+        
+        Returns:
+            float: The decay time, zero if the limit holds from the start.
+        
+        Examples:
+            >>> shutdown = results.step_materials(material_id=tile.id)[0]
+            >>> shutdown.time_below(10, "uSv/h", time_units="a")
+            2.7...e+05
+        """
+    def time_to_clear(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True, time_units: builtins.str = 's') -> builtins.float:
+        r"""
+        How long this material must decay before it meets a clearance limit
+        set for good.
+        
+        The assessment is ``clearance_index``'s, made on the inventory decayed
+        exactly on the configured transmutation chain, so the answer does not
+        depend on a cooling schedule's steps. As for ``time_below``, the time is
+        the one after which the material stays clear.
+        
+        Args:
+            limit_set (str): Name of the limit set, such as
+                ``"UK_EPR16_out_of_scope"``.
+            metal (bool): As for ``clearance_index()``.
+            apply_default_limit (bool): As for ``clearance_index()``.
+            exclude_daughters (bool): As for ``clearance_index()``.
+            time_units (str): The unit of the time returned, as for
+                ``time_below``.
+        
+        Returns:
+            float: The decay time, zero if the material is clear from the start.
+        
+        Raises:
+            KeyError: If no limit set has that name.
+        
+        Examples:
+            >>> shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+        """
     def mean_free_path_neutron(self, energy: builtins.float) -> builtins.float:
         r"""
         Compute neutron mean free path at a given energy.

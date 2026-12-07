@@ -7606,6 +7606,7 @@ dependencies = [
  "endf",
  "faer",
  "lzma-rs",
+ "radiological-material-clearance-finder",
  "rayon",
  "serde",
  "serde_json",
