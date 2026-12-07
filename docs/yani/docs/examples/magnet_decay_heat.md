@@ -87,27 +87,22 @@ results = yani.transmute(
     materials=[winding_pack, *constituents], schedules=schedule
 )
 
-days = []
-elapsed = 0.0
-for step in cooling:
-    elapsed += step.duration
-    days.append(elapsed / 86400)
-
-def cooled(material: yani.Material) -> list[yani.Material]:
-    return results.step_materials(material_id=material.id)[1:]
-
-pack = cooled(winding_pack)
+# Step 0 is the initial state and step 1 shutdown, so the cooling steps are 2
+# onwards, in step_materials and cooling_times alike.
+days = results.cooling_times(winding_pack.id, units="d")[2:]
+states = results.step_materials(material_id=winding_pack.id)
+pack = states[2:]
 heat = [m.decay_heat(units="W/m3") for m in pack]
 
 def at(day: float) -> float:
     """The winding pack's decay heat at the first step at or after `day`."""
     return heat[next(i for i, d in enumerate(days) if d >= day)]
 
-print(f"at shutdown: {heat[0]:.3g} W/m3")
+print(f"at shutdown: {states[1].decay_heat(units='W/m3'):.3g} W/m3")
 print(f"after a day: {at(1):.3g} W/m3, after a month: {at(30):.3g} W/m3, after a year: {at(365.25):.3g} W/m3")
 
 for m in constituents:
-    per_kg = cooled(m)[0].decay_heat(units="W/kg")
+    per_kg = results.step_materials(material_id=m.id)[1].decay_heat(units="W/kg")
     print(f"{m.name:>17}: {per_kg:.2g} W/kg at shutdown")
 ```
 

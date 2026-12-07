@@ -95,7 +95,7 @@ correlated: `std_dev` takes them as independent and `std_dev_correlated` as
 fully correlated.
 
 ```python
-for step, label in enumerate(labels, start=2):    # step 1 is the irradiation
+for step, label in enumerate(labels, start=2):    # step 1 is shutdown
     heat = results.get_decay_heat_uncertainty(winding_pack.id, step, units="W/m3")
     low, high = heat.relative_std_dev, heat.relative_std_dev_correlated
     assert low is not None and high is not None

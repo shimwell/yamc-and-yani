@@ -73,7 +73,7 @@ neutron reactions, so a second capture on a product is counted too:
 
 ```python
 for product in ["Co60", "Ni63", "Nb94", "C14"]:
-    routes = results.get_production_routes(steel.id, product, step=0, reaction_depth=2)
+    routes = results.get_production_routes(steel.id, product, step=1, reaction_depth=2)
     assert routes is not None
     print(product)
     for route in routes[:4]:

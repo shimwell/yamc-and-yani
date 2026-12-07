@@ -28,8 +28,6 @@ gives one per cell, and its group values can be passed straight in as the
 `probabilities` below. See [Spectra](../usage.md#spectra).
 
 ```python
-import math
-
 import yani
 
 yani.neutron_cross_section_data = "tendl-2025"
@@ -65,36 +63,30 @@ schedule = yani.PulseSchedule(
     steps=[yani.Pulse(rate=5e14, duration=(2, "a"), source=first_wall)] + cooling
 )
 results = tile.transmute(schedule=schedule)
-cooled = results.step_materials(material_id=tile.id)[1:]   # drop the irradiation step
+
+# One material per state: the initial tile, the tile at shutdown, then the end
+# of each cooling step. cooling_times shares that index: None before shutdown.
+states = results.step_materials(material_id=tile.id)
+years = results.cooling_times(tile.id, units="a")
+shutdown, cooled, years = states[1], states[2:], years[2:]
 ```
 
 ## When does it fall below the limit?
 
-The effective dose rate is the one handling limits are written in. 10 µSv/h is
-used here as the hands-on limit; set it to the one that applies to you. The
-crossing is interpolated between cooling steps:
+Handling limits are written in effective dose, which a unit in sieverts asks
+for (one in grays gives the absorbed dose in air). 10 µSv/h is used here as the
+hands-on limit; set it to the one that applies to you.
+[`time_below`](../usage.md#how-long-until-a-limit-is-met) decays the shutdown
+inventory exactly, to whatever time it takes, and returns the time after which
+the dose stays below the limit, so the answer does not depend on where the
+cooling steps fall or stop:
 
 ```python
-years = []
-elapsed = 0.0
-for step in cooling:
-    elapsed += step.duration
-    years.append(elapsed / (365.25 * 86400))
-dose = [m.contact_dose(dose_quantity="effective", units="uSv/h") for m in cooled]
+dose = [m.contact_dose(units="uSv/h") for m in cooled]
 
-def first_below(limit: float) -> float | None:
-    """The cooling time in years at which the dose first falls below `limit`,
-    interpolated log-log between steps, or None if it never does."""
-    for i in range(1, len(dose)):
-        if dose[i] < limit <= dose[i - 1]:
-            f = math.log(limit / dose[i - 1]) / math.log(dose[i] / dose[i - 1])
-            return years[i - 1] * (years[i] / years[i - 1]) ** f
-    return None
-
-print(f"at shutdown: {dose[0] / 1e6:.3g} Sv/h")
-t = first_below(10.0)
-print("below 10 uSv/h:", "never" if t is None else f"after {t:.3g} years")
+print(f"at shutdown: {shutdown.contact_dose(units='Sv/h'):.3g} Sv/h")
 print(f"after 1000 years: {dose[-1]:.3g} uSv/h")
+print(f"below 10 uSv/h after {shutdown.time_below(10, 'uSv/h', time_units='a'):.3g} years")
 ```
 
 ```text
@@ -124,7 +116,7 @@ for name, values in series.items():
 ax.axhline(10, color="red", linestyle="--", label="10 µSv/h")
 ax.set_xscale("log")
 ax.set_yscale("log")
-ax.set_ylim(1e-2, dose[0] * 4)
+ax.set_ylim(1e-2, max(dose) * 4)
 ax.set_xlabel("time after shutdown [years]")
 ax.set_ylabel("contact dose rate [µSv/h]")
 ax.legend(fontsize="small", ncol=2)

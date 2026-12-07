@@ -92,50 +92,38 @@ schedules = [
     for f in fluxes
 ]
 results = yani.transmute(materials=vessels, schedules=schedules)
-
-years = []
-elapsed = 0.0
-for step in cooling:
-    elapsed += step.duration
-    years.append(elapsed / (365.25 * 86400))
 ```
 
 ## When does it change category?
 
-The UK categories are thresholds on activity per tonne, so they are a
-comparison with [`activity(units="Bq/g")`](../usage.md#results). The LLW limit
-is on beta and gamma activity; the alpha limit, 4 GBq/t, does not come into it
-here, since steel makes no alpha emitters. Below VLLW,
-[`clearance_index`](../usage.md#clearance-and-disposal-limits) against the
-`UK_EPR16_out_of_scope` limits says whether the steel is radioactive waste at
-all:
+Each category is a limit set, so
+[`time_to_clear`](../usage.md#how-long-until-a-limit-is-met) answers all three
+questions: `UK_LLW` is the 12 GBq/t beta-gamma and 4 GBq/t alpha line between
+ILW and LLW, `UK_VLLW` the 4 MBq/t line below it, and `UK_EPR16_out_of_scope`
+the clearance limits below which the steel is not radioactive waste at all. It
+decays the shutdown inventory exactly, to whatever time it takes, so the
+answers do not stop at the last cooling step:
 
 ```python
-def first(condition: list[bool]) -> str:
-    """The first cooling time at which `condition` holds, or "never"."""
-    i = next((i for i, c in enumerate(condition) if c), None)
-    return "never" if i is None else f"{years[i]:.3g} years"
-
-# The UK categories, per gram: 12 GBq/t is 12,000 Bq/g and 4 MBq/t is 4 Bq/g.
-LLW, VLLW = 12e3, 4.0
-
 import matplotlib.pyplot as plt
+
+limit_sets = {"LLW": "UK_LLW", "VLLW": "UK_VLLW", "out of scope": "UK_EPR16_out_of_scope"}
 
 fig, ax = plt.subplots()
 for flux, vessel in zip(fluxes, vessels):
-    cooled = results.step_materials(material_id=vessel.id)[1:]
-    activity = [m.activity(units="Bq/g") for m in cooled]
-    index = [m.clearance_index("UK_EPR16_out_of_scope").index for m in cooled]
-    print(
-        f"{flux:.0e} n/cm2/s: {activity[0]:.3g} Bq/g at shutdown, "
-        f"LLW after {first([a <= LLW for a in activity])}, "
-        f"VLLW after {first([a <= VLLW for a in activity])}, "
-        f"out of scope after {first([x < 1 for x in index])}"
+    # The vessel at shutdown is step 1, and the cooling steps follow it.
+    states = results.step_materials(material_id=vessel.id)
+    years = results.cooling_times(vessel.id, units="a")[2:]
+    shutdown = states[1]
+    waits = ", ".join(
+        f"{name} after {shutdown.time_to_clear(limits, time_units='a'):.3g} years"
+        for name, limits in limit_sets.items()
     )
-    ax.plot(years, activity, label=f"{flux:.0e} n/cm²/s")
+    print(f"{flux:.0e} n/cm2/s: {shutdown.activity(units='Bq/g'):.3g} Bq/g at shutdown, {waits}")
+    ax.plot(years, [m.activity(units="Bq/g") for m in states[2:]], label=f"{flux:.0e} n/cm²/s")
 
-ax.axhline(LLW, color="red", linestyle="--", label="LLW limit, 12 GBq/t")
-ax.axhline(VLLW, color="orange", linestyle="--", label="VLLW limit, 4 MBq/t")
+ax.axhline(12e3, color="red", linestyle="--", label="LLW limit, 12 GBq/t")
+ax.axhline(4.0, color="orange", linestyle="--", label="VLLW limit, 4 MBq/t")
 ax.set_xscale("log")
 ax.set_yscale("log")
 ax.set_xlabel("time after shutdown [years]")
@@ -163,7 +151,7 @@ The nuclides left once the short-lived products have gone, in the middle case:
 
 ```python
 # What is left in the middle case once the short-lived products have gone.
-middle = results.step_materials(material_id=vessels[1].id)[1:]
+middle = results.step_materials(material_id=vessels[1].id)[2:]
 late = [m for y, m in zip(years, middle) if y >= 300]
 series = yani.largest_contributors(late, units="Bq/g", count=6)
 print({k: f"{v[-1]:.3g}" for k, v in series.items()})

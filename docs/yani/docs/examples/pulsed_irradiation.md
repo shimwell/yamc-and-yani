@@ -91,8 +91,7 @@ import matplotlib.pyplot as plt
 def cooled(results: yani.TransmutationResults, material: yani.Material) -> list[yani.Material]:
     return results.step_materials(material_id=material.id)[-len(cooling):]
 
-times = continuous_results.times
-seconds = [t - times[1] for t in times[2:]]   # time after shutdown
+seconds = continuous_results.cooling_times(continuous.id, units="s")[2:]
 heat = {
     "pulsed": [m.decay_heat(units="W/kg") for m in cooled(pulsed_results, pulsed)],
     "continuous": [m.decay_heat(units="W/kg") for m in cooled(continuous_results, continuous)],

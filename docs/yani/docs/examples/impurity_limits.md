@@ -80,7 +80,7 @@ results = yani.transmute(materials=list(steels.values()), schedules=schedule)
 dose = {}
 for key, steel in steels.items():
     after = results.step_materials(material_id=steel.id)[-1]
-    dose[key] = after.contact_dose(dose_quantity="effective", units="uSv/h")
+    dose[key] = after.contact_dose(units="uSv/h")
 for co in cobalt:
     print(f"Co {co:>4g} wppm:", ", ".join(f"{dose[nb, co]:.3g}" for nb in niobium), "uSv/h")
 ```
@@ -124,7 +124,7 @@ for steel in [purest, purer]:
     after = check.step_materials(material_id=steel.id)[-1]
     top = yani.largest_contributors([after], units="uSv/h", count=4)
     print(steel.name, {name: f"{values[0]:.2g}" for name, values in top.items()})
-routes = check.get_production_routes(purer.id, "Co60", step=0, reaction_depth=2)
+routes = check.get_production_routes(purer.id, "Co60", step=1, reaction_depth=2)
 assert routes is not None
 for route in routes[:3]:
     print(f"  {route['route']:<44} {route['share']:6.1%}")

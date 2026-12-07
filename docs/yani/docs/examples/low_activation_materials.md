@@ -85,36 +85,30 @@ schedule = yani.PulseSchedule(
 )
 results = yani.transmute(materials=alloys, schedules=schedule)
 
-# times starts at 0, before the first step, so the cooling steps end at times[2:].
-times = results.times
-years = [(t - times[1]) / (365.25 * 86400) for t in times[2:]]
-
-def cooled(alloy: yani.Material) -> list[yani.Material]:
-    """The alloy at the end of each cooling step (step_materials holds the end
-    of each step, the irradiation first)."""
-    return results.step_materials(material_id=alloy.id)[1:]
+# Step 0 is the initial alloy and step 1 shutdown, so the cooling steps are 2
+# onwards, in step_materials and cooling_times alike.
+years = results.cooling_times(alloys[0].id, units="a")[2:]
 ```
 
 ## Compare them
 
 The limits are the ones used in fusion waste studies: 10 mSv/h for recycling
 by remote handling, 10 µSv/h for hands-on recycling, and the UK's 12 GBq/t
-(12,000 Bq/g) of beta and gamma activity for low-level waste:
+(12,000 Bq/g) of beta and gamma activity for low-level waste, the `UK_LLW`
+limit set. [`time_below`](../usage.md#how-long-until-a-limit-is-met) and
+`time_to_clear` decay the shutdown inventory exactly, to whatever time it
+takes, so the answers are not cut off at the last cooling step:
 
 ```python
-def first(below: list[bool]) -> str:
-    """The first cooling time at which `below` holds, or "never"."""
-    return next((f"after {years[i]:.3g} years" for i, b in enumerate(below) if b), "never")
-
 dose = {}
 for alloy in alloys:
-    steps = cooled(alloy)
-    dose[alloy.name] = [m.contact_dose(dose_quantity="effective", units="Sv/h") for m in steps]
-    activity = [m.activity(units="Bq/g") for m in steps]
-    print(f"{alloy.name}: {steps[0].decay_heat(units='W/kg'):.3g} W/kg after a day, "
-          f"remote recycling {first([d < 1e-2 for d in dose[alloy.name]])}, "
-          f"hands-on {first([d < 1e-5 for d in dose[alloy.name]])}, "
-          f"LLW {first([a < 12e3 for a in activity])}")
+    steps = results.step_materials(material_id=alloy.id)
+    shutdown = steps[1]
+    dose[alloy.name] = [m.contact_dose(units="Sv/h") for m in steps[2:]]
+    print(f"{alloy.name}: {steps[2].decay_heat(units='W/kg'):.3g} W/kg after a day, "
+          f"remote recycling after {shutdown.time_below(10, 'mSv/h', time_units='a'):.3g} years, "
+          f"hands-on after {shutdown.time_below(10, 'uSv/h', time_units='a'):.3g} years, "
+          f"LLW after {shutdown.time_to_clear('UK_LLW', time_units='a'):.3g} years")
 ```
 
 ```text
@@ -163,7 +157,8 @@ decides the waste category, for one step:
 
 ```python
 for alloy in alloys:
-    at_100 = next(m for m, y in zip(cooled(alloy), years) if y >= 100)
+    cooled = results.step_materials(material_id=alloy.id)[2:]
+    at_100 = next(m for m, y in zip(cooled, years) if y >= 100)
     top = yani.largest_contributors([at_100], units="Bq/g", count=3)
     print(alloy.name, {name: f"{values[0]:.2g}" for name, values in top.items()})
 ```

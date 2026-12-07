@@ -102,15 +102,14 @@ shielded, and hardly changes.
 ```python
 import matplotlib.pyplot as plt
 
-# times starts at 0, before the first step, so the cooling steps end at times[2:].
-times = shielded_results.times
-years = [(t - times[1]) / (365.25 * 86400) for t in times[2:]]
+# Step 0 is the initial block and step 1 shutdown, so the cooling steps are 2
+# onwards, in step_materials and cooling_times alike.
+years = shielded_results.cooling_times(shielded.id, units="a")[2:]
 dose = {}
 for label, results, block in [("dilute", dilute_results, dilute),
                               ("self-shielded", shielded_results, shielded)]:
-    # step_materials holds the end of each step: the irradiation, then cooling.
-    cooled = results.step_materials(material_id=block.id)[1:]
-    dose[label] = [m.contact_dose(dose_quantity="effective", units="Sv/h") for m in cooled]
+    cooled = results.step_materials(material_id=block.id)[2:]
+    dose[label] = [m.contact_dose(units="Sv/h") for m in cooled]
 
 for i in [0, 10, 20, 30, 39]:  # an hour, half a day, two months, 4 and 100 years
     print(f"{years[i]:9.3g} years: dilute {dose['dilute'][i]:.3g} Sv/h, "
