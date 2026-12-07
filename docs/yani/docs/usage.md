@@ -13,15 +13,18 @@ reads an unset one is refused (see [Nuclear data settings](#nuclear-data-setting
 
 An irradiation history is one `PulseSchedule` built from `Pulse` (irradiation) and
 `Cooldown` (decay only) steps, in order. Every step carries a duration, either
-seconds as a plain number or a `(value, unit)` tuple:
+seconds as a plain number or a `(value, unit)` tuple. Each unit has one symbol,
+the same as everywhere else in yani and yamc:
 
-| unit | accepted spellings |
+| unit | symbol |
 | --- | --- |
-| seconds | `s`, `sec`, `second`, `seconds` |
-| minutes | `min`, `minute`, `minutes` |
-| hours | `h`, `hr`, `hour`, `hours` |
-| days | `d`, `day`, `days` |
-| years | `a`, `y`, `yr`, `year`, `years` (365.25 days) |
+| seconds | `s` (and `ms`, `us`, `ns`) |
+| minutes | `min` |
+| hours | `h` |
+| days | `d` |
+| years | `a` (a Julian year of 365.25 days) |
+
+Any other spelling, such as `"hours"` or `"yr"`, raises and names the symbol.
 
 <!-- doctest: skip -->
 ```python
