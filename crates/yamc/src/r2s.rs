@@ -1,6 +1,6 @@
 //! Rigorous two-step (R2S) shutdown dose rate, on cells or cell-under-mesh.
 //!
-//! D1S ([`crate::shutdown_dose`]) carries each decay photon from the neutron
+//! N1S ([`crate::shutdown_dose`]) carries each decay photon from the neutron
 //! reaction that made its emitter, so it only sees emitters made in one
 //! reaction from the irradiated composition: an activation product that is
 //! itself activated (Co59 -> Co60 -> Co61, or the W and Re chains) and burnup
@@ -32,7 +32,7 @@
 //! The source is uniform within a region, so cells with a steep flux gradient
 //! should be split, or a mesh used. A region is sampled where it was
 //! activated and carried to where it is in the step's configuration by
-//! [`decay_site`], as D1S emitters are: a cell of a moved body moves with it,
+//! [`decay_site`], as N1S emitters are: a cell of a moved body moves with it,
 //! and a cell of a body taken out emits nothing. The pulses must all
 //! irradiate one configuration with one source. Voxels no neutron reaches are
 //! not activated.
@@ -910,7 +910,7 @@ pub fn simulate_r2s(
     if pulses.len() > 1 {
         return Err(
             "R2S needs every pulse to irradiate the same configuration with the same source; \
-             use method='d1s' for a schedule whose pulses differ"
+             use method='n1s' for a schedule whose pulses differ"
                 .into(),
         );
     }

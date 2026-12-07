@@ -79,7 +79,7 @@ use yani_transmute::uncertainty::{
 ///   (between the lines' dRI, between a normalisation and its lines, between
 ///   gamma and x-ray spectra), so each output is evaluated at both ends:
 ///   ``Estimate.std_dev`` takes them independent and
-///   ``Estimate.std_dev_correlated`` fully correlated. A D1S dose
+///   ``Estimate.std_dev_correlated`` fully correlated. A N1S dose
 ///   (``PulseSchedule.time_correct_tally``) draws the normalisations alone;
 /// - ``"fission_yield"``: each fissioning parent's independent yields (MT=454),
 ///   from the DY the evaluation states on each, drawn on the tape's own

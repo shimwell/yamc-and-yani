@@ -1,7 +1,7 @@
 //! `yamc.simulate_shutdown_dose`: the shutdown dose rate of one model over a
 //! schedule whose steps may move or take out its bodies. A thin wrapper:
 //! grouping the steps' layouts into configurations and their sources into
-//! sets here, the methods in `yamc::shutdown_dose` (D1S) and `yamc::r2s`.
+//! sets here, the methods in `yamc::shutdown_dose` (N1S) and `yamc::r2s`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ use crate::tally::PyTally;
 /// has none. Every step is observed at its end.
 ///
 /// Each history transports one source neutron per irradiation (a distinct
-/// layout and source among the pulses) with decay photons (D1S). Every decay
+/// layout and source among the pulses) with decay photons (N1S). Every decay
 /// photon is then carried, with its emitter, to where that emitter is in each
 /// layout the schedule is observed in (moved with its body, or nowhere for a
 /// body taken out) and transported there. The history's dose at the end of
@@ -41,7 +41,7 @@ use crate::tally::PyTally;
 /// those per-history doses, so it covers the neutron and the photon transport
 /// and the correlation between radionuclides, irradiations and layouts that
 /// one history carries. For a machine that never changes the estimate is
-/// that of the single-model D1S run (``use_decay_photons`` with
+/// that of the single-model N1S run (``use_decay_photons`` with
 /// ``schedule.time_correct_tally``): the same expectation and the same
 /// standard error. As there, only the decay photons themselves score, not the
 /// photons they make. The copies of one decay photon in different layouts use
@@ -84,7 +84,7 @@ use crate::tally::PyTally;
 ///         ``total_particles`` and ``max_runtime`` is needed.
 ///     seed: Base random seed.
 ///     threads: Worker threads; ``None`` uses all cores.
-///     method: ``"d1s"`` (one-step) or ``"r2s"`` (cell inventories, one
+///     method: ``"n1s"`` (one-step) or ``"r2s"`` (cell inventories, one
 ///         photon run per step).
 ///     mesh: With ``method="r2s"``, a mesh over the activated components for
 ///         cell-under-mesh R2S, each element's part of every material-filled
@@ -113,7 +113,7 @@ use crate::tally::PyTally;
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="d1s", mesh=None, max_runtime=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn simulate_shutdown_dose(
     py: Python<'_>,
@@ -134,16 +134,16 @@ pub fn simulate_shutdown_dose(
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
     let mesh = mesh.map(r2s_mesh).transpose()?;
     match (method, &mesh) {
-        ("r2s", _) | ("d1s", None) => {}
-        ("d1s", Some(_)) => {
+        ("r2s", _) | ("n1s", None) => {}
+        ("n1s", Some(_)) => {
             return Err(PyValueError::new_err(
-                "mesh is for method=\"r2s\" (cell-under-mesh); D1S photons are born where \
+                "mesh is for method=\"r2s\" (cell-under-mesh); N1S photons are born where \
                  their reactions happen and need no mesh",
             ));
         }
         _ => {
             return Err(PyValueError::new_err(format!(
-                "method must be \"d1s\" or \"r2s\", got \"{method}\""
+                "method must be \"n1s\" or \"r2s\", got \"{method}\""
             )));
         }
     }
@@ -237,7 +237,7 @@ pub fn simulate_shutdown_dose(
     let model = &model.inner;
     let dose = py
         .detach(|| match method {
-            "d1s" => yamc::shutdown_dose::simulate_shutdown_dose(
+            "n1s" => yamc::shutdown_dose::simulate_shutdown_dose(
                 model,
                 &configurations,
                 &sources,

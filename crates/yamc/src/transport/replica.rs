@@ -42,7 +42,7 @@
 //!   expectation conserves `weight · r_k` too, because `r_k` rides along
 //!   unchanged: survivors and split copies keep the ratios.
 //! - **Photons** are born with their neutron's ratio before the collision
-//!   times their own reaction's `σ'_mt / σ_mt` (prompt production and D1S
+//!   times their own reaction's `σ'_mt / σ_mt` (prompt production and N1S
 //!   decay photons alike, a sum such as MT 3 or MT 103 read through its
 //!   partials). Photon data carries no covariance, so their flights,
 //!   collisions and secondaries keep the ratios and every photon tally and
@@ -414,7 +414,7 @@ struct ReplicaNuclide {
     resonance: Option<ResonanceTables>,
     /// Per summed MT (held as a redundant row, or not held but with held
     /// components), its row where held and the partials it sums: what a
-    /// photon produced by the sum, or a D1S channel keyed on it, reads its
+    /// photon produced by the sum, or a N1S channel keyed on it, reads its
     /// replica factor from ([`ReplicaContext::reaction_factor`]).
     sums: HashMap<i32, SumOfPartials>,
     /// Its total cross section (MT 1), for the delta-tracking majorant's
@@ -1275,7 +1275,7 @@ impl ReplicaContext {
             None => None,
         };
 
-        // Every sum a photon's or a D1S channel's reaction may name: the
+        // Every sum a photon's or a N1S channel's reaction may name: the
         // nuclide's redundant rows, and the ENDF sums whose components it
         // holds without the sum itself.
         let mut sums = HashMap::new();
@@ -1474,7 +1474,7 @@ impl ReplicaContext {
     /// The factor `σ'_mt,k / σ_mt` of a reaction on `nuclide` at `e` that
     /// need not be a partial the collision sampled: [`Self::collision_factor`]
     /// for a partial, and for a sum (a photon production keyed on MT 3 or 4,
-    /// a D1S channel keyed on MT 103 whose partials are MT 600 to 649) one
+    /// a N1S channel keyed on MT 103 whose partials are MT 600 to 649) one
     /// plus each partial's change over the sum, `Σ_p Δσ_p,k / σ_mt`. The
     /// sum is its own row where the nuclide holds one, its partials' sum
     /// otherwise.

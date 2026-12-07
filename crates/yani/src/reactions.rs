@@ -5,10 +5,10 @@
 //! in `yani-transmute` because the names are the chain file's own vocabulary,
 //! produced by the chain reader in this crate, and because more than one
 //! consumer needs to resolve them: the transmutation driver in `yani-transmute`
-//! and D1S decay photon production in `yamc-physics`.
+//! and N1S decay photon production in `yamc-physics`.
 //!
 //! Keeping a second copy is how `(n,2nd)` came to be mapped to MT 35
-//! ((n,nd2a)) in the D1S path while every other copy in the workspace, and the
+//! ((n,nd2a)) in the N1S path while every other copy in the workspace, and the
 //! `endf` chain builder that wrote the names, said MT 11.
 
 use std::collections::HashMap;
@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     /// `(n,2nd)` is MT 11 and `(n,nd2a)` is MT 35. These two were swapped in the
-    /// D1S copy of this table, so D1S decay photon production looked up the
+    /// N1S copy of this table, so N1S decay photon production looked up the
     /// wrong channel's cross section for every `(n,2nd)` chain reaction.
     #[test]
     fn two_neutron_deuteron_is_mt_11_not_35() {

@@ -1,6 +1,6 @@
-//! D1S decay photons drawn from a continuum on the GPU.
+//! N1S decay photons drawn from a continuum on the GPU.
 //!
-//! The Fe56 sphere of `gpu_d1s_decay_photon.rs`, with Mn56's photon lines
+//! The Fe56 sphere of `gpu_n1s_decay_photon.rs`, with Mn56's photon lines
 //! swapped for two continua: one linear-linear and one histogram, on grids
 //! chosen so their shapes put different shares in each energy bin. The CPU
 //! draws them with `sample_continuum_energy`; the GPU kernel must draw the
@@ -87,7 +87,7 @@ fn continuum_chain() -> std::path::PathBuf {
         },
         uncertainty: None,
     });
-    let dir = std::env::temp_dir().join(format!("yamc-d1s-continuum-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("yamc-n1s-continuum-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     yani::export_chain_parts(&chain, &dir, Some("endf-b8.1"), "test").expect("export the chain");
     dir
@@ -159,7 +159,7 @@ fn fe_sphere_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, Transpo
 }
 
 #[test]
-fn gpu_d1s_draws_a_decay_photon_continuum_as_the_cpu_does() {
+fn gpu_n1s_draws_a_decay_photon_continuum_as_the_cpu_does() {
     if !data_present() {
         eprintln!("skipping -- test data / chain not found");
         return;
@@ -185,9 +185,9 @@ fn gpu_d1s_draws_a_decay_photon_continuum_as_the_cpu_does() {
             threads: Some(1),
             ..settings
         })
-        .expect("CPU D1S transport");
+        .expect("CPU N1S transport");
     let (mut gpu_m, gpu_tally, settings) = fe_sphere_model(11, n_particles);
-    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU D1S draws a continuum");
+    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU N1S draws a continuum");
     let _ = std::fs::remove_dir_all(&chain);
 
     let cpu = cpu_tally.get_mean();

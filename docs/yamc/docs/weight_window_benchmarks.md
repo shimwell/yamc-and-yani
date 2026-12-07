@@ -32,7 +32,7 @@ dogleg (on axis for the first half, then offset). Neutron sources are
 | `n_water` | neutrons | 100 cm water | neutrons that thermalise |
 | `g_tungsten` | photons | 10 cm tungsten | high-Z, where photons attenuate fast |
 | `c_steel_water` | neutrons and photons | 80 cm of 10 cm steel and water layers | a fusion-like shield and its capture photons |
-| `d_steel` | neutrons, then decay photons | 40 cm steel | shutdown dose (D1S) at 10^6 s, when Co58, Co60 and Mn54 all count |
+| `d_steel` | neutrons, then decay photons | 40 cm steel | shutdown dose (N1S) at 10^6 s, when Co58, Co60 and Mn54 all count |
 | `d_steel_water` | neutrons, then decay photons | 40 cm of steel and water layers | shutdown dose a year after shutdown, when Co60 leads |
 | `n_two_detectors` | neutrons | the offset duct, and a second detector behind solid concrete | windows for two targets, one easy and one hard |
 | `n_iron` | neutrons | an iron block the size of SINBAD's ISPRA-Fe mock-up | the flux above 1 MeV at 94 cm, where He et al. (PHYSOR 2020) report a 1049x speed-up over analog |

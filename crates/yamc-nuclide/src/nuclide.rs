@@ -288,7 +288,7 @@ pub struct FastXSGrid {
     pub(crate) photon_rxn_xs: std::sync::OnceLock<F64Buffer>,
     /// Reaction pointers for each photon-producing MT.
     pub photon_rxn_reactions: Vec<Arc<Reaction>>,
-    /// MT numbers for absorption-only (D1S decay-photon-lookup) channels,
+    /// MT numbers for absorption-only (N1S decay-photon-lookup) channels,
     /// parallel to `absorption_mt_xs`. Contains non-redundant absorption
     /// reactions (MT 103-117 etc.) not already in photon_rxn_xs.
     pub absorption_mt_numbers: Vec<i32>,
@@ -296,8 +296,8 @@ pub struct FastXSGrid {
     /// `absorption_mt_numbers`, from which its table is built on first use.
     pub absorption_mt_reactions: Vec<Arc<Reaction>>,
     /// Row-major `[n_energies, n_absorption_mts]` XS matrix for absorption-only
-    /// channels used by D1S decay photon lookup. Built on first use through
-    /// [`FastXSGrid::absorption_mt_xs`], since only a D1S run reads it.
+    /// channels used by N1S decay photon lookup. Built on first use through
+    /// [`FastXSGrid::absorption_mt_xs`], since only a N1S run reads it.
     pub(crate) absorption_mt_xs: std::sync::OnceLock<F64Buffer>,
     /// Pre-computed delayed photon scaling factor at each energy point.
     /// For fission reactions, photon production yield is multiplied by this factor

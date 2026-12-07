@@ -331,7 +331,7 @@ def test_window_applies_on_decay_photons():
     )
     analog = run(build(particle="photon", decay=True))
     ww = run(build(particle="photon", decay=True, vr=[wwb]))
-    assert_unbiased(analog[:2], ww[:2], "D1S decay-photon window")
+    assert_unbiased(analog[:2], ww[:2], "N1S decay-photon window")
 
 
 def test_window_is_rejected_on_gpu():

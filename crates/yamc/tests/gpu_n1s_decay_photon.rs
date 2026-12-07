@@ -1,4 +1,4 @@
-//! D1S (Direct-1-Step) decay-photon GPU dispatch acceptance test.
+//! N1S (Novel-1-Step) decay-photon GPU dispatch acceptance test.
 //!
 //! A 14 MeV neutron point source in a single-material Fe56 sphere with
 //! `transport_secondary_photons = true` and `use_decay_photons = true`. Fe56
@@ -11,12 +11,12 @@
 //! Claims:
 //!   (a) the GPU per-parent photon flux tally agrees with the CPU within a
 //!       statistical / model-fidelity band (the GPU photon physics is the same
-//!       approximate kernel the `gpu_photon_*` tests already bound; D1S adds the
+//!       approximate kernel the `gpu_photon_*` tests already bound; N1S adds the
 //!       decay SOURCE of those photons and the parent-nuclide binning);
-//!   (b) the GPU neutron flux from the D1S run equals the GPU neutron-ONLY run
+//!   (b) the GPU neutron flux from the N1S run equals the GPU neutron-ONLY run
 //!       -- decay emission must not perturb neutron transport (child-seed
 //!       isolation in the kernel);
-//!   (c) the D1S run does not overflow the photon bank;
+//!   (c) the N1S run does not overflow the photon bank;
 //!   (d) the parent-nuclide-binned photon flux is non-zero (Mn56 decay photons
 //!       are actually produced, transported, and binned).
 
@@ -105,10 +105,10 @@ fn fe_sphere_geo_source(radius: f64) -> (Geometry, ParticleSource, u32) {
     (geometry, source, cell_id)
 }
 
-/// D1S model: a neutron flux tally (Neutron-filtered) and a photon flux tally
+/// N1S model: a neutron flux tally (Neutron-filtered) and a photon flux tally
 /// binned by `parent_nuclides=["Mn56"]` with a coarse energy filter. The chain
 /// is wired via the global transmutation config inside this function.
-fn d1s_fe_sphere(
+fn n1s_fe_sphere(
     seed: u64,
     radius: f64,
     n_particles: usize,
@@ -199,9 +199,9 @@ fn neutron_only_fe_sphere(
 }
 
 #[test]
-fn gpu_d1s_decay_photon_matches_cpu() {
+fn gpu_n1s_decay_photon_matches_cpu() {
     if !data_present() {
-        eprintln!("skipping gpu_d1s_decay_photon_matches_cpu -- test data / chain not found");
+        eprintln!("skipping gpu_n1s_decay_photon_matches_cpu -- test data / chain not found");
         return;
     }
     if yamc_gpu::GpuContext::new().is_err() {
@@ -209,7 +209,7 @@ fn gpu_d1s_decay_photon_matches_cpu() {
         return;
     }
 
-    // D1S requires the transmutation chain via the global config. Set it once.
+    // N1S requires the transmutation chain via the global config. Set it once.
     {
         // Per-subsection transmutation config (the single-file setter was
         // removed in the transmutation split); point all three parts at the
@@ -227,19 +227,19 @@ fn gpu_d1s_decay_photon_matches_cpu() {
     let n_particles = 4_000;
 
     // --- CPU reference (single coupled transport loop) ---
-    let (mut cpu_m, cpu_neutron, cpu_photon, settings) = d1s_fe_sphere(seed, radius, n_particles);
+    let (mut cpu_m, cpu_neutron, cpu_photon, settings) = n1s_fe_sphere(seed, radius, n_particles);
     cpu_m
         .simulate_transport(&TransportSettings {
             threads: Some(1),
             ..settings
         })
-        .expect("CPU D1S transport");
+        .expect("CPU N1S transport");
     let cpu_neutron_flux = cpu_neutron.get_mean();
     let cpu_photon_flux = cpu_photon.get_mean();
 
-    // --- GPU D1S (two-pass: neutron bank -> photon sub-pass) ---
-    let (mut gpu_m, gpu_neutron, gpu_photon, settings) = d1s_fe_sphere(seed, radius, n_particles);
-    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU D1S dispatch");
+    // --- GPU N1S (two-pass: neutron bank -> photon sub-pass) ---
+    let (mut gpu_m, gpu_neutron, gpu_photon, settings) = n1s_fe_sphere(seed, radius, n_particles);
+    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU N1S dispatch");
     let gpu_neutron_flux = gpu_neutron.get_mean();
     let gpu_photon_flux = gpu_photon.get_mean();
 
@@ -255,10 +255,10 @@ fn gpu_d1s_decay_photon_matches_cpu() {
     let gpu_n: f64 = gpu_neutron_flux.iter().sum();
     let gpu_no: f64 = gpu_n_only_flux.iter().sum();
     println!(
-        "D1S Mn56 photon flux: CPU {cpu_p:.6e}  GPU {gpu_p:.6e}  ratio {:.3}",
+        "N1S Mn56 photon flux: CPU {cpu_p:.6e}  GPU {gpu_p:.6e}  ratio {:.3}",
         gpu_p / cpu_p
     );
-    println!("neutron flux: CPU {cpu_n:.6e}  GPU(D1S) {gpu_n:.6e}  GPU(n-only) {gpu_no:.6e}");
+    println!("neutron flux: CPU {cpu_n:.6e}  GPU(N1S) {gpu_n:.6e}  GPU(n-only) {gpu_no:.6e}");
     println!(
         "per-(parent,energy) photon bins: CPU {:?}  GPU {:?}",
         cpu_photon_flux, gpu_photon_flux
@@ -275,17 +275,17 @@ fn gpu_d1s_decay_photon_matches_cpu() {
     );
 
     // (a) GPU per-parent photon flux agrees with CPU within a wide band (same
-    // model-fidelity tolerance the coupled photon test uses; D1S inherits the
+    // model-fidelity tolerance the coupled photon test uses; N1S inherits the
     // same approximate GPU photon kernel).
     let ratio = gpu_p / cpu_p;
     assert!(
         (0.80..=1.25).contains(&ratio),
-        "D1S photon flux GPU/CPU ratio {ratio:.3} outside [0.80, 1.25] (CPU {cpu_p:.6e}, GPU {gpu_p:.6e})"
+        "N1S photon flux GPU/CPU ratio {ratio:.3} outside [0.80, 1.25] (CPU {cpu_p:.6e}, GPU {gpu_p:.6e})"
     );
 
     // (b) Decay emission does not perturb neutron transport (child-seed
     // isolation). This is bit-exact at the kernel level (yamc-gpu
-    // `cpu_gpu_equivalence`). The D1S run is ALSO
+    // `cpu_gpu_equivalence`). The N1S run is ALSO
     // batch-free (per-source) and uses the SAME fixed launch chunk as the
     // neutron-only baseline, so both transport the identical source neutrons and
     // agree to a tight band (only f64 round-off in the per-source vs per-history
@@ -294,7 +294,7 @@ fn gpu_d1s_decay_photon_matches_cpu() {
     let n_only_ratio = gpu_n / gpu_no;
     assert!(
         (0.999..=1.001).contains(&n_only_ratio),
-        "GPU D1S neutron flux diverged from the neutron-only run (batch-free, same \
+        "GPU N1S neutron flux diverged from the neutron-only run (batch-free, same \
          chunk) (sum ratio {n_only_ratio:.6}); child-seed isolation may be broken"
     );
 

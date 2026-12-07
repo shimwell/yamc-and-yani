@@ -171,7 +171,7 @@ fn multi_cell_photon_transport_kernel(
     // every tally score site. Fresh-source photons pass all-1.0 so the
     // factor is a no-op (byte-identical to the pre-weight kernel).
     weights_in: &[f64],
-    // Per-particle D1S parent-nuclide id (one u32 per source particle, same
+    // Per-particle N1S parent-nuclide id (one u32 per source particle, same
     // indexing as `energies_in`). Read once into a per-thread register so every
     // secondary (fluorescence / Auger TTB / annihilation / brem) the photon
     // spawns inherits it -- they all score into the same parent-nuclide bin.
@@ -244,7 +244,7 @@ fn multi_cell_photon_transport_kernel(
     // branch runs a parallel loop for `== 1`, so a tally never gets
     // both contributions. Length `n_tallies`.
     tally_is_collision: &[u32],
-    // D1S `parent_nuclides` tally dimension. `tally_n_parent[t]` is the number
+    // N1S `parent_nuclides` tally dimension. `tally_n_parent[t]` is the number
     // of parent-nuclide bins (1 = no parent filter, the parent dimension
     // collapses). `tally_parent_ids[tally_parent_offsets[t] ..
     // tally_parent_offsets[t+1]]` are the filter's resolved parent ids in bin
@@ -463,17 +463,17 @@ fn multi_cell_photon_transport_kernel(
     // sources pass 1.0, making the factor a no-op.
     let weight = weights_in[pos];
 
-    // D1S parent-nuclide id for this primary, read once. `0` for prompt /
+    // N1S parent-nuclide id for this primary, read once. `0` for prompt /
     // fresh-source photons -- the parent dimension collapses.
     let parent_id = parent_in[pos];
-    // Parent-nuclide id of the particle CURRENTLY in transport, for D1S
+    // Parent-nuclide id of the particle CURRENTLY in transport, for N1S
     // `parent_nuclides` flux attribution. The primary photon (and its in-place
     // coherent/incoherent scatters) keeps `parent_id`; every transport-born
     // SECONDARY (fluorescence / Auger / annihilation / brem, drained from the
     // cascade stack below) is a fresh photon with NO radionuclide parent -- the
     // CPU/OpenMC reference does not attribute these to the source nuclide, so
     // they must not be binned into the parent's flux (attributing
-    // them over-predicted the D1S irradiation-phase photon flux by ~2% in the
+    // them over-predicted the N1S irradiation-phase photon flux by ~2% in the
     // thick sphere, where the secondary fraction is appreciable). Set to 0 when
     // a stack secondary is promoted to the transport variables.
     let mut current_parent = parent_id;
@@ -580,7 +580,7 @@ fn multi_cell_photon_transport_kernel(
                 pz = stack_pz[stack_size as usize];
                 current_depth = stack_depth[stack_size as usize];
                 alive = 1u32;
-                // Transport-born secondary: drop the D1S parent attribution so
+                // Transport-born secondary: drop the N1S parent attribution so
                 // its flux is not binned into the source radionuclide.
                 current_parent = 0u32;
                 on_surface = 4_294_967_295u32;
@@ -969,7 +969,7 @@ fn multi_cell_photon_transport_kernel(
                     // so they never get both contributions.
                     let in_tally = cell_bin != 4_294_967_295u32;
                     let track_length_tally = tally_is_collision[t as usize] == 0u32;
-                    // D1S parent-nuclide bin. n_parent == 1 -> bin 0, always
+                    // N1S parent-nuclide bin. n_parent == 1 -> bin 0, always
                     // scores (byte-identical to no parent dimension). n_parent
                     // > 1 -> scan the filter's resolved ids for this photon's
                     // parent; if not found, skip (parent_ok = false).
@@ -1207,7 +1207,7 @@ fn multi_cell_photon_transport_kernel(
                         let cell_bin_c = tally_cell_to_bin[(tc * n_cells + cell) as usize];
                         let in_tally_c = cell_bin_c != 4_294_967_295u32;
                         let collision_tally = tally_is_collision[tc as usize] == 1u32;
-                        // D1S parent-nuclide bin (same scan as the track-length
+                        // N1S parent-nuclide bin (same scan as the track-length
                         // block above).
                         let n_parent_c = tally_n_parent[tc as usize];
                         let mut parent_bin_c = 0u32;
@@ -3343,7 +3343,7 @@ fn multi_cell_photon_transport_kernel(
                                     is_heating_h = true;
                                 }
                             }
-                            // D1S parent-nuclide bin (same scan as block 8a).
+                            // N1S parent-nuclide bin (same scan as block 8a).
                             let n_parent_h = tally_n_parent[th as usize];
                             let mut parent_bin_h = 0u32;
                             let mut parent_ok_h = true;
@@ -3869,7 +3869,7 @@ pub fn run_multi_cell_photon_transport(
     // sources pass all-1.0; banked coupled photons carry the emitting
     // neutron's weight. Applied at every tally score site.
     weights_in: &[f64],
-    // Per-particle D1S parent-nuclide id (length == `seeds.len()`). `0` (no
+    // Per-particle N1S parent-nuclide id (length == `seeds.len()`). `0` (no
     // parent) for prompt / fresh-source photons. Carried as a per-thread
     // register so every secondary the photon spawns inherits it; used by the
     // `parent_nuclides` tally binning. Fresh-source photons pass all-zero, so
@@ -3946,7 +3946,7 @@ pub fn run_multi_cell_photon_transport(
     // Tally variance mode: `PerStep` is the byte-identical
     // batch-means path; `PerHistory` flushes per-history sum + sum_sq into a doubled
     // `tally_out`; `PerSource` scatters per-history sums into `src_acc` keyed by
-    // `source_idx` (for coupled/mixed/D1S secondary/decay photons).
+    // `source_idx` (for coupled/mixed/N1S secondary/decay photons).
     variance: TallyVarianceMode,
 ) -> PhotonMultiCellResult {
     assert!(

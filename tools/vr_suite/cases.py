@@ -48,7 +48,7 @@ class Case:
     # global figure of merit (see ``interleave.py``); None if the case has none.
     global_tally: str | None = None
     # For a shutdown-dose case: the detector tally's results to the dose and
-    # its standard deviation at every cooling step of :data:`D1S_STEPS` (see
+    # its standard deviation at every cooling step of :data:`N1S_STEPS` (see
     # :func:`detector_result`), and the step the case is judged at. None for a
     # case scored on the tally itself.
     dose: Callable | None = None
@@ -65,19 +65,19 @@ def detector_result(results, case, tally=None):
     r = results[name]
     if case.dose is not None and name == case.tally:
         mean, std = case.dose(r)
-        i = list(D1S_STEPS).index(case.dose_step)
+        i = list(N1S_STEPS).index(case.dose_step)
         return mean[i], (std[i] / mean[i] if mean[i] > 0 else float("nan")), None
     return r.mean[0], r.relative_error[0], (r.variance_of_variance or [None])[0]
 
 
 def doses(results, case):
-    """A shutdown-dose case's dose at every step of :data:`D1S_STEPS`, as
+    """A shutdown-dose case's dose at every step of :data:`N1S_STEPS`, as
     ``{step: [mean, relative error]}``; None for any other case."""
     if case.dose is None:
         return None
     mean, std = case.dose(results[case.tally])
     return {
-        step: [m, (e / m if m > 0 else float("nan"))] for step, m, e in zip(D1S_STEPS, mean, std)
+        step: [m, (e / m if m > 0 else float("nan"))] for step, m, e in zip(N1S_STEPS, mean, std)
     }
 
 
@@ -150,30 +150,30 @@ def _material(name):
     return yamc.materials.pnnl.material(name, name=name.split(",")[0].lower())
 
 
-# A shutdown-dose (D1S) case's irradiation: the source at D1S_RATE neutrons
-# per second for D1S_IRRADIATION, then cooling to each time of D1S_STEPS
+# A shutdown-dose (N1S) case's irradiation: the source at N1S_RATE neutrons
+# per second for N1S_IRRADIATION, then cooling to each time of N1S_STEPS
 # after shutdown. Each case is judged at one of them, and every run records
 # them all. 10^6 s (11.6 days) is the time ITER quotes shutdown dose rates at.
-D1S_RATE = 1.0e14
-D1S_IRRADIATION = (2.0, "a")
-D1S_STEPS = {"1 day": (1.0, "d"), "1e6 s": (1.0e6, "s"), "1 year": (1.0, "a"), "10 years": (10.0, "a")}
+N1S_RATE = 1.0e14
+N1S_IRRADIATION = (2.0, "a")
+N1S_STEPS = {"1 day": (1.0, "d"), "1e6 s": (1.0e6, "s"), "1 year": (1.0, "a"), "10 years": (10.0, "a")}
 
 
-def _d1s_dose(source):
+def _n1s_dose(source):
     """The time correction of a shutdown-dose case's tally: its emitters' bins
-    to the dose at the end of every cooling step of :data:`D1S_STEPS`, as
+    to the dose at the end of every cooling step of :data:`N1S_STEPS`, as
     arrays (mean, standard deviation)."""
-    steps = [yamc.Pulse(source=source, rate=D1S_RATE, duration=D1S_IRRADIATION)]
+    steps = [yamc.Pulse(source=source, rate=N1S_RATE, duration=N1S_IRRADIATION)]
     elapsed = 0.0
     seconds = {"s": 1.0, "d": 86400.0, "a": 365.25 * 86400.0}
-    for value, unit in D1S_STEPS.values():
+    for value, unit in N1S_STEPS.values():
         t = value * seconds[unit]
         steps.append(yamc.Cooldown(duration=(t - elapsed, "s")))
         elapsed = t
     schedule = yamc.PulseSchedule(steps)
 
     def dose(tally_result):
-        d = schedule.time_correct_tally(tally_result, steps=list(range(1, 1 + len(D1S_STEPS))))
+        d = schedule.time_correct_tally(tally_result, steps=list(range(1, 1 + len(N1S_STEPS))))
         return [float(_first(m)) for m in d.mean], [float(_first(e)) for e in d.std_dev]
 
     return dose
@@ -212,7 +212,7 @@ def _shield_case(
     material=None,
     layers=None,
     second_detector=False,
-    d1s=None,
+    n1s=None,
     description="",
 ):
     """A shield ``thickness`` cm thick between a point source 20 cm in front
@@ -230,11 +230,11 @@ def _shield_case(
     two targets, one easy to reach and one hard, for windows serving several
     tallies at once.
 
-    With ``d1s``, a cooling time of :data:`D1S_STEPS`, the case is a
+    With ``n1s``, a cooling time of :data:`N1S_STEPS`, the case is a
     shutdown dose: the source's neutrons activate the shield, and the detector
     scores the photon dose (ICRP-116, AP) of the decay photons, binned by
-    emitter, D1S style; the case is judged on that dose time-corrected for
-    :data:`D1S_IRRADIATION` and that cooling (see :func:`detector_result`).
+    emitter, N1S style; the case is judged on that dose time-corrected for
+    :data:`N1S_IRRADIATION` and that cooling (see :func:`detector_result`).
     """
     L = thickness
     z_lo, z_hi = -40.0, L + 40.0
@@ -311,7 +311,7 @@ def _shield_case(
             det2_cell = yamc.Cell(region=detector2, name="detector2")
             cells.append(det2_cell)
         geometry = yamc.Geometry(cells)
-        if d1s:
+        if n1s:
             emitters = yamc.Model(geometry=geometry, source=source).radionuclides()
             tallies = [
                 yamc.Tally(
@@ -336,8 +336,8 @@ def _shield_case(
             source=source,
             tallies=tallies,
             variance_reduction=list(windows),
-            transport_secondary_photons=coupled or bool(d1s),
-            use_decay_photons=bool(d1s),
+            transport_secondary_photons=coupled or bool(n1s),
+            use_decay_photons=bool(n1s),
             verbose=[],
         )
 
@@ -348,7 +348,7 @@ def _shield_case(
         upper_right=[HALF_WIDTH, HALF_WIDTH, z_lo + nz * voxel],
         shape=[nx, nx, nz],
     )
-    photons = coupled or bool(d1s)
+    photons = coupled or bool(n1s)
     particles = ["neutron", "photon"] if photons else [particle]
     tally = f"detector_{'photon' if photons else particle}"
     return Case(
@@ -359,8 +359,8 @@ def _shield_case(
         particles=particles,
         description=description,
         detector_particle="photon" if photons else particle,
-        dose=_d1s_dose(source) if d1s else None,
-        dose_step=d1s,
+        dose=_n1s_dose(source) if n1s else None,
+        dose_step=n1s,
         extra={
             "thickness": L,
             "duct": duct,
@@ -520,19 +520,19 @@ def _registry():
             layers=[(STEEL, 10.0), ("Water, Liquid", 10.0)],
             **n,
         ),
-        # Shutdown dose (D1S): the decay photons of the activated shield,
+        # Shutdown dose (N1S): the decay photons of the activated shield,
         # after two years' irradiation. Behind solid steel at 10^6 s, Co58
         # (from Ni58(n,p)) gives a third of the dose, Co60 (from Co59(n,g),
         # much of it in the 132 eV resonance) 28% and Mn54 (from Fe54(n,p))
         # 23%. Behind steel and water layers at a year Co60 gives half and
         # Mn54 most of the rest; by ten years Co60 gives it all, in both.
-        "d_steel": dict(thickness=40.0, duct=None, voxel=10.0, material=STEEL, d1s="1e6 s", **n),
+        "d_steel": dict(thickness=40.0, duct=None, voxel=10.0, material=STEEL, n1s="1e6 s", **n),
         "d_steel_water": dict(
             thickness=40.0,
             duct=None,
             voxel=10.0,
             layers=[(STEEL, 10.0), ("Water, Liquid", 10.0)],
-            d1s="1 year",
+            n1s="1 year",
             **n,
         ),
         # Two targets: one behind the offset duct, one behind solid concrete.

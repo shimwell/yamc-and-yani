@@ -1,4 +1,4 @@
-//! Half-life uncertainty on D1S time-correction factors.
+//! Half-life uncertainty on N1S time-correction factors.
 //!
 //! A TCF is the emitter's activity over the schedule per unit production. For
 //! Mn56 with a 5% half-life sigma:
@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yani_transmute::d1s_uncertainty::{time_correction_factor_ensemble, D1S_LINES_NOT_PERTURBED};
+use yani_transmute::n1s_uncertainty::{time_correction_factor_ensemble, N1S_LINES_NOT_PERTURBED};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 
 const HOUR: f64 = 3600.0;
@@ -271,11 +271,11 @@ fn photon_request(samples: usize) -> DataUncertainty {
 }
 
 /// The normalisation scales an emitter's whole spectrum, so its tally: a
-/// D1S dose of one emitter moves by FD's sigma, applied after the fact,
+/// N1S dose of one emitter moves by FD's sigma, applied after the fact,
 /// weighted by the spectrum's share of the emitter's photon energy. The line
 /// intensities and energies are reported as held.
 #[test]
-fn a_d1s_dose_moves_by_the_photon_normalisation() {
+fn a_n1s_dose_moves_by_the_photon_normalisation() {
     let sigma = 0.03;
     let chain = mn56_photons(Some(sigma), None);
     let emitters = vec!["Mn56".to_string()];
@@ -294,7 +294,7 @@ fn a_d1s_dose_moves_by_the_photon_normalisation() {
     assert!(ensemble
         .not_perturbed
         .iter()
-        .any(|s| s == D1S_LINES_NOT_PERTURBED));
+        .any(|s| s == N1S_LINES_NOT_PERTURBED));
     assert!(ensemble.not_perturbed.iter().any(|s| s == "half-life"));
     assert_eq!(ensemble.replicas.len(), 4096);
 
@@ -333,7 +333,7 @@ fn a_d1s_dose_moves_by_the_photon_normalisation() {
 /// fixture merges Mn56's photons into one spectrum, so an x-ray spectrum
 /// carrying a fifth of the gamma one's photon energy is added beside it.
 #[test]
-fn a_d1s_dose_ranges_over_the_correlation_between_spectra() {
+fn a_n1s_dose_ranges_over_the_correlation_between_spectra() {
     let mut chain = Arc::unwrap_or_clone(mn56_photons(Some(0.03), None));
     let mn56 = chain.get_mut("Mn56").expect("Mn56");
     let gamma_energy: f64 = mn56
@@ -371,7 +371,7 @@ fn a_d1s_dose_ranges_over_the_correlation_between_spectra() {
         &photon_request(4096),
     )
     .unwrap();
-    let at = |replicas: &[yani_transmute::d1s_uncertainty::ReplicaTcfs]| -> f64 {
+    let at = |replicas: &[yani_transmute::n1s_uncertainty::ReplicaTcfs]| -> f64 {
         relative_spread(&replicas.iter().map(|r| r[0]["Mn56"][1]).collect::<Vec<_>>())
     };
     let (low, high) = (at(&ensemble.replicas), at(&ensemble.replicas_correlated));
@@ -408,5 +408,5 @@ fn a_folded_spectrum_is_named_and_draws_nothing() {
     assert!(ensemble
         .not_perturbed
         .iter()
-        .any(|s| s == D1S_LINES_NOT_PERTURBED));
+        .any(|s| s == N1S_LINES_NOT_PERTURBED));
 }

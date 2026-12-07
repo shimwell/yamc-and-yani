@@ -109,7 +109,7 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) photon_cutoff_energy: f64,
     /// Whether secondary-photon production / photon transport is enabled.
     pub(crate) transport_secondary_photons: bool,
-    /// Whether D1S decay-photon sampling is used in place of prompt
+    /// Whether N1S decay-photon sampling is used in place of prompt
     /// photon-production data.
     pub(crate) use_decay_photons: bool,
     /// Energy (eV) below which free-gas thermal scattering is applied.
@@ -138,7 +138,7 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) woodcock_tl_mesh_eligible: &'a [bool],
     /// Optional transmutation reaction-rate tallies.
     pub(crate) transmutation_tallies: Option<&'a TransmutationTallies>,
-    /// Per-nuclide D1S decay-photon data, indexed by nuclide slot.
+    /// Per-nuclide N1S decay-photon data, indexed by nuclide slot.
     pub(crate) decay_photon_nuclide_data:
         &'a [Vec<yamc_physics::photon::decay_photon_production::DecayPhotonNuclideData>],
     /// Running count of lost (geometry-gap) particles.
@@ -1209,7 +1209,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
 /// - **Neutrons** use `majorant` (the neutron `GlobalMajorant`), sample
 ///   URR if applicable, and run [`handle_neutron_collision`] (which
 ///   banks secondary photons when `transport_secondary_photons` / `use_decay_photons`
-///   are set -- coupled and D1S photons then transport through this same
+///   are set -- coupled and N1S photons then transport through this same
 ///   loop).
 /// - **Photons** use `photon_majorant` (a `GlobalPhotonMajorant`), are
 ///   killed below `photon_cutoff_energy`, reject against
@@ -1913,7 +1913,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             density_factor,
         );
 
-        // Pass the real photon flags so secondary (coupled) and D1S
+        // Pass the real photon flags so secondary (coupled) and N1S
         // decay photons are banked; they transport through this same
         // Woodcock loop when popped from the particle bank.
         let banked = particle_bank.len();
@@ -2606,7 +2606,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                 {
                     let (i_grid, f) = fast_grid.lookup_grid_index(incoming_energy);
                     if use_decay_photons {
-                        // D1S mode: use precomputed decay photon data
+                        // N1S mode: use precomputed decay photon data
                         // (photon yields were replaced with decay data at setup time).
                         // `nuclide_id` comes from `Material.sample_collision_data`;
                         // indexing `decay_photon_nuclide_data` by it avoids a String-keyed HashMap lookup.

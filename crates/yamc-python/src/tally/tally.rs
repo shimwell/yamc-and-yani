@@ -227,7 +227,7 @@ impl PyTally {
     ///     particle (str, optional): "neutron" or "photon". With
     ///         ``dose_coefficients`` it defaults to their particle, and naming
     ///         the other one raises ``ValueError``.
-    ///     parent_nuclides (list[str], optional): Nuclides for D1S parent binning
+    ///     parent_nuclides (list[str], optional): Nuclides for N1S parent binning
     ///     covariance (bool): Also accumulate the covariance of the bin means,
     ///         history by history, read back as :attr:`covariance`. Off by
     ///         default. A per-bin ``standard_deviation`` treats the bins as
@@ -993,7 +993,7 @@ impl PyTally {
         })
     }
 
-    /// Parent nuclide names for D1S binning, or None.
+    /// Parent nuclide names for N1S binning, or None.
     #[getter]
     pub fn parent_nuclides(&self) -> Option<Vec<String>> {
         self.inner.filters.iter().find_map(|f| {

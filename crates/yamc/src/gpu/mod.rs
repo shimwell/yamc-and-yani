@@ -41,7 +41,7 @@
 //!   derive bin params and rejects configurations the kernel can't
 //!   score; cell, mesh (rectangular and cylindrical), energy and
 //!   particle-type filters are supported.
-//! - **Coupled neutron->photon transport and D1S decay photons** run
+//! - **Coupled neutron->photon transport and N1S decay photons** run
 //!   via a two-pass dispatch (neutron kernel banks photons, photon
 //!   kernel transports them).
 //! - **No transmutation and no variance reduction on the GPU.**

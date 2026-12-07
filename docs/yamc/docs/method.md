@@ -695,17 +695,20 @@ estimate of its statistical uncertainty.
 
 ## Shutdown dose rate
 
-Shutdown dose uses the direct one-step method (D1S). During transport,
-activation reactions that lead (through any decay chain) to a photon emitter
-are treated as prompt photon sources. One decay photon is emitted per
-collision, isotropically, with weight $w\,\sigma_\text{D1S}/\sigma_t$, and
-tagged with its decay path: the emitter alone when the reaction makes it, the
-chain from the reaction product to the emitter (``Cs137>Ba137m``) when it is
-made through decay. The path's branching ratios are in the photon yield. After
-the run, each path's bin is multiplied by its time correction factor, the
-Bateman activity along that path over the irradiation and cooling schedule,
-which carries the time dependence alone. One transport run therefore gives
-the dose at any number of cooling times.
+Shutdown dose uses the novel one-step method (N1S, [Eade et al.
+2022](#references)), published by UKAEA as an extension of the direct one-step
+method (D1S, [Valenza et al. 2001](#references)). As in D1S, activation
+reactions are treated during transport as prompt photon sources; unlike D1S,
+these include every reaction that leads to a photon emitter through any decay
+chain, so the decay gammas of decay products are counted. One decay photon is
+emitted per collision, isotropically, with weight
+$w\,\sigma_\text{N1S}/\sigma_t$, and tagged with its decay path: the emitter
+alone when the reaction makes it, the chain from the reaction product to the
+emitter (``Cs137>Ba137m``) when it is made through decay. The path's branching
+ratios are in the photon yield. After the run, each path's bin is multiplied
+by its time correction factor, the Bateman activity along that path over the
+irradiation and cooling schedule, which carries the time dependence alone. One
+transport run therefore gives the dose at any number of cooling times.
 
 When the machine changes between steps (`simulate_shutdown_dose`), it is one
 geometry whose bodies have a placement in each configuration the schedule
@@ -728,7 +731,7 @@ where $x_{i,c,o,p}$ is the history's tally of class $(c, o, p)$, and
 $\mathrm{TCF}_{c,p}$ uses only stage $c$'s pulses. The histories are
 independent, so the mean and standard error of $D_i(s)$ over them are those of
 the whole calculation, the neutron transport and every correlation within a
-history included. For a machine that never changes this is the coupled D1S
+history included. For a machine that never changes this is the coupled N1S
 estimator above. Every stage after the first starts from a seed of its own
 derived from the history's, so the stages' neutrons are independent. The
 copies of one decay photon draw the same random numbers in every
@@ -820,6 +823,10 @@ sections only beside the statistical source.
 - D. W. Dudt and E. Kolemen, "DESC: A stellarator equilibrium solver", Phys.
   Plasmas 27 (2020) 102513,
   [doi:10.1063/5.0020743](https://doi.org/10.1063/5.0020743).
+- T. Eade, S. C. Bradnam and P. Kanth, "A new novel-1-step shutdown dose rate
+  method combining benefits from the rigorous-2-step and direct-1-step
+  methods", Fusion Eng. Des. 181 (2022) 113213,
+  [doi:10.1016/j.fusengdes.2022.113213](https://doi.org/10.1016/j.fusengdes.2022.113213).
 - C. Fausser et al., "Tokamak D-T neutron source models for different plasma
   physics confinement modes", Fusion Eng. Des. 87 (2012) 787,
   [doi:10.1016/j.fusengdes.2012.02.025](https://doi.org/10.1016/j.fusengdes.2012.02.025).
@@ -852,3 +859,7 @@ sections only beside the statistical source.
   orbital electrons of neutral atoms with Z = 1-100", At. Data Nucl. Data
   Tables 35 (1986) 345-418,
   [doi:10.1016/0092-640X(86)90014-8](https://doi.org/10.1016/0092-640X(86)90014-8).
+- D. Valenza, H. Iida, R. Plenteda and R. T. Santoro, "Proposal of shutdown
+  dose estimation method by Monte Carlo code", Fusion Eng. Des. 55 (2001)
+  411-418,
+  [doi:10.1016/S0920-3796(01)00188-0](https://doi.org/10.1016/S0920-3796(01)00188-0).

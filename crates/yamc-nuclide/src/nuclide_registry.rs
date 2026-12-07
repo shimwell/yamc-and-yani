@@ -25,7 +25,7 @@ impl NuclideId {
 
 /// Interner mapping nuclide names <-> `NuclideId`.
 ///
-/// Built once during simulation setup (D1S precompute and tally filter
+/// Built once during simulation setup (N1S precompute and tally filter
 /// resolution). Not touched during transport: the hot path only reads the
 /// already-assigned `NuclideId` from `Particle` and compares integers in
 /// filters. Names remain available for diagnostics and I/O via `name()`.

@@ -491,7 +491,7 @@ pub fn translate_for_gpu(
     {
         return Err(GpuTranslateError::PhotonSourceOnNeutronPath);
     }
-    // D1S (`use_decay_photons`) is supported on GPU via the coupled dispatch:
+    // N1S (`use_decay_photons`) is supported on GPU via the coupled dispatch:
     // the neutron kernel emits decay photons into the device bank (tagged by
     // parent radionuclide), the photon sub-pass transports them, and the
     // photon tally honours the `parent_nuclides` filter. No rejection here.
@@ -1239,7 +1239,7 @@ pub(crate) fn thermal_overrides<'m>(
 ///
 /// `Material::get_atoms_per_barn_cm` returns a fresh `HashMap`, whose
 /// iteration order differs between maps and between runs. Every builder that
-/// keys a buffer by a nuclide's slab (the translator, the coupled and D1S
+/// keys a buffer by a nuclide's slab (the translator, the coupled and N1S
 /// photon tables) takes the nuclides from here, so they agree with each
 /// other and a run does not depend on hash order.
 pub(crate) fn nuclides_in_slab_order(atoms_per_bcm: &HashMap<String, f64>) -> Vec<(&String, f64)> {
@@ -1582,7 +1582,7 @@ fn translate_materials(
             .unwrap_or_else(|| format!("material_{:?}", material.get_material_id()));
 
         // Slab order: every per-nuclide buffer of this material, and the
-        // coupled and D1S photon tables, take the nuclides in this order.
+        // coupled and N1S photon tables, take the nuclides in this order.
         let mut weighted: Vec<(&yamc_nuclide::Nuclide, f64)> = Vec::new();
         let mut names: Vec<&str> = Vec::new();
         for (name, density) in nuclides_in_slab_order(&atoms_per_bcm) {
@@ -2673,14 +2673,14 @@ mod tests {
 
     #[test]
     fn accepts_use_decay_photons() {
-        // D1S is supported on GPU via the coupled dispatch (decay-photon
+        // N1S is supported on GPU via the coupled dispatch (decay-photon
         // emission + parent-nuclide tally binning). The neutron-translate path
         // no longer rejects it; the full decay tables are built later in
         // `run_on_gpu_coupled`.
         let mut model = empty_model(vec![point_neutron_source()]);
         model.transport_secondary_photons = true;
         model.use_decay_photons = true;
-        let inputs = translate_for_gpu(&model, 1, 1).expect("D1S neutron translation succeeds");
+        let inputs = translate_for_gpu(&model, 1, 1).expect("N1S neutron translation succeeds");
         assert_eq!(inputs.seeds.len(), 1);
     }
 

@@ -1,12 +1,12 @@
-//! D1S (Direct-1-Step) decay-photon GPU dispatch WITH a void cell.
+//! N1S (Novel-1-Step) decay-photon GPU dispatch WITH a void cell.
 //!
-//! The D1S decay-photon GPU path builds per-material decay photon-production
+//! The N1S decay-photon GPU path builds per-material decay photon-production
 //! tables. A void (material-less) cell maps to a synthetic "void material" slot
 //! the neutron translation appends, so the decay tables must include a matching
 //! non-emitting void slot or the void cell's `cell_to_material` index reads past
 //! the decay tables (out of bounds / silently aliased). The plain
-//! `gpu_d1s_decay_photon` test has no void cell and the `gpu_void_cells` test
-//! has no D1S; only the two TOGETHER exercise that slot.
+//! `gpu_n1s_decay_photon` test has no void cell and the `gpu_void_cells` test
+//! has no N1S; only the two TOGETHER exercise that slot.
 //!
 //! Geometry: a +z 14 MeV beam through a Fe56 / VOID / Fe56 slab stack inside a
 //! finite vacuum box. Fe56 (n,p) -> Mn56 is an activation product whose decay
@@ -19,7 +19,7 @@
 //!   (a) the run does not panic / index out of bounds (the void decay slot keeps
 //!       the per-material tables in-bounds for the void index);
 //!   (b) the GPU per-parent photon flux agrees with the CPU within the same
-//!       model-fidelity band the void / coupled / D1S tests already use;
+//!       model-fidelity band the void / coupled / N1S tests already use;
 //!   (c) the parent-nuclide-binned photon flux is non-zero (Mn56 decay photons
 //!       are produced in the material slabs, transported, and binned).
 
@@ -109,7 +109,7 @@ fn fe56_material() -> Arc<Material> {
 /// middle (-5 < z < 5) VOID, top (5 < z < 15) Fe56, all within x,y in [-2, 2].
 /// Cell ids 1 (bottom) / 2 (middle void) / 3 (top). Downstream-first storage
 /// (`[top, middle, bottom]`) for the +z AABB tie-break (see `gpu_void_cells`).
-fn build_void_d1s_geometry() -> Geometry {
+fn build_void_n1s_geometry() -> Geometry {
     let x_lo = plane(1, 1.0, 0.0, 0.0, -2.0, BoundaryType::Vacuum);
     let x_hi = plane(2, 1.0, 0.0, 0.0, 2.0, BoundaryType::Vacuum);
     let y_lo = plane(3, 0.0, 1.0, 0.0, -2.0, BoundaryType::Vacuum);
@@ -158,11 +158,11 @@ fn neutron_source() -> ParticleSource {
     })
 }
 
-/// D1S model over the Fe56/void/Fe56 stack: a photon flux tally binned by
+/// N1S model over the Fe56/void/Fe56 stack: a photon flux tally binned by
 /// `parent_nuclides=["Mn56"]` with a coarse energy filter, over the whole box
 /// (cells 1 + 3 are the only emitters; the void scores zero photon flux).
-fn d1s_void_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, TransportSettings) {
-    let geometry = build_void_d1s_geometry();
+fn n1s_void_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, TransportSettings) {
+    let geometry = build_void_n1s_geometry();
 
     let mut photon_tally = Tally::new();
     // Span all three cells (incl. the void) so the void cell is part of the
@@ -207,13 +207,13 @@ fn d1s_void_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, Transpor
     (model, photon_tally, settings)
 }
 
-/// D1S decay-photon GPU run that ALSO contains a void cell: the void decay slot
+/// N1S decay-photon GPU run that ALSO contains a void cell: the void decay slot
 /// keeps the per-material tables in-bounds, the run does not panic, and the GPU
 /// per-parent photon flux matches the CPU within the model-fidelity band.
 #[test]
-fn gpu_d1s_decay_photon_void_matches_cpu() {
+fn gpu_n1s_decay_photon_void_matches_cpu() {
     if !data_present() {
-        eprintln!("skipping gpu_d1s_decay_photon_void_matches_cpu -- test data / chain not found");
+        eprintln!("skipping gpu_n1s_decay_photon_void_matches_cpu -- test data / chain not found");
         return;
     }
     if yamc_gpu::GpuContext::new().is_err() {
@@ -221,7 +221,7 @@ fn gpu_d1s_decay_photon_void_matches_cpu() {
         return;
     }
 
-    // D1S requires the transmutation chain via the global config.
+    // N1S requires the transmutation chain via the global config.
     {
         // Per-subsection transmutation config (the single-file setter was
         // removed in the transmutation split); point all three parts at the
@@ -238,24 +238,24 @@ fn gpu_d1s_decay_photon_void_matches_cpu() {
     let n_particles = 4_000;
 
     // --- CPU reference ---
-    let (mut cpu_m, cpu_photon, settings) = d1s_void_model(seed, n_particles);
+    let (mut cpu_m, cpu_photon, settings) = n1s_void_model(seed, n_particles);
     cpu_m
         .simulate_transport(&TransportSettings {
             threads: Some(1),
             ..settings
         })
-        .expect("CPU D1S+void transport");
+        .expect("CPU N1S+void transport");
     let cpu_photon_flux = cpu_photon.get_mean();
 
-    // --- GPU D1S+void (must not panic / OOB on the void decay slot) ---
-    let (mut gpu_m, gpu_photon, settings) = d1s_void_model(seed, n_particles);
-    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU D1S+void dispatch");
+    // --- GPU N1S+void (must not panic / OOB on the void decay slot) ---
+    let (mut gpu_m, gpu_photon, settings) = n1s_void_model(seed, n_particles);
+    yamc::gpu::run_on_gpu(&mut gpu_m, &settings).expect("GPU N1S+void dispatch");
     let gpu_photon_flux = gpu_photon.get_mean();
 
     let cpu_p: f64 = cpu_photon_flux.iter().sum();
     let gpu_p: f64 = gpu_photon_flux.iter().sum();
     println!(
-        "D1S+void Mn56 photon flux: CPU {cpu_p:.6e}  GPU {gpu_p:.6e}  ratio {:.3}",
+        "N1S+void Mn56 photon flux: CPU {cpu_p:.6e}  GPU {gpu_p:.6e}  ratio {:.3}",
         gpu_p / cpu_p
     );
     println!(
@@ -274,10 +274,10 @@ fn gpu_d1s_decay_photon_void_matches_cpu() {
     );
 
     // (b) GPU per-parent photon flux agrees with CPU within the model-fidelity
-    // band (same approximate GPU photon kernel as the coupled / D1S tests).
+    // band (same approximate GPU photon kernel as the coupled / N1S tests).
     let ratio = gpu_p / cpu_p;
     assert!(
         (0.80..=1.25).contains(&ratio),
-        "D1S+void photon flux GPU/CPU ratio {ratio:.3} outside [0.80, 1.25] (CPU {cpu_p:.6e}, GPU {gpu_p:.6e})"
+        "N1S+void photon flux GPU/CPU ratio {ratio:.3} outside [0.80, 1.25] (CPU {cpu_p:.6e}, GPU {gpu_p:.6e})"
     );
 }
