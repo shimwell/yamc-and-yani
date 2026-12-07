@@ -2569,8 +2569,9 @@ impl Model {
             .map(|t| (t - probe_seconds).max(0.5 * (1.0 - WINDOW_MESH_PROBE_SHARE) * t));
         // With tallies, the probe's windows stand in for the flux passes on
         // the chosen mesh, and its importance pass refines under them: first
-        // for a floor of the probe's time, then until the credited tallies
-        // reach their target, within a cap of the probe's time. Only when the
+        // for a floor of a multiple of the probe's time, then until the
+        // credited tallies reach their target, within a larger multiple of
+        // the probe's time. Only when the
         // probe's own flux passes reached their relative error, though:
         // windows from passes a budget cut short leave the importance pass
         // too little to start from (4,000-history generations of a rod
@@ -7042,11 +7043,11 @@ pub const WINDOW_MESH_IMPORTANCE_TARGET: f64 = 0.03;
 
 /// The importance pass on an adapted mesh runs at least this many times the
 /// probe's time before it rebuilds its windows and stops on its target.
-pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 1.0;
+pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 3.0;
 
 /// The importance pass on an adapted mesh runs at most this many times the
 /// probe's time.
-pub const WINDOW_MESH_IMPORTANCE_CAP: f64 = 4.0;
+pub const WINDOW_MESH_IMPORTANCE_CAP: f64 = 6.0;
 
 /// The share of the response, by the score crossing each voxel face, whose
 /// importance gradient an adapted window mesh resolves to
