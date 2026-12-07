@@ -102,17 +102,45 @@ def test_windows_save_and_load(windows, tmp_path):
         windows.step_weights
 
 
-def test_the_windowed_dose_matches_the_analog(windows):
+@pytest.fixture(scope="module")
+def runs(windows):
+    """The dose analog and under the windows, 50,000 histories each."""
     model, schedule, tally = _model(), _schedule(), _tally()
     analog = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
                                          total_particles=50_000, seed=11, threads=2)["dose"]
     windowed = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
                                            total_particles=50_000, seed=12, threads=2,
                                            weight_windows=windows)["dose"]
+    return analog, windowed
+
+
+def test_the_windowed_dose_matches_the_analog(runs):
+    analog, windowed = runs
     a, w = np.array(analog.mean)[:, 0], np.array(windowed.mean)[:, 0]
     sigma = np.hypot(np.array(analog.std_dev)[:, 0], np.array(windowed.std_dev)[:, 0])
     assert np.all(w > 0)
     assert np.all(np.abs(w - a) < 5 * sigma), (a, w, sigma)
+
+
+def test_a_run_says_which_steps_a_few_histories_carry(runs):
+    for dose in runs:
+        vov = np.array(dose.variance_of_variance)
+        assert vov.shape == np.array(dose.mean).shape
+        assert np.all(vov >= 0)
+        findings = dose.diagnose()
+        steps = {int(f["values"]["step"]) for f in findings if f["code"] == "step_undersampled"}
+        # Exactly the steps with a scored bin above 0.10.
+        mean = np.array(dose.mean)
+        assert steps == {s for s in range(len(mean)) if np.any((mean[s] != 0) & (vov[s] > 0.1))}
+        for f in findings:
+            assert f["severity"] in ("warning", "info")
+            assert f["message"] and f["suggest"]
+            if f["code"].startswith("step_"):
+                assert f["tally"] == "dose"
+    # Converting units keeps them.
+    analog, _ = runs
+    assert analog.to("1/(cm2 s)").diagnose() == analog.diagnose()
+    assert analog.to("1/(cm2 s)").variance_of_variance == analog.variance_of_variance
 
 
 def test_windows_serve_only_their_schedule(windows):

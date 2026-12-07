@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamc::geometry::body::Placement;
@@ -105,7 +105,12 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
 ///     ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, in
 ///     ``.units`` (the tally's unit times the pulses' rate, per second);
-///     ``.to("uSv/h")`` converts a mesh dose tally to a dose rate.
+///     ``.to("uSv/h")`` converts a mesh dose tally to a dose rate. With
+///     N1S, ``.variance_of_variance`` says per step and bin whether
+///     ``std_dev`` can be trusted, and ``.diagnose()`` returns what the run
+///     found: what the weight windows did, and the steps a few histories
+///     carry (``step_undersampled``), with what to change. The run prints
+///     the warnings.
 ///
 /// Examples:
 ///     >>> plug = yamc.Body(name="plug", cells=plug_cells)
@@ -204,10 +209,21 @@ pub fn simulate_shutdown_dose(
     // unit at a strength of one particle per second.
     let per_second = yamc_tallies::SourceStrength::new(1.0, yamc_tallies::StrengthPer::Second)
         .map_err(PyValueError::new_err)?;
+    // Each tally's result carries what the run found about the windows and
+    // about that tally's steps.
+    let findings_for = |name: &str| -> PyResult<Py<PyAny>> {
+        let dicts = dose
+            .findings
+            .iter()
+            .filter(|f| f.tally.as_deref().is_none_or(|t| t == name))
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(PyList::new(py, dicts)?.into_any().unbind())
+    };
     names
         .into_iter()
         .zip(&py_tallies)
-        .zip(dose.tallies)
+        .zip(dose.tallies.clone())
         .map(|((name, tally), d)| {
             PyDoseResult::from_rows(
                 py,
@@ -217,7 +233,8 @@ pub fn simulate_shutdown_dose(
                 dose.times.clone(),
                 yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
                 tally.mesh_element_volumes(),
-            )
+            )?
+            .with_run(py, d.variance_of_variance, findings_for(&name)?)
             .map(|r| (name, r))
         })
         .collect()

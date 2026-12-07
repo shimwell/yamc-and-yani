@@ -87,6 +87,9 @@ pub struct DoseTally {
     pub std_dev: Vec<Vec<f64>>,
     /// Radionuclide -> its share of `mean`.
     pub by_nuclide: BTreeMap<String, Vec<Vec<f64>>>,
+    /// The relative variance of the variance of each step's bins, as
+    /// `mean` (empty when the run kept no per-bin moments, and for R2S).
+    pub variance_of_variance: Vec<Vec<f64>>,
 }
 
 /// What [`simulate_shutdown_dose`] returns.
@@ -98,6 +101,12 @@ pub struct ShutdownDose {
     pub tallies: Vec<DoseTally>,
     /// The radionuclides whose decay photons scored, sorted.
     pub radionuclides: Vec<String>,
+    /// The source histories run (each one source neutron per irradiation
+    /// stage); 0 for R2S.
+    pub histories: u64,
+    /// What the run found (see [`crate::ww_diagnose::check_dose_run`]): what
+    /// the windows did, and per tally the steps a few histories carry.
+    pub findings: Vec<crate::ww_diagnose::Finding>,
 }
 
 /// `model` with its geometry's configurations set from `layouts`, in order
@@ -253,6 +262,9 @@ pub(crate) struct DoseRunOptions<'a> {
     /// Only the first counts towards a window bin's entries, so a bin is
     /// judged by the decay photons that entered it.
     pub photon_copies: u32,
+    /// A pass of a generation: what `windows` did is neither counted nor
+    /// checked (they are the generation's stand-ins, not its result).
+    pub generation: bool,
 }
 
 impl DosePlan {
@@ -899,7 +911,25 @@ pub fn simulate_shutdown_dose(
         },
     )?;
     let run = out.ok_or("the shutdown dose run returned no statistics")?;
-    Ok(assemble(run, steps, &model.tallies))
+    let mut dose = assemble(run, steps, &model.tallies);
+    let step_configurations: Vec<usize> = steps.iter().map(|s| s.configuration).collect();
+    let windowed = match windows {
+        Some(w) => crate::ww_diagnose::DoseRunWindows::Dose(w),
+        None if !model.weight_windows().is_empty() => crate::ww_diagnose::DoseRunWindows::Model,
+        None => crate::ww_diagnose::DoseRunWindows::None,
+    };
+    let step_findings =
+        crate::ww_diagnose::check_dose_run(&dose, &model.tallies, &step_configurations, windowed);
+    for f in step_findings
+        .iter()
+        .filter(|f| f.severity == crate::ww_diagnose::Severity::Warning)
+    {
+        eprintln!("WARNING: {}", f.printed());
+    }
+    // What the windows did (printed by the run itself), then the steps.
+    dose.findings = std::mem::take(&mut model.last_weight_window_findings);
+    dose.findings.extend(step_findings);
+    Ok(dose)
 }
 
 /// `model` laid out for a shutdown dose run over `steps`: configured, with
@@ -959,6 +989,7 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
                 }
             }
         }
+        let vov = stats.variance_of_variance();
         out.push(DoseTally {
             mean: (0..n_steps)
                 .map(|s| stats.mean[s * w..(s + 1) * w].to_vec())
@@ -967,6 +998,13 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
                 .map(|s| std[s * w..(s + 1) * w].to_vec())
                 .collect(),
             by_nuclide,
+            variance_of_variance: if vov.is_empty() {
+                Vec::new()
+            } else {
+                (0..n_steps)
+                    .map(|s| vov[s * w..(s + 1) * w].to_vec())
+                    .collect()
+            },
         });
     }
     let mut radionuclides: Vec<String> =
@@ -976,6 +1014,8 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
         times: step_times(steps),
         tallies: out,
         radionuclides,
+        histories: run.per_tally.first().map_or(0, |t| t.n_histories),
+        findings: Vec::new(),
     }
 }
 

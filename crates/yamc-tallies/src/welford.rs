@@ -1543,6 +1543,28 @@ impl WelfordTallyStats {
         Some(out)
     }
 
+    /// Relative variance of the variance of each bin, `M4 / M2² - 1/n`, as
+    /// [`crate::result::TallyResult::variance_of_variance`] gives it. Empty
+    /// when no per-bin moments were kept (GPU runs).
+    pub fn variance_of_variance(&self) -> Vec<f64> {
+        if self.m2.len() != self.mean.len() || self.m4.len() != self.mean.len() {
+            return Vec::new();
+        }
+        self.m2
+            .iter()
+            .zip(&self.m4)
+            .map(|(&m2, &m4)| {
+                AggMoments {
+                    n: self.n_histories,
+                    m2,
+                    m4,
+                    ..AggMoments::ZERO
+                }
+                .variance_of_variance()
+            })
+            .collect()
+    }
+
     /// Standard error of the mean per bin: `sqrt(m2 / ((n-1) * n))`.
     /// Returns zeros if `n_histories <= 1`.
     pub fn std_err(&self) -> Vec<f64> {

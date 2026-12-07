@@ -6305,7 +6305,12 @@ impl Model {
         // the run's totals.
         let mut ww_counts = sum_weight_window_counts(&mpi_ctx, &ww_counts);
         ww_counts.split_budget = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY as u64;
-        let windowed = !self.weight_windows().is_empty();
+        // A shutdown dose run's own windows count as the model's would; a
+        // generation's passes run under stand-ins, which are not checked.
+        let windowed = !self.weight_windows().is_empty()
+            || dose_options
+                .as_ref()
+                .is_some_and(|o| o.windows.is_some() && !o.generation);
         self.last_weight_window_counts = windowed.then_some(ww_counts);
         self.last_weight_window_coverage = window_coverage;
         let window_maps = sum_weight_window_maps(

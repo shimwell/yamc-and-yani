@@ -1222,7 +1222,10 @@ windows = yamc.ShutdownDoseWeightWindows.from_arrow("sdr_windows.arrow")
 
 The dose run refuses windows made for another schedule (other steps, or a
 body placed, moved or taken out otherwise in a step), a model that carries
-windows of its own, and ``method="r2s"``.
+windows of its own, and ``method="r2s"``. Each tally's result says what the
+windows did in the run and which steps a few histories carry, with what to
+change (``dose["worker"].diagnose()``; see
+[Is the result to be trusted?](simulate_shutdown_dose.md#is-the-result-to-be-trusted)).
 
 On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
 steel or 30 cm of copper, a year at 1e14 n/s, the dose in a 20 cm cube 10 cm

@@ -689,6 +689,182 @@ pub fn check_dose_generation(windows: &crate::shutdown_dose_windows::DoseWindows
     out
 }
 
+/// The windows a shutdown dose run ran under, for [`check_dose_run`].
+#[derive(Debug, Clone, Copy)]
+pub enum DoseRunWindows<'a> {
+    /// None: the run was analog.
+    None,
+    /// The model's own windows, one set for every step and layout.
+    Model,
+    /// Windows made for the schedule.
+    Dose(&'a crate::shutdown_dose_windows::DoseWindows),
+}
+
+/// The lowest `resolved_score_share` (see [`check_dose_generation`]) of the
+/// windows a step's dose rests on: the photon windows of its layout
+/// `configuration`, and the neutron windows of every irradiation, with the
+/// field it belongs to. `None` for windows without a generation report.
+fn lowest_dose_share(
+    windows: &crate::shutdown_dose_windows::DoseWindows,
+    configuration: usize,
+) -> Option<(f64, ParticleType, usize)> {
+    let shares = windows.report.as_ref()?["importance"]["resolved_score_share"]
+        .as_array()?
+        .iter()
+        .map(|v| v.as_f64())
+        .collect::<Vec<_>>();
+    windows
+        .fields
+        .iter()
+        .zip(shares)
+        .filter(|(f, _)| {
+            f.window.particle == ParticleType::Neutron || f.configuration == configuration
+        })
+        .filter_map(|(f, s)| s.map(|s| (s, f.window.particle, f.configuration)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Findings from a shutdown dose run's tallies (`dose`, of `tallies`, the
+/// steps in layouts `step_configurations`), run under `windows`:
+///
+/// - `step_unscored`, a step that scored nothing in a tally that scored in
+///   other steps: its dose is unmeasured, not zero. Too few histories reach
+///   it, or windows roulette them away on the way.
+/// - `step_undersampled`, a step whose scored bins have a variance of the
+///   variance above [`UNDERSAMPLED_VOV`]: a few large scores carry it, so its
+///   mean can sit well below the truth however small its error looks. Under
+///   windows made for the schedule, what it suggests follows from their
+///   generation: where the windows the step rests on (the photon windows of
+///   its layout, the neutron windows of every irradiation) had an importance
+///   along under [`DOSE_PATHS_RESOLVED_SHARE`] of the dose's paths, generate
+///   longer; above it they are not short of statistics on the paths their
+///   generation found, so run longer (a longer generation helps only if it
+///   was too short to find the paths the large scores came by).
+///
+/// None below [`MIN_TALLY_HISTORIES`] histories.
+pub fn check_dose_run(
+    dose: &crate::shutdown_dose::ShutdownDose,
+    tallies: &[std::sync::Arc<yamc_tallies::Tally>],
+    step_configurations: &[usize],
+    windows: DoseRunWindows<'_>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if dose.histories < MIN_TALLY_HISTORIES {
+        return out;
+    }
+    for (i, (d, t)) in dose.tallies.iter().zip(tallies).enumerate() {
+        let label = t.name.clone().unwrap_or_else(|| format!("tally {i}"));
+        let scored_anywhere = d.mean.iter().flatten().any(|&m| m != 0.0);
+        for (s, row) in d.mean.iter().enumerate() {
+            let c = step_configurations.get(s).copied().unwrap_or(0);
+            if scored_anywhere && row.iter().all(|&m| m == 0.0) {
+                let (why, suggest) = match windows {
+                    DoseRunWindows::None => (
+                        "too few histories reach it",
+                        "Run longer, or with windows made for the schedule \
+                         (yamc.generate_shutdown_dose_weight_windows), which aim at every \
+                         step's dose.",
+                    ),
+                    _ => (
+                        "too few histories reach it, or the windows roulette them away on \
+                         the way",
+                        "Run longer; if it still scores nothing, run briefly without windows: \
+                         if that scores, the windows are at fault.",
+                    ),
+                };
+                let mut f = Finding::new("step_unscored", Severity::Warning, None)
+                    .message(format!(
+                        "tally {label:?} scored nothing at step {s} (layout {c}) in {} \
+                         histories, though it scored at other steps: its dose there is \
+                         unmeasured, not zero. Either {why}.",
+                        dose.histories
+                    ))
+                    .suggest(suggest)
+                    .value("step", s as f64)
+                    .value("layout", c as f64)
+                    .value("histories", dose.histories as f64);
+                f.tally = Some(label.clone());
+                out.push(f);
+                continue;
+            }
+            let Some(vov) = d.variance_of_variance.get(s) else {
+                continue;
+            };
+            let bad: Vec<(usize, f64)> = vov
+                .iter()
+                .zip(row)
+                .enumerate()
+                .filter(|&(_, (&v, &m))| m != 0.0 && v > UNDERSAMPLED_VOV)
+                .map(|(b, (&v, _))| (b, v))
+                .collect();
+            if bad.is_empty() {
+                continue;
+            }
+            let worst = bad.iter().map(|b| b.1).fold(0.0, f64::max);
+            let scored = row.iter().filter(|&&m| m != 0.0).count();
+            let mut f = Finding::new("step_undersampled", Severity::Warning, None);
+            let suggest = match windows {
+                DoseRunWindows::Dose(w) => match lowest_dose_share(w, c) {
+                    Some((share, p, fc)) if share < DOSE_PATHS_RESOLVED_SHARE => {
+                        f = f.value("resolved_score_share", share);
+                        format!(
+                            "The {} windows of layout {fc} rest on an importance along only \
+                             {:.0}% of the paths that scored in their generation: generate them \
+                             longer (max_runtime= or total_particles=), until every layout's \
+                             resolved_score_share in generation[\"importance\"] is well above \
+                             half.",
+                            kind(p),
+                            100.0 * share
+                        )
+                    }
+                    Some((share, _, _)) => {
+                        f = f.value("resolved_score_share", share);
+                        format!(
+                            "Run longer, and do not trust this step's error until the check \
+                             passes. The windows it rests on have an importance along at least \
+                             {:.0}% of the paths that scored in their generation, so they are \
+                             not short of statistics on the paths it found: a longer generation \
+                             helps only if it was too short to find the paths these large \
+                             scores came by (a rare direction through or around a shield, \
+                             say).",
+                            100.0 * share
+                        )
+                    }
+                    None => "Run longer, and do not trust this step's error until the check \
+                             passes."
+                        .to_string(),
+                },
+                DoseRunWindows::Model => "The model's own windows are one set for every step \
+                     and layout: windows made for the schedule \
+                     (yamc.generate_shutdown_dose_weight_windows) aim at each step's dose. Do \
+                     not trust this step's error until the check passes."
+                    .to_string(),
+                DoseRunWindows::None => "Too few histories reach it: windows made for the \
+                     schedule (yamc.generate_shutdown_dose_weight_windows) send more there. Do \
+                     not trust this step's error until the check passes."
+                    .to_string(),
+            };
+            f = f
+                .message(format!(
+                    "tally {label:?}, step {s} (layout {c}): {} of its {scored} scored bins \
+                     have a variance of the variance above {UNDERSAMPLED_VOV} (up to \
+                     {worst:.2}). A few large scores carry them, so the step's mean can sit \
+                     well below the truth however small its error looks.",
+                    bad.len()
+                ))
+                .suggest(suggest)
+                .value("step", s as f64)
+                .value("layout", c as f64)
+                .value("bins", bad.len() as f64)
+                .value("worst_variance_of_variance", worst)
+                .bins_by(bad);
+            f.tally = Some(label.clone());
+            out.push(f);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Tallies
 // ---------------------------------------------------------------------------
