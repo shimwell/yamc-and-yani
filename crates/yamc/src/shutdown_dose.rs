@@ -250,6 +250,8 @@ pub(crate) struct DoseRunOptions<'a> {
     pub credit: Option<Vec<Option<Vec<f64>>>>,
     /// Copies of each decay photon per view, sharing its weight: more
     /// photons for an importance pass to estimate theirs from (1 otherwise).
+    /// Only the first counts towards a window bin's entries, so a bin is
+    /// judged by the decay photons that entered it.
     pub photon_copies: u32,
 }
 
@@ -264,7 +266,7 @@ impl DosePlan {
             .map_or(0, |c| c + 1)
     }
 
-    /// The step weights and configurations of the schedule, per step.
+    /// The configuration each step of the schedule is observed in.
     pub(crate) fn step_configurations(&self) -> Vec<usize> {
         self.view_of_step.iter().map(|&v| self.views[v]).collect()
     }
@@ -564,7 +566,8 @@ impl DoseSetup<'_> {
     /// a stream of its own, shared by the views) or rouletted (on a draw
     /// shared by the views) before it flies. With more than one
     /// [`DoseRunOptions::photon_copies`], each copy is that many, sharing
-    /// its weight.
+    /// its weight; on an importance pass (`importance`) all but the first
+    /// of them enter the ledger uncounted.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn emit_copies(
         &self,
@@ -574,6 +577,7 @@ impl DoseSetup<'_> {
         stage: usize,
         seed: u32,
         bank: &mut ParticleBank,
+        mut importance: Option<&mut yamc_tallies::importance::ImportanceState>,
     ) {
         let parent = match self.parent_of_id.get(parent.get() as usize - 1) {
             Some(&p) if p != NO_PARENT => p as usize,
@@ -620,14 +624,18 @@ impl DoseSetup<'_> {
                 .windows
                 .and_then(|w| w.window(ParticleType::Photon, to));
             for j in 0..m {
+                let mut copy_j = copy.clone();
                 let seed_j = if j == 0 {
                     seed
                 } else {
+                    if let Some(state) = importance.as_deref_mut() {
+                        copy_j.importance_entry = state.uncounted(copy_j.importance_entry);
+                    }
                     yamc_rng::secondary_seed(seed, BIRTH_STREAMS - j)
                 };
                 match window {
-                    Some(ww) => self.check_at_birth(ww, copy.clone(), seed_j, bank),
-                    None => bank.add_source_particle(copy.clone(), seed_j),
+                    Some(ww) => self.check_at_birth(ww, copy_j, seed_j, bank),
+                    None => bank.add_source_particle(copy_j, seed_j),
                 }
             }
         }
@@ -855,7 +863,8 @@ pub(crate) fn check_inputs(
 /// allows. See the module docs for the method. `model` is not modified.
 /// `windows`, made for this schedule by
 /// [`crate::shutdown_dose_windows::generate_shutdown_dose_weight_windows`],
-/// are its weight windows, in place of any on the model.
+/// are its weight windows; the model must then carry none of its own.
+/// Without them the run uses the model's, if any.
 pub fn simulate_shutdown_dose(
     model: &Model,
     configurations: &[Layout],
@@ -867,7 +876,7 @@ pub fn simulate_shutdown_dose(
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
     if let Some(w) = windows {
-        w.check_schedule(steps)?;
+        w.check_schedule(configurations, steps)?;
         if !model.weight_windows().is_empty() {
             return Err(
                 "the model carries weight windows as well as the shutdown dose \

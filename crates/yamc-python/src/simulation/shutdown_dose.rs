@@ -96,8 +96,9 @@ use crate::variance_reduction::PyWeightWindowBounds;
 ///     weight_windows: With ``method="n1s"``, the
 ///         ``ShutdownDoseWeightWindows`` that
 ///         ``yamc.generate_shutdown_dose_weight_windows`` made for this
-///         model, schedule and tallies. ``None`` runs analog (the model must
-///         then carry no weight windows of its own either way).
+///         model, schedule and tallies; the model must then carry no weight
+///         windows of its own. ``None`` runs with the model's weight windows,
+///         if it carries any, else analog.
 ///
 /// Returns:
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
@@ -353,17 +354,19 @@ fn schedule_parts(
 ///     model: The machine, as given to ``simulate_shutdown_dose``. It must
 ///         carry no weight windows.
 ///     schedule: The ``PulseSchedule`` the dose will be run over. The
-///         windows serve only schedules whose steps sit in the same layouts.
+///         windows serve only schedules whose steps sit in the same layouts
+///         (every body placed, moved or taken out alike).
 ///     tallies: The dose tallies, as given to ``simulate_shutdown_dose``.
+///     total_particles: Histories, instead of or as well as
+///         ``max_runtime``: a quarter for the pilot, the rest for the
+///         importance run (the flux windows take what DeGVR needs).
+///     seed: Base random seed. The pilot and the importance run each
+///         derive a seed of their own from it.
+///     threads: Worker threads; ``None`` uses all cores.
 ///     max_runtime: Wall-time budget for the whole generation: seconds or a
 ///         ``(value, unit)`` tuple. A few minutes, more for a large model:
 ///         ``generation["importance"]["known_share"]`` is the share of each
 ///         field's windows that rest on an importance.
-///     total_particles: Histories, instead of or as well as
-///         ``max_runtime``: a quarter for the pilot, the rest for the
-///         importance run (the flux windows take what DeGVR needs).
-///     seed: Base random seed.
-///     threads: Worker threads; ``None`` uses all cores.
 ///
 /// Returns:
 ///     ShutdownDoseWeightWindows: Give them to
@@ -377,18 +380,18 @@ fn schedule_parts(
 ///     ...     max_runtime=(1, "h"), weight_windows=ww)
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, max_runtime=None, total_particles=None, seed=1, threads=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None))]
 pub fn generate_shutdown_dose_weight_windows(
     py: Python<'_>,
     model: &PyModel,
     schedule: &PyPulseSchedule,
     tallies: Vec<PyRef<'_, PyTally>>,
-    #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
-        &Bound<'_, PyAny>,
-    >,
     total_particles: Option<usize>,
     seed: u64,
     threads: Option<usize>,
+    #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
+        &Bound<'_, PyAny>,
+    >,
 ) -> PyResult<PyShutdownDoseWeightWindows> {
     let (total_particles, max_runtime) = run_limits(
         total_particles,

@@ -106,6 +106,14 @@ def test_windows_serve_only_their_schedule(windows):
                                     weight_windows=windows)
 
 
+@pytest.mark.parametrize("moved, why", [((0, 0, -150), "is moved by"), (None, "is taken out")])
+def test_windows_serve_only_their_layouts(windows, moved, why):
+    # The same steps in layouts numbered alike, but the rod put elsewhere.
+    with pytest.raises(ValueError, match=f"other layouts: at step 3, body 'rod' {why}"):
+        yamc.simulate_shutdown_dose(_model(), _schedule(moved=moved), tallies=[_tally()],
+                                    total_particles=10, weight_windows=windows)
+
+
 def test_windows_are_for_n1s_without_model_windows(windows):
     with pytest.raises(ValueError, match="n1s"):
         yamc.simulate_shutdown_dose(_model(), _schedule(), tallies=[_tally()], total_particles=10,

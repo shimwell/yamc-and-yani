@@ -42,7 +42,14 @@ struct Entry {
     /// Score credited to this entry and, after [`HistoryLedger::finish`],
     /// to everything that followed it, per slot.
     score: [f64; SLOTS],
+    /// Whether the entry counts towards its bin's entries (see
+    /// [`HistoryLedger::uncounted`]); inherited from the entry before it.
+    counted: bool,
 }
+
+/// The bin of a ledger node that is no bin's entry (see
+/// [`HistoryLedger::uncounted`]).
+const NO_BIN: u32 = u32::MAX;
 
 /// One history's ledger, kept by a transport thread and reused from history
 /// to history.
@@ -57,12 +64,35 @@ impl HistoryLedger {
     /// which the track carries from here on.
     #[inline]
     pub fn enter(&mut self, previous: u32, bin: u32, weight: f64) -> u32 {
+        let counted = self
+            .entries
+            .get(previous as usize)
+            .is_none_or(|e| e.counted);
         let id = self.entries.len() as u32;
         self.entries.push(Entry {
             bin,
             previous,
             weight,
             score: [0.0; SLOTS],
+            counted,
+        });
+        id
+    }
+
+    /// Start a track after `previous` whose entries add their weight and
+    /// score to their bins but not to the bins' entry counts: another copy
+    /// of a particle whose first copy is counted, so a bin is judged by the
+    /// particles that entered it, not by their copies. Returns the node the
+    /// track carries as its latest entry; it is no bin's entry and passes
+    /// its scores on to `previous`.
+    pub fn uncounted(&mut self, previous: u32) -> u32 {
+        let id = self.entries.len() as u32;
+        self.entries.push(Entry {
+            bin: NO_BIN,
+            previous,
+            weight: 0.0,
+            score: [0.0; SLOTS],
+            counted: false,
         });
         id
     }
@@ -92,8 +122,9 @@ impl HistoryLedger {
                 previous,
                 weight,
                 score,
+                counted,
             } = self.entries[i];
-            tally.add(bin as usize, weight, score);
+            tally.add(bin as usize, weight, score, counted);
             if let Some(p) = self.entries.get_mut(previous as usize) {
                 for (a, b) in p.score.iter_mut().zip(score) {
                     *a += b;
@@ -131,15 +162,17 @@ impl ImportanceTally {
     }
 
     #[inline]
-    fn add(&mut self, bin: usize, weight: f64, score: [f64; SLOTS]) {
+    fn add(&mut self, bin: usize, weight: f64, score: [f64; SLOTS], counted: bool) {
         if bin < self.weight.len() {
             self.weight[bin] += weight;
             for (s, v) in self.score.iter_mut().zip(score) {
                 s[bin] += v;
             }
-            self.entries[bin] += 1;
-            if score.iter().any(|&v| v != 0.0) {
-                self.scored[bin] += 1;
+            if counted {
+                self.entries[bin] += 1;
+                if score.iter().any(|&v| v != 0.0) {
+                    self.scored[bin] += 1;
+                }
             }
         }
     }
@@ -296,6 +329,13 @@ impl ImportanceState {
         entry
     }
 
+    /// A latest entry for another copy of the track whose latest entry is
+    /// `latest`, whose entries do not count towards their bins' entries
+    /// (see [`HistoryLedger::uncounted`]).
+    pub fn uncounted(&mut self, latest: u32) -> u32 {
+        self.ledger.uncounted(latest)
+    }
+
     /// End the history (see [`HistoryLedger::finish`]).
     pub fn finish_history(&mut self) {
         self.ledger.finish(&mut self.tally);
@@ -381,6 +421,27 @@ mod tests {
         ledger.finish(&mut tally);
         assert_eq!(tally.weight[0], 3.0);
         assert_eq!(tally.importance([1.0, 1.0])[0], 5.0 / 3.0);
+    }
+
+    #[test]
+    fn an_uncounted_copy_adds_its_weight_and_score_but_no_entries() {
+        let mut s = ImportanceState::new(2, vec![Some((0, vec![1.0]))]);
+        // A neutron in bin 0 makes a photon followed as two copies of half
+        // its weight, each entering bin 1; only the second scores.
+        let n = s.enter(NO_ENTRY, 0, 1.0);
+        let first = s.enter(n, 1, 0.5);
+        let branch = s.uncounted(n);
+        let second = s.enter(branch, 1, 0.5);
+        assert_ne!(first, second);
+        s.score(0, 0, crate::welford::NO_CLASS, 4.0);
+        // A later entry of the uncounted copy stays uncounted.
+        s.enter(second, 0, 0.5);
+        s.finish_history();
+        assert_eq!(s.tally.weight, vec![1.5, 1.0]);
+        assert_eq!(s.tally.score[0], vec![4.0, 4.0]);
+        // Bin 1 was entered by one photon, bin 0 by the neutron alone.
+        assert_eq!(s.tally.entries, vec![1, 1]);
+        assert_eq!(s.tally.scored, vec![1, 0]);
     }
 
     #[test]

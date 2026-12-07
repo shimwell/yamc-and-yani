@@ -33,6 +33,38 @@ use crate::shutdown_dose::{
 };
 use crate::variance_reduction::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
 
+/// A [`Layout`] as the windows keep it: each named body's placement as its
+/// 4x4 matrix, `None` for taken out.
+pub type SavedLayout = std::collections::BTreeMap<String, Option<[[f64; 4]; 4]>>;
+
+/// `layout` as [`DoseWindows`] keep it.
+pub fn saved_layout(layout: &Layout) -> SavedLayout {
+    layout
+        .iter()
+        .map(|(name, p)| (name.clone(), p.map(|p| p.matrix())))
+        .collect()
+}
+
+/// How layout `here` differs from `made` (the one the windows were made
+/// for), for a message; `None` when they are the same.
+fn layout_difference(made: &SavedLayout, here: &SavedLayout) -> Option<String> {
+    let where_ = |p: Option<&Option<[[f64; 4]; 4]>>| match p {
+        None => "where it was built".to_string(),
+        Some(None) => "taken out".to_string(),
+        Some(Some(m)) => format!("moved by ({}, {}, {})", m[0][3], m[1][3], m[2][3]),
+    };
+    made.keys()
+        .chain(here.keys())
+        .find(|name| made.get(*name) != here.get(*name))
+        .map(|name| {
+            format!(
+                "body '{name}' is {} here but {} in the layout the windows were made for",
+                where_(here.get(name)),
+                where_(made.get(name))
+            )
+        })
+}
+
 /// One field of [`DoseWindows`]: a window for its particle in one
 /// configuration.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -55,6 +87,9 @@ pub struct DoseWindows {
     /// Per schedule step, its configuration: the schedule the windows were
     /// made for.
     pub step_configurations: Vec<usize>,
+    /// Per configuration, where its bodies sit (see [`saved_layout`]): the
+    /// layouts the windows were made for.
+    pub layouts: Vec<SavedLayout>,
     /// How they were made; `None` for windows put together by hand.
     #[serde(default)]
     pub report: Option<serde_json::Value>,
@@ -87,6 +122,16 @@ impl DoseWindows {
                 ));
             }
         }
+        if let Some(c) = self
+            .step_configurations
+            .iter()
+            .find(|&&c| c >= self.layouts.len())
+        {
+            return Err(format!(
+                "a step is in layout {c} of {} the windows know",
+                self.layouts.len()
+            ));
+        }
         // No step weights: no class factors (the passes of a generation).
         if !self.step_weights.is_empty()
             && self.step_weights.len() != self.step_configurations.len()
@@ -110,9 +155,13 @@ impl DoseWindows {
     }
 
     /// Refuse windows made for another schedule: the steps must sit in the
-    /// same configurations, one for one. Their rates and durations may
-    /// differ (the windows then aim less well, never wrongly).
-    pub(crate) fn check_schedule(&self, steps: &[Step]) -> Result<(), String> {
+    /// same layouts (`configurations`), one for one. Their rates and
+    /// durations may differ (the windows then aim less well, never wrongly).
+    pub(crate) fn check_schedule(
+        &self,
+        configurations: &[Layout],
+        steps: &[Step],
+    ) -> Result<(), String> {
         let here: Vec<usize> = steps.iter().map(|s| s.configuration).collect();
         if here != self.step_configurations {
             return Err(format!(
@@ -124,6 +173,20 @@ impl DoseWindows {
                 here.len(),
                 here
             ));
+        }
+        for (step, &c) in here.iter().enumerate() {
+            let (Some(made), Some(layout)) = (self.layouts.get(c), configurations.get(c)) else {
+                return Err(format!(
+                    "step {step} is in layout {c}, which these weight windows do not know: \
+                     generate them for this schedule"
+                ));
+            };
+            if let Some(difference) = layout_difference(made, &saved_layout(layout)) {
+                return Err(format!(
+                    "these weight windows were made for a schedule in other layouts: at step \
+                     {step}, {difference}: generate them for this schedule"
+                ));
+            }
         }
         self.validate()
     }
@@ -139,6 +202,7 @@ const SAVED_DOSE_WINDOWS_KEY: &str = "yamc.shutdown_dose_weight_windows";
 struct SavedDoseWindows {
     step_weights: Vec<f64>,
     step_configurations: Vec<usize>,
+    layouts: Vec<SavedLayout>,
     report: Option<serde_json::Value>,
 }
 
@@ -154,6 +218,7 @@ impl DoseWindows {
         let saved = SavedDoseWindows {
             step_weights: self.step_weights.clone(),
             step_configurations: self.step_configurations.clone(),
+            layouts: self.layouts.clone(),
             report: self.report.clone(),
         };
         let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
@@ -224,6 +289,7 @@ impl DoseWindows {
             fields,
             step_weights: saved.step_weights,
             step_configurations: saved.step_configurations,
+            layouts: saved.layouts,
             report: saved.report,
         };
         out.validate()?;
@@ -245,6 +311,18 @@ pub const IMPORTANCE_PHOTON_COPIES: u32 = 8;
 
 /// Source neutrons per stage the windows are scaled at.
 const BIRTHS: usize = 4096;
+
+/// The base seed of a generation's pass `pass` (1 the pilot, 2 the
+/// importance pass) from the generation's `seed`, which the flux windows'
+/// passes take: each pass then samples histories of its own, and the
+/// importance pass's credits (one over the pilot's dose) are not weighed by
+/// the samples they came from.
+fn pass_seed(seed: u64, pass: u64) -> u64 {
+    let mut z = seed ^ pass.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
 
 /// Generate weight windows for a shutdown dose run over `steps` (see the
 /// module docs), the machine being `model` put in `configurations` and
@@ -268,9 +346,12 @@ const BIRTHS: usize = 4096;
 ///    a photon bin's importance is in the same units for every
 ///    radionuclide. Each decay photon is followed as
 ///    [`IMPORTANCE_PHOTON_COPIES`] copies per view, sharing its weight, for
-///    more photon entries at little cost.
+///    more photon paths per neutron history; only the first counts towards
+///    a bin's entries. The pilot and the importance pass each sample
+///    histories of their own (see [`pass_seed`]).
 /// 4. **Windows** are the inverse of the importance where a bin was entered
-///    enough times, by tracks enough of which went on to score (as in
+///    enough times (by distinct decay photons, for a photon bin), by tracks
+///    enough of which went on to score (as in
 ///    [`Model::generate_weight_windows`]). A neutron bin without one keeps
 ///    its flux window. A photon bin without one that the pass entered as
 ///    often gets a window from the weight that entered it (a flux), matched
@@ -356,6 +437,7 @@ pub fn generate_shutdown_dose_weight_windows(
             .collect(),
         step_weights: Vec::new(),
         step_configurations: plan.step_configurations(),
+        layouts: configurations.iter().map(saved_layout).collect(),
         report: None,
     };
 
@@ -363,6 +445,7 @@ pub fn generate_shutdown_dose_weight_windows(
     let pilot_settings = TransportSettings {
         max_runtime: left().map(|t| t * PILOT_SHARE),
         total_particles: settings.total_particles.map(|n| (n / 4).max(1)),
+        seed: pass_seed(settings.seed, 1),
         ..settings.clone()
     };
     let mut pilot_model = machine.clone();
@@ -435,6 +518,7 @@ pub fn generate_shutdown_dose_weight_windows(
         total_particles: settings
             .total_particles
             .map(|n| (n - (n / 4).max(1)).max(1)),
+        seed: pass_seed(settings.seed, 2),
         ..settings.clone()
     };
     let mut out = None;
@@ -492,6 +576,7 @@ pub fn generate_shutdown_dose_weight_windows(
         fields,
         step_weights,
         step_configurations: plan.step_configurations(),
+        layouts: configurations.iter().map(saved_layout).collect(),
         report: Some(report),
     };
     windows.validate()?;
@@ -789,8 +874,15 @@ mod tests {
             ],
             step_weights: vec![1.0, 2.0, 0.5],
             step_configurations: vec![0, 0, 1],
+            layouts: layouts().iter().map(saved_layout).collect(),
             report: Some(serde_json::json!({"seconds": 1.5})),
         }
+    }
+
+    /// The rod where it was built, then moved 200 cm up.
+    fn layouts() -> Vec<Layout> {
+        let up = crate::geometry::body::Placement::translation([0.0, 0.0, 200.0]).unwrap();
+        vec![Layout::new(), Layout::from([("rod".to_string(), Some(up))])]
     }
 
     fn step(configuration: usize) -> Step {
@@ -823,9 +915,42 @@ mod tests {
     #[test]
     fn windows_serve_only_a_schedule_in_their_configurations() {
         let w = windows();
-        assert!(w.check_schedule(&[step(0), step(0), step(1)]).is_ok());
-        assert!(w.check_schedule(&[step(0), step(1), step(1)]).is_err());
-        assert!(w.check_schedule(&[step(0), step(0)]).is_err());
+        let here = layouts();
+        assert!(w
+            .check_schedule(&here, &[step(0), step(0), step(1)])
+            .is_ok());
+        assert!(w
+            .check_schedule(&here, &[step(0), step(1), step(1)])
+            .is_err());
+        assert!(w.check_schedule(&here, &[step(0), step(0)]).is_err());
+    }
+
+    #[test]
+    fn windows_serve_only_a_schedule_in_their_layouts() {
+        let w = windows();
+        let steps = [step(0), step(0), step(1)];
+        // The same steps, with the rod moved elsewhere or taken out in the
+        // second layout: numbered alike, but other layouts.
+        let mut moved = layouts();
+        moved[1].insert(
+            "rod".into(),
+            Some(crate::geometry::body::Placement::translation([0.0, 0.0, -150.0]).unwrap()),
+        );
+        let err = w.check_schedule(&moved, &steps).unwrap_err();
+        assert!(err.contains("body 'rod' is moved by (0, 0, -150)"), "{err}");
+        let mut removed = layouts();
+        removed[1].insert("rod".into(), None);
+        let err = w.check_schedule(&removed, &steps).unwrap_err();
+        assert!(err.contains("taken out here"), "{err}");
+        assert!(err.contains("at step 2"), "{err}");
+    }
+
+    #[test]
+    fn each_pass_of_a_generation_samples_its_own_histories() {
+        let seeds = [1, pass_seed(1, 1), pass_seed(1, 2), pass_seed(2, 1)];
+        for (i, a) in seeds.iter().enumerate() {
+            assert!(seeds[i + 1..].iter().all(|b| b != a), "{seeds:?}");
+        }
     }
 
     #[cfg(feature = "arrow")]

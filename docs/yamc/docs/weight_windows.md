@@ -1153,9 +1153,10 @@ Generation runs, within the budget:
    the window bins its track and its ancestors entered with what it adds to
    every step's dose, each over that dose, so every step and tally bin counts
    for the same relative error. Each decay photon is followed as 8 copies
-   per layout, sharing its weight, for more photon entries per neutron
-   history (fewer histories in the budget, but more of the photon paths that
-   reach a distant tally).
+   per layout, sharing its weight, for more photon paths per neutron
+   history (fewer histories in the budget, but more of the paths that reach
+   a distant tally). Only the first copy counts towards a bin's entries
+   below, so a bin is judged by the decay photons that entered it.
 4. The windows: the inverse importance in every bin entered 20 times by
    tracks of which 10 went on to score. A neutron bin without one keeps its
    flux window; a photon bin entered 20 times without one gets a window from
@@ -1170,8 +1171,16 @@ The arguments:
 
 - ``model``, ``schedule``, ``tallies``: as given to ``simulate_shutdown_dose``.
   The model must carry no weight windows of its own, and the windows serve
-  only a schedule whose steps sit in the same layouts (its rates and
-  durations may change; the windows then aim less well, never wrongly).
+  only a schedule whose steps sit in the same layouts, every body placed,
+  moved or taken out alike (its rates and durations may change; the windows
+  then aim less well, never wrongly).
+- ``total_particles``: histories in place of, or as well as, ``max_runtime``:
+  a quarter for the pilot, the rest for the importance run (the flux windows
+  take what DeGVR needs).
+- ``seed``: the flux windows' passes take it, and the pilot and the
+  importance run each a seed derived from it, so no run replays another's
+  histories.
+- ``threads``: as for a run.
 - ``max_runtime``: the whole generation's wall time, seconds or a
   ``(value, unit)`` tuple. Four minutes on 8 threads served the benchmarks
   below; one minute gave 40% (steel) to 90% (copper) of their figure of
@@ -1179,10 +1188,6 @@ The arguments:
   ``windows.generation["importance"]["known_share"]`` is the share of each
   field's windows that rest on an importance, and where it is a few percent
   most of the windows are fallbacks.
-- ``total_particles``: histories in place of, or as well as, ``max_runtime``:
-  a quarter for the pilot, the rest for the importance run (the flux windows
-  take what DeGVR needs).
-- ``seed``, ``threads``: as for a run.
 
 What comes back:
 
@@ -1198,7 +1203,8 @@ windows.to_arrow("sdr_windows.arrow")
 windows = yamc.ShutdownDoseWeightWindows.from_arrow("sdr_windows.arrow")
 ```
 
-The dose run refuses windows made for another schedule, a model that carries
+The dose run refuses windows made for another schedule (other steps, or a
+body placed, moved or taken out otherwise in a step), a model that carries
 windows of its own, and ``method="r2s"``.
 
 On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
@@ -1257,6 +1263,14 @@ are not (on the machine from the pulse to the cooling days, where it gains
 ten times); checking each photon where it is born is worth 1.6 to 2.5
 times; the 8 copies pay where photons rarely reach the tally (maintenance)
 and cost 15 to 30% a day after shutdown on the slabs, where they often do.
+
+These figures were measured before two changes: the pilot and the importance
+run now sample histories of their own, and a photon bin's entries count decay
+photons rather than their copies (fewer photon windows rest on an
+importance). Rerun on the slabs after them (one generation, two seeds each),
+the windows gained 22 and 76 times on steel and 117 and 55 times on copper,
+against 26 to 28, 73 to 96, 125 to 134 and 56 to 63 times for the three
+earlier generations on the same seeds.
 
 ## Notes
 

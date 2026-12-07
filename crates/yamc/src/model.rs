@@ -5508,6 +5508,7 @@ impl Model {
                                                 stage,
                                                 particle_bank.walk_seed(),
                                                 &mut particle_bank,
+                                                welford_worker.importance.as_deref_mut(),
                                             );
                                             if let Some(p) = parent {
                                                 lineage.resize(particle_bank.len(), p);
