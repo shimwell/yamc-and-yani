@@ -288,17 +288,19 @@ contact.
 
 <!-- doctest: skip -->
 ```python
-final.contact_dose()                          # Gy/h, absorbed dose in air
-final.contact_dose(by_nuclide=True)           # dict[str, float], Gy/h per nuclide
-final.contact_dose(dose_quantity="effective") # Sv/h, ICRP-116 effective dose
-final.contact_dose(units="uGy/h")             # the same dose in another rate unit
-final.contact_dose(dose_quantity="effective", units="mSv/h")
+final.contact_dose()                      # Gy/h, absorbed dose in air
+final.contact_dose(by_nuclide=True)       # dict[str, float], Gy/h per nuclide
+final.contact_dose(units="uGy/h")         # the same dose in another rate unit
+final.contact_dose(units="Sv/h")          # ICRP-116 effective dose
+final.contact_dose(units="uSv/h")
 ```
 
-A contact dose is already per unit of something, so `units=` takes only a rate
-of the same kind: Gy for the absorbed dose in air and Sv for the effective
-dose, with any prefix and time unit (`"mGy/h"`, `"uSv/h"`, `"mSv/a"` for a
-year, `"Gy/s"`).
+The unit names the dose quantity as well as the scale. A rate in Gy is the
+absorbed dose in air (the FISPACT-II quantity, and the default), and a rate in
+Sv is the ICRP-116 effective dose, the one radiation protection limits such as
+a hands-on or remote-handling dose rate are set in. Any prefix and time unit
+works (`"mGy/h"`, `"uSv/h"`, `"mSv/a"` for a year, `"Gy/s"`). A contact dose is
+already per unit of something, so a per-volume or per-mass unit is refused.
 
 It is a slab estimate rather than a transport result. The material is taken to
 be a half-space, so half the photons emitted at any depth head for the surface,
@@ -1972,7 +1974,7 @@ activity.mean, activity.std_dev     # None below two replicas
 activity.relative_std_dev
 
 results.get_decay_heat_uncertainty(material_id=mid, step=1)
-results.get_contact_dose_uncertainty(material_id=mid, step=1, dose_quantity="effective")
+results.get_contact_dose_uncertainty(material_id=mid, step=1, units="uSv/h")
 results.get_activity_uncertainty(material_id=mid, step=1, by_nuclide=True)   # dict[str, Estimate]
 ```
 

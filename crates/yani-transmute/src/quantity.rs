@@ -31,13 +31,8 @@ impl Quantity {
     /// The quantity `units` measures for `material`. Fixed by the material's
     /// volume and mass density, which decay does not change.
     pub fn new(material: &Material, units: &str) -> Result<Self, String> {
-        let (kind, scale) = if units.contains("Sv") || units.contains("Gy") {
-            let dose = if units.contains("Sv") {
-                DoseQuantity::Effective
-            } else {
-                DoseQuantity::AbsorbedAir
-            };
-            (Kind::ContactDose(dose), dose.unit_factor(Some(units))?)
+        let (kind, scale) = if let Ok((dose, factor)) = DoseQuantity::from_units(units) {
+            (Kind::ContactDose(dose), factor)
         } else if yamc_units::convert_extensive("Bq", units).is_ok() {
             (
                 Kind::Activity,

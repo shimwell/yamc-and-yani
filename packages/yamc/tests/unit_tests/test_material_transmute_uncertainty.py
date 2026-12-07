@@ -657,20 +657,16 @@ def test_the_contact_dose_is_the_one_derived_quantity_needing_no_volume():
 
 def test_the_contact_dose_nominal_is_the_number_the_material_api_gives():
     results, mid = _uncertain_results()
-    for dose_quantity in ("absorbed-air", "effective"):
-        estimate = results.get_contact_dose_uncertainty(
-            mid, 1, dose_quantity=dose_quantity, build_up=2.0
-        )
-        on_the_material = results.get_material(mid, 1).contact_dose(
-            dose_quantity=dose_quantity, build_up=2.0
-        )
+    for units in ("Gy/h", "uSv/h"):
+        estimate = results.get_contact_dose_uncertainty(mid, 1, units=units, build_up=2.0)
+        on_the_material = results.get_material(mid, 1).contact_dose(units=units, build_up=2.0)
         assert estimate.nominal == on_the_material
 
 
-def test_an_unknown_dose_quantity_is_refused_as_it_is_on_the_material():
+def test_a_unit_that_is_no_dose_rate_is_refused_as_it_is_on_the_material():
     results, mid = _uncertain_results()
-    with pytest.raises(ValueError, match="absorbed-air"):
-        results.get_contact_dose_uncertainty(mid, 1, dose_quantity="rem")
+    with pytest.raises(ValueError, match="Sv"):
+        results.get_contact_dose_uncertainty(mid, 1, units="rem/h")
 
 
 def test_the_photon_spectrum_uncertainty_mirrors_the_spectrum_it_annotates():

@@ -330,6 +330,8 @@ enum Derived {
     DecayHeat,
     ContactDose {
         quantity: yani_decay::DoseQuantity,
+        /// From the quantity's own unit to the one asked for.
+        factor: f64,
         build_up: f64,
     },
 }
@@ -1022,45 +1024,39 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial composition). As in
     ///         ``get_activity_uncertainty``, step 0 has a spread whenever the
     ///         ``"half_life"`` or ``"decay_photon_lines"`` source is sampled.
-    ///     dose_quantity (str): ``'absorbed-air'`` (Gy/h, the default) or
-    ///         ``'effective'`` (Sv/h), as ``Material.contact_dose`` takes them.
+    ///     units (str): As ``Material.contact_dose`` takes it: a rate in Sv
+    ///         (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
+    ///         default) for the absorbed dose in air.
     ///     build_up (float): Build-up factor, a plain multiplier on the answer.
     ///     by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
     ///         ``Estimate`` for the total.
-    ///     units (str | None): As ``Material.contact_dose`` takes it: ``None``
-    ///         for Gy/h or Sv/h, or a rate of the same kind such as ``"uGy/h"``
-    ///         or ``"mSv/h"``.
     ///
     /// Returns:
     ///     Estimate | dict[str, Estimate] | None: None if the transmutation
     ///     was run without ``data_uncertainty``.
-    #[pyo3(signature = (material_id, step, *, dose_quantity="absorbed-air", build_up=2.0, by_nuclide=false, units=None))]
+    #[pyo3(signature = (material_id, step, *, units="Gy/h", build_up=2.0, by_nuclide=false))]
     fn get_contact_dose_uncertainty(
         &self,
         py: Python<'_>,
         material_id: u32,
         step: usize,
-        dose_quantity: &str,
+        units: &str,
         build_up: f64,
         by_nuclide: bool,
-        units: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let quantity = match dose_quantity {
-            "absorbed-air" => yani_decay::DoseQuantity::AbsorbedAir,
-            "effective" => yani_decay::DoseQuantity::Effective,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "dose_quantity must be 'absorbed-air' or 'effective', got '{other}'"
-                )));
-            }
-        };
+        let (quantity, factor) =
+            yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
         self.derived(
             py,
             material_id,
             step,
             by_nuclide,
-            Derived::ContactDose { quantity, build_up },
-            units,
+            Derived::ContactDose {
+                quantity,
+                factor,
+                build_up,
+            },
+            None,
         )
     }
 
@@ -2748,9 +2744,7 @@ impl PyTransmutationResults {
         // A contact dose is converted by a constant factor; activity and decay
         // heat by the core, which knows the volume and the density.
         let dose_factor = match which {
-            Derived::ContactDose { quantity, .. } => {
-                quantity.unit_factor(units).map_err(PyValueError::new_err)?
-            }
+            Derived::ContactDose { factor, .. } => factor,
             _ => 1.0,
         };
         let unit = units.unwrap_or_default();
@@ -2764,15 +2758,15 @@ impl PyTransmutationResults {
                     self.inner
                         .decay_heat_uncertainty_by_nuclide_in(material_id, step, &chain, unit)
                 }
-                Derived::ContactDose { quantity, build_up } => {
-                    self.inner.contact_dose_uncertainty_by_nuclide(
-                        material_id,
-                        step,
-                        &chain,
-                        quantity,
-                        build_up,
-                    )
-                }
+                Derived::ContactDose {
+                    quantity, build_up, ..
+                } => self.inner.contact_dose_uncertainty_by_nuclide(
+                    material_id,
+                    step,
+                    &chain,
+                    quantity,
+                    build_up,
+                ),
             }
             .map_err(PyValueError::new_err)?;
             let Some(breakdown) = breakdown else {
@@ -2787,21 +2781,26 @@ impl PyTransmutationResults {
             }
             Ok(out.into_any().unbind())
         } else {
-            let total =
-                match which {
-                    Derived::Activity => {
-                        self.inner
-                            .activity_uncertainty_in(material_id, step, &chain, unit)
-                    }
-                    Derived::DecayHeat => {
-                        self.inner
-                            .decay_heat_uncertainty_in(material_id, step, &chain, unit)
-                    }
-                    Derived::ContactDose { quantity, build_up } => self
-                        .inner
-                        .contact_dose_uncertainty(material_id, step, &chain, quantity, build_up),
+            let total = match which {
+                Derived::Activity => {
+                    self.inner
+                        .activity_uncertainty_in(material_id, step, &chain, unit)
                 }
-                .map_err(PyValueError::new_err)?;
+                Derived::DecayHeat => {
+                    self.inner
+                        .decay_heat_uncertainty_in(material_id, step, &chain, unit)
+                }
+                Derived::ContactDose {
+                    quantity, build_up, ..
+                } => self.inner.contact_dose_uncertainty(
+                    material_id,
+                    step,
+                    &chain,
+                    quantity,
+                    build_up,
+                ),
+            }
+            .map_err(PyValueError::new_err)?;
             match total {
                 None => Ok(py.None()),
                 Some(estimate) => {
