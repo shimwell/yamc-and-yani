@@ -1474,7 +1474,8 @@ jobs:
           undocumented = {f"{a}_{k}" for a in ("get", "set") for k in (
               "neutron_cross_section_data", "photon_cross_section_data", "transmutation_reactions",
               "transmutation_decay_data", "transmutation_fission_yields", "transmutation_branch_ratios",
-              "verbose")}
+              "verbose", "proton_cross_section_data", "transmutation_proton_reactions",
+              "transmutation_proton_branch_ratios")}
           missing = sorted({n for n in mod.__all__ if not n.startswith("_")} - undocumented - rendered)
           print(f"{site} {mod.__version__}: {len(rendered)} members rendered")
           sys.exit(f"not in the yani reference: {missing}" if missing else 0)
