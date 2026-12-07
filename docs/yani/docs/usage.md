@@ -541,7 +541,7 @@ absorbed dose in air.
 
 <!-- doctest: skip -->
 ```python
-shutdown = results.step_materials(material_id=material.id)[0]
+shutdown = material   # the material at shutdown, the irradiated step of step_materials()
 shutdown.time_below(10, "uSv/h", time_units="a")          # hands-on contact dose
 shutdown.time_below(12e3, "Bq/g", time_units="a")         # a specific activity
 shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
