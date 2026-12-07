@@ -3642,13 +3642,13 @@ class TransmutationResults:
         r"""
         List of material IDs that were transmuted.
         """
-    def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> typing.Optional[builtins.list[typing.Optional[builtins.float]]]:
+    def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
         r"""
         Time since shutdown for each state, indexed as ``times``.
         
         Shutdown is the end of the material's last step with a non-zero source
-        rate, so a cooling curve's x axis is one call; a state before it is
-        ``None``. A schedule that never irradiates cools from the start.
+        rate, so a cooling curve's x axis is one call; a state before it has a
+        negative time. A schedule that never irradiates cools from the start.
         
         Args:
             material_id: Material ID number.
@@ -3656,13 +3656,13 @@ class TransmutationResults:
                 ``"a"`` for years and the like.
         
         Returns:
-            list[float | None] | None: None if the material is not in the
-            results.
+            list[float]: Empty if the material is not in the results, as for
+            ``step_materials``.
         
         Examples:
-            >>> cooling = results.cooling_times(m.id, units="a")
-            >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)]
-            >>> after = [(t, d) for t, d in zip(cooling, doses) if t is not None]
+            >>> # A single pulse then cooling: step 1 is shutdown, cooling follows.
+            >>> years = results.cooling_times(m.id, units="a")[2:]
+            >>> doses = [mat.contact_dose(units="uSv/h") for mat in results.step_materials(m.id)[2:]]
         """
     def get_source_rates(self, material_id: builtins.int) -> typing.Optional[builtins.list[builtins.float]]:
         r"""

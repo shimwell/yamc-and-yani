@@ -372,8 +372,9 @@ for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
 
 Composition getters include the initial state at index zero; `times` is the
 matching cumulative-time array, and `cooling_times()` the time since shutdown,
-the end of the last irradiating step, with `None` before it. Unknown material
-IDs or states return `None`:
+the end of the last irradiating step, negative before it. Unknown material
+IDs or states return `None`, or an empty list from `cooling_times()` and
+`step_materials()`:
 
 ```python
 print(results.material_ids, results.num_steps, results.times)
