@@ -165,6 +165,46 @@ widths are then scaled alike to between 1,000 and 50,000 voxels. The windows
 are generated on that mesh in the time left, and
 ``windows.generation["mesh"]`` records the probe and the gradients.
 
+With tallies to credit, most of that time used to go on the chosen mesh's two
+flux passes, whose windows the importance pass then replaced wherever it
+resolved an importance. So the probe does the flux work for both meshes.
+Its flux passes stop at a relative error of 0.2 (or at a looser
+``relative_error``): they only need windows good enough to carry particles to
+the tallies. Its importance pass explores under them for 8% of its time, then
+refines under windows from what it found until the credited tallies reach a
+relative error of 0.1. If its flux passes reached their relative error, the
+chosen mesh then runs no flux passes: the probe's windows, read at each
+voxel's centre, stand in for them, both as the windows the importance pass
+runs under and as the windows kept where it resolves no importance. Its
+importance pass first runs three times as long as the probe took, whatever
+the tallies' error, then, under windows rebuilt from what it found, until the
+credited tallies reach 3%, within six times the probe's time and the
+``max_runtime`` left. ``generation["mesh"]["probe_guided"]`` says so, and
+``generation["fiducial"]`` and ``["asymptotic"]`` are then the probe's passes.
+A probe whose flux passes a budget cut short, a ``total_particles`` of a few
+thousand say, leaves too little for the importance pass to start from (in
+4,000-history generations of a rod it resolved an importance in 2% to 30% of
+the window bins under the probe's windows, against 80% under the chosen
+mesh's own), so the chosen mesh then runs its own flux passes, as does a model
+without tallies, whose importance pass credits the flux in the window mesh.
+
+Over two generations of each on the
+[benchmark suite](weight_window_benchmarks.md) (three 20-second runs of each
+set of windows on 16 threads), against the chosen mesh running its own flux
+passes, the probe-guided generation takes a fifth to a sixth of the CPU time
+on water, the straight neutron duct and the neutron dogleg, for 0.86 to 0.99
+times the figure of merit; half the time on solid concrete, for 1.1 times;
+and 0.3 to 0.6 times the time on the offset neutron and photon ducts, for 2.5
+to 3 times the figure of merit pooled over the runs (1.3 to 1.6 times in the
+median run: the old generation's windows there had runs dominated by a single
+history). Behind the coupled offset duct, where a run dominated by a single
+history came from either generation, the median run's figure of merit is two
+thirds of the old generation's, for 0.9 times its CPU time. Running the
+importance pass three times as long as the probe
+rather than as long costs up to 400 more CPU seconds, and repays them before a
+relative error of 0.1% on all of these but the straight duct. Stopping the
+probe's flux passes at 0.1 rather than 0.2 gained nothing.
+
 Against the mean-free-path cubes the generation chose before (below), over
 two generations of each on the
 [benchmark suite](weight_window_benchmarks.md), the adapted mesh's figure of
@@ -397,7 +437,9 @@ credited to the bins on the scoring track's ledger:
 
 - **The model's tallies, when it has any.** Every score of every tally,
   weighted by the inverse of its bin's mean, which a first quarter of the
-  pass's budget measures under the same windows. Every bin of every tally
+  pass's budget measures under the same windows (not for a single tally of
+  one bin, whose one weight the windows' scaling removes, so the whole budget
+  credits its scores). Every bin of every tally
   then counts for the same relative error: the objective FW-CADIS sets for a
   set of tallies, here with their own cells or mesh, energy bins and dose
   responses, and no deterministic solver. A detector cell's tally gives

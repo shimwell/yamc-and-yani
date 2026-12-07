@@ -689,6 +689,73 @@ def test_generation_fits_the_mesh_to_the_importance():
     assert given.generation["mesh"] is None
 
 
+def _al_rod(length, tally_mesh_shape, tally_name="flux"):
+    """An Al27 rod 3 cm in radius and ``length`` cm long with a 1 MeV point
+    source at one end and a flux mesh tally over it (unnamed with
+    ``tally_name=None``)."""
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=length, boundary="vacuum")
+    cell = yamc.Cell(name="rod", region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=tally_mesh_shape
+    )
+    tally = yamc.Tally(scores=["flux"], name=tally_name, mesh=mesh, particle="neutron")
+    return yamc.Model(geometry=yamc.Geometry([cell]), source=src, tallies=[tally])
+
+
+@requires_data
+def test_chosen_mesh_refines_under_the_probe_windows():
+    """With tallies to credit and a probe whose flux passes converged, the
+    chosen mesh runs no flux passes of its own: the probe's windows stand in
+    for them and the importance pass refines under them. The report's flux
+    passes are the probe's."""
+    model = _al_rod(10.0, [1, 1, 5])
+    windows = model.generate_weight_windows(relative_error=0.3, total_particles=400_000, seed=1)
+    g = windows.generation
+    assert g["mesh"]["probe_guided"] is True
+    for name in ("fiducial", "asymptotic"):
+        assert g[name]["stop_reason"] == "convergence_targets"
+        assert 0.0 < g[name]["bin_relative_error"] <= 0.3
+    importance = g["importance"]
+    assert importance["tallies"] == ["flux"]
+    assert 0 < importance["n_histories"] <= 400_000
+    assert importance["known_share"] > 0.5
+
+
+@requires_data
+def test_chosen_mesh_keeps_its_flux_passes_after_a_cut_short_probe():
+    """A particle budget too small for the probe's flux passes to converge
+    leaves its windows too thin to stand in for the chosen mesh's: the chosen
+    mesh runs its own flux passes, and the importance pass shares the budget
+    among its stages."""
+    model, _ = _degvr_rod_model()
+    windows = model.generate_weight_windows(total_particles=3000, seed=1)
+    g = windows.generation
+    assert g["mesh"]["probe_guided"] is False
+    for name in ("fiducial", "asymptotic"):
+        assert g[name]["stop_reason"] == "total_particles"
+        assert g[name]["n_histories"] == 3000
+    assert g["importance"]["tallies"] == ["flux"]
+    assert 0 < g["importance"]["n_histories"] <= 3000
+    assert g["importance"]["known_share"] > 0.5
+
+
+@requires_data
+def test_chosen_mesh_watches_an_unnamed_tally():
+    """The importance passes that stop on their credited tallies' error (the
+    probe's, and the chosen mesh's under the probe's windows) watch them
+    whether or not they have a name or id: here one unnamed detector voxel
+    at the far end of the rod."""
+    model = _al_rod(50.0, [1, 1, 1], tally_name=None)
+    g = model.generate_weight_windows(total_particles=3000, seed=1).generation
+    assert g["importance"]["tallies"] == ["tally 0"]
+    assert 0 < g["importance"]["n_histories"] <= 3000
+
+
 @requires_photon_data
 def test_generation_chooses_the_particles_from_the_model():
     """Without a particle the generator makes windows for what the model

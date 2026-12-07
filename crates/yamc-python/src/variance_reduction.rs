@@ -335,7 +335,9 @@ impl PyWeightWindowBounds {
     ///   ``bin_relative_error`` is the relative error 95% of this particle's
     ///   scored window-mesh bins reached, which ``relative_error`` watches;
     ///   with ``energy_bins="auto"``, of its flux summed over energy, which
-    ///   the stop watches there rather than the fine groups.
+    ///   the stop watches there rather than the fine groups. When the
+    ///   probe's windows stood in for the chosen mesh's flux passes
+    ///   (``mesh["probe_guided"]``), these are the probe's passes.
     /// - ``local``: for windows generated with ``targets``, a dict with the
     ///   ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
     ///   of passes (each with its ``density_factor``), ``corridor_voxels``
@@ -388,8 +390,12 @@ impl PyWeightWindowBounds {
     ///   time, ``gradient``, along x, y and z the importance gradient
     ///   (e-folds per cm) below which 95% of the response crossed the probe's
     ///   voxel faces (``None`` without a probe or when it resolved no
-    ///   importance: the mesh is then mean-free-path cubes), and ``widths``,
-    ///   the chosen voxel widths (cm). ``None`` for a mesh the generator was
+    ///   importance: the mesh is then mean-free-path cubes), ``widths``,
+    ///   the chosen voxel widths (cm), and ``probe_guided``, whether the
+    ///   probe's windows stood in for the chosen mesh's flux passes, with its
+    ///   importance pass refining under them (a model with tallies whose
+    ///   probe's flux passes reached their relative error; otherwise the
+    ///   chosen mesh ran its own). ``None`` for a mesh the generator was
     ///   given.
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
@@ -490,6 +496,7 @@ impl PyWeightWindowBounds {
                 md.set_item("probe_seconds", m.probe_seconds)?;
                 md.set_item("gradient", m.gradient.map(|g| g.to_vec()))?;
                 md.set_item("widths", m.widths.to_vec())?;
+                md.set_item("probe_guided", m.probe_guided)?;
                 Ok(md)
             })
             .transpose()?;

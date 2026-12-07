@@ -1451,6 +1451,7 @@ impl Model {
         grouped: &[crate::variance_reduction::WeightWindowBounds],
         births: &[yamc_particle::particle::Particle],
         cap: f64,
+        plan: &ImportancePlan<'_>,
     ) -> Result<ImportanceWindows, String> {
         use crate::forward_importance::{ImportanceBins, ImportanceRequest};
         use crate::variance_reduction::{
@@ -1542,9 +1543,24 @@ impl Model {
             s
         };
         let mut credited = Vec::new();
+        // The indices of the credited tallies, as `credited` names them.
+        let mut credited_tallies: Vec<usize> = Vec::new();
         let mut unreached = Vec::new();
         let mut pass_settings = budget(1.0);
-        if let Some(fresh) = self.fresh_tallies() {
+        // One tally of one bin (its emitters aside, whose bins share their
+        // summed mean): every score would be weighed by the same constant,
+        // which the windows' scaling removes, so no budget goes on measuring
+        // it.
+        let one_bin = self.tallies.len() == 1
+            && self.tallies[0].num_bins() == self.tallies[0].num_parent_nuclide_bins().max(1);
+        if one_bin && self.fresh_tallies().is_some() {
+            let t = &self.tallies[0];
+            credit = vec![Some((0, vec![1.0; t.num_bins()]))];
+            credited.push(t.name.clone().unwrap_or_else(|| "tally 0".to_string()));
+            credited_tallies.push(0);
+            pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
+            pass.convergence_targets = Vec::new();
+        } else if let Some(fresh) = self.fresh_tallies() {
             // A quarter of the budget measures each tally bin's mean under
             // the same windows; the rest credits the scores by its inverse.
             let mut first = self.scaled_density_copy(1.0)?;
@@ -1590,6 +1606,7 @@ impl Model {
                     let name = t.name.clone().unwrap_or_else(|| format!("tally {i}"));
                     if c.as_ref().is_some_and(|(_, w)| w.iter().any(|&x| x > 0.0)) {
                         credited.push(name);
+                        credited_tallies.push(i);
                     } else {
                         unreached.push(name);
                     }
@@ -1619,17 +1636,194 @@ impl Model {
                     .collect();
             }
         }
-        pass.importance_estimation = Some(ImportanceRequest {
+        let request = ImportanceRequest {
             bins: bins.clone(),
             credit,
-        });
-        pass.simulate_transport(&pass_settings)?;
-        let report = DeGVRPass::of(&pass)?;
-        let tally = pass
-            .last_importance
-            .take()
-            .ok_or("the importance pass kept no importances")?;
+        };
+        // The credited tallies' convergence, which a refining stage stops on:
+        // one target over every tally when all are credited, else one per
+        // credited tally, by its name or id (one with neither is not
+        // watched).
+        let stop_targets: Vec<yamc_tallies::ConvergenceTarget> = match plan.target {
+            Some(r) if !credited.is_empty() => {
+                let target = || {
+                    yamc_tallies::ConvergenceTarget::new(
+                        yamc_tallies::ConvergenceMetric::BinRelativeError,
+                        r,
+                    )
+                };
+                if credited_tallies.len() == self.tallies.len() {
+                    vec![target()]
+                } else {
+                    credited_tallies
+                        .iter()
+                        .filter_map(|&i| {
+                            let t = &self.tallies[i];
+                            match (&t.name, t.tally_id) {
+                                (Some(name), _) => Some(target().for_name(name.clone())),
+                                (None, Some(id)) => Some(target().for_id(id)),
+                                (None, None) => None,
+                            }
+                        })
+                        .collect()
+                }
+            }
+            _ => pass.convergence_targets.clone(),
+        };
+        let (report, tally) = if plan.guide.is_none() && plan.explore.is_none() {
+            pass.importance_estimation = Some(request);
+            pass.simulate_transport(&pass_settings)?;
+            let report = DeGVRPass::of(&pass)?;
+            let tally = pass
+                .last_importance
+                .take()
+                .ok_or("the importance pass kept no importances")?;
+            (report, tally)
+        } else {
+            // Explore under the flux windows, then refine under windows from
+            // the importance found so far (or refine under the guide's from
+            // the start), pooling what every stage credits.
+            let total = pass_settings.max_runtime.unwrap_or(cap);
+            let started = std::time::Instant::now();
+            let snap = |ws: Vec<WeightWindowBounds>| -> Vec<VarianceReduction> {
+                ws.into_iter()
+                    .map(|w| {
+                        VarianceReduction::WeightWindowBounds(Box::new(Self::snapped_for_a_pass(w)))
+                    })
+                    .collect()
+            };
+            let mut pooled: Option<yamc_tallies::importance::ImportanceTally> = None;
+            let (mut histories, mut seconds) = (0u64, 0.0f64);
+            let mut stage_windows = plan.guide.map(|g| snap(g.to_vec()));
+            if let (None, Some(share)) = (plan.guide, plan.explore) {
+                let mut s = pass_settings.clone();
+                s.max_runtime = Some(total * share);
+                // A particle budget is the whole pass's: the stages share it.
+                s.total_particles = s
+                    .total_particles
+                    .map(|n| ((n as f64 * share).ceil() as usize).max(1));
+                pass.importance_estimation = Some(request.clone());
+                pass.simulate_transport(&s)?;
+                let a_report = DeGVRPass::of(&pass)?;
+                let a = pass
+                    .last_importance
+                    .take()
+                    .ok_or("the importance pass kept no importances")?;
+                histories += a_report.n_histories;
+                seconds += a_report.transport_secs;
+                if let Some(p) =
+                    self.windows_from_importance(generator, single, grouped, births, &bins, &a)?
+                {
+                    stage_windows = Some(snap(p.windows));
+                }
+                pooled = Some(a);
+            }
+            // With a floor, the first refining stage runs that long whatever
+            // the tallies' error, then the windows are rebuilt and a second
+            // stage stops on the targets.
+            let floor = plan.floor_secs.filter(|_| !stop_targets.is_empty());
+            let refinements = if floor.is_some() { 2 } else { 1 };
+            let mut last = None;
+            for r in 0..refinements {
+                let left = (total - started.elapsed().as_secs_f64()).max(1.0);
+                let mut s = pass_settings.clone();
+                let floored = r == 0 && floor.is_some();
+                s.max_runtime = Some(match floor {
+                    Some(f) if floored => f.min(left),
+                    _ => left / (refinements - r) as f64,
+                });
+                s.total_particles = s.total_particles.map(|n| {
+                    ((n as u64).saturating_sub(histories) as usize / (refinements - r)).max(1)
+                });
+                let mut stage = self.scaled_density_copy(1.0)?;
+                stage.tallies = if credited.is_empty() {
+                    Self::degvr_flux_tallies(generator, &ones)?
+                } else {
+                    self.fresh_tallies().ok_or("tallies could not be copied")?
+                };
+                stage.convergence_targets = if floored {
+                    Vec::new()
+                } else {
+                    stop_targets.clone()
+                };
+                stage.variance_reduction = stage_windows
+                    .clone()
+                    .unwrap_or_else(|| pass.variance_reduction.clone());
+                stage.importance_estimation = Some(request.clone());
+                stage.simulate_transport(&s)?;
+                let b_report = DeGVRPass::of(&stage)?;
+                let b = stage
+                    .last_importance
+                    .take()
+                    .ok_or("the importance pass kept no importances")?;
+                histories += b_report.n_histories;
+                seconds += b_report.transport_secs;
+                match pooled.as_mut() {
+                    Some(t) => t.merge(&b),
+                    None => pooled = Some(b),
+                }
+                if r + 1 < refinements {
+                    let t = pooled.as_ref().expect("pooled after a stage");
+                    if let Some(p) =
+                        self.windows_from_importance(generator, single, grouped, births, &bins, t)?
+                    {
+                        stage_windows = Some(snap(p.windows));
+                    }
+                }
+                last = Some(b_report);
+            }
+            let mut report = last.expect("at least one refining stage");
+            report.n_histories = histories;
+            report.transport_secs = seconds;
+            (report, pooled.expect("pooled after the stages"))
+        };
+        match self.windows_from_importance(generator, single, grouped, births, &bins, &tally)? {
+            // Nothing resolved (a short generation, or targets no particle
+            // reached): keep the flux-based windows, as one group's
+            // generation would have given, and say so (`known_share` 0;
+            // `windows.diagnose()` notes it).
+            None => Ok(ImportanceWindows {
+                windows: grouped.to_vec(),
+                scale: None,
+                pass: report,
+                credited,
+                unreached,
+                known_share: vec![0.0; particles.len()],
+                peaks_lowered: vec![0; particles.len()],
+                troughs_raised: vec![0; particles.len()],
+                unresolved_raised: vec![0; particles.len()],
+                credit: Vec::new(),
+            }),
+            Some(p) => Ok(ImportanceWindows {
+                windows: p.windows,
+                scale: p.scale,
+                pass: report,
+                credited,
+                unreached,
+                known_share: p.known_share,
+                peaks_lowered: p.peaks_lowered,
+                troughs_raised: p.troughs_raised,
+                unresolved_raised: p.unresolved_raised,
+                credit: p.credit,
+            }),
+        }
+    }
 
+    /// The windows an importance tally gives (see [`Self::importance_windows`]),
+    /// or `None` when it resolved no importance.
+    #[allow(clippy::too_many_arguments)]
+    fn windows_from_importance(
+        &self,
+        generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
+        single: &[crate::variance_reduction::WeightWindowBounds],
+        grouped: &[crate::variance_reduction::WeightWindowBounds],
+        births: &[yamc_particle::particle::Particle],
+        bins: &crate::forward_importance::ImportanceBins,
+        tally: &yamc_tallies::importance::ImportanceTally,
+    ) -> Result<Option<FromImportance>, String> {
+        use crate::variance_reduction::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
+        let nv = generator.mesh.num_voxels();
+        let particles = &generator.particles;
         // A bin's importance from (score, weight, entries) summed over the
         // fine bins `fine` lists.
         let combined = |fine: &[usize]| -> (f64, u64) {
@@ -1666,18 +1860,7 @@ impl Model {
             // reached): keep the flux-based windows, as one group's
             // generation would have given, and say so (`known_share` 0;
             // `windows.diagnose()` notes it).
-            return Ok(ImportanceWindows {
-                windows: grouped.to_vec(),
-                scale: None,
-                pass: report,
-                credited,
-                unreached,
-                known_share: vec![0.0; particles.len()],
-                peaks_lowered: vec![0; particles.len()],
-                troughs_raised: vec![0; particles.len()],
-                unresolved_raised: vec![0; particles.len()],
-                credit: Vec::new(),
-            });
+            return Ok(None);
         }
         let k = (sum / count as f64).exp();
         // `fine` are bins of particle `i`'s importance field, which starts at
@@ -1830,18 +2013,15 @@ impl Model {
         for w in &out {
             w.validate()?;
         }
-        Ok(ImportanceWindows {
+        Ok(Some(FromImportance {
             windows: out,
             scale,
-            pass: report,
-            credited,
-            unreached,
             known_share,
             peaks_lowered,
             troughs_raised,
             unresolved_raised,
             credit: credit_per_particle,
-        })
+        }))
     }
 
     /// Fresh copies of this model's tallies, unscored, for a generation pass
@@ -2316,6 +2496,7 @@ impl Model {
                 probe_seconds: 0.0,
                 gradient: None,
                 widths: chosen.mesh.width(),
+                probe_guided: false,
             });
             return Ok((windows, report));
         }
@@ -2338,8 +2519,29 @@ impl Model {
         )?;
         let mut probe_settings = settings.clone();
         probe_settings.max_runtime = settings.max_runtime.map(|t| t * WINDOW_MESH_PROBE_SHARE);
-        let (probe_windows, _, credit) =
-            self.generate_weight_windows_crediting(&probe, &probe_settings, relative_error)?;
+        // With tallies to credit, the probe only has to find the shape of the
+        // importance: its flux passes stop at a looser error, and its
+        // importance pass explores briefly and then refines until the
+        // credited tallies reach a modest error.
+        let guided = !self.tallies.is_empty();
+        let (probe_relative_error, probe_plan) = if guided {
+            (
+                relative_error.map(|r| r.max(WINDOW_MESH_PROBE_RELATIVE_ERROR)),
+                ImportancePlan {
+                    explore: Some(WINDOW_MESH_PROBE_EXPLORE_SHARE),
+                    target: Some(WINDOW_MESH_PROBE_IMPORTANCE_TARGET),
+                    ..ImportancePlan::default()
+                },
+            )
+        } else {
+            (relative_error, ImportancePlan::default())
+        };
+        let (probe_windows, probe_report, credit) = self.generate_weight_windows_crediting(
+            &probe,
+            &probe_settings,
+            probe_relative_error,
+            &probe_plan,
+        )?;
         let probe_seconds = start.elapsed().as_secs_f64();
         let gradient = (!credit.is_empty()).then(|| {
             importance_gradients(
@@ -2365,12 +2567,44 @@ impl Model {
         rest.max_runtime = settings
             .max_runtime
             .map(|t| (t - probe_seconds).max(0.5 * (1.0 - WINDOW_MESH_PROBE_SHARE) * t));
-        let (windows, mut report) = self.generate_weight_windows(&chosen, &rest, relative_error)?;
+        // With tallies, the probe's windows stand in for the flux passes on
+        // the chosen mesh, and its importance pass refines under them: first
+        // for a floor of a multiple of the probe's time, then until the
+        // credited tallies reach their target, within a larger multiple of
+        // the probe's time. Only when the
+        // probe's own flux passes reached their relative error, though:
+        // windows from passes a budget cut short leave the importance pass
+        // too little to start from (4,000-history generations of a rod
+        // resolved an importance in 2% to 30% of the window bins under them,
+        // against 80% under the chosen mesh's own flux passes).
+        let converged = |p: &DeGVRPass| p.stop_reason == StopReason::ConvergenceTargets;
+        let probe_guided =
+            guided && converged(&probe_report.fiducial) && converged(&probe_report.asymptotic);
+        let plan = if probe_guided {
+            ImportancePlan {
+                guide: Some(probe_windows.as_slice()),
+                guide_only: true,
+                target: Some(WINDOW_MESH_IMPORTANCE_TARGET),
+                floor_secs: Some(WINDOW_MESH_IMPORTANCE_FLOOR * probe_seconds),
+                cap_secs: Some(WINDOW_MESH_IMPORTANCE_CAP * probe_seconds),
+                ..ImportancePlan::default()
+            }
+        } else {
+            ImportancePlan::default()
+        };
+        let (windows, mut report, _) =
+            self.generate_weight_windows_crediting(&chosen, &rest, relative_error, &plan)?;
+        if probe_guided {
+            // The flux passes these windows rest on are the probe's.
+            report.fiducial = probe_report.fiducial;
+            report.asymptotic = probe_report.asymptotic;
+        }
         report.mesh = Some(WindowMeshAdaptation {
             probe_shape: Some(probe_shape),
             probe_seconds,
             gradient,
             widths: chosen.mesh.width(),
+            probe_guided,
         });
         Ok((windows, report))
     }
@@ -2449,8 +2683,13 @@ impl Model {
         ),
         String,
     > {
-        self.generate_weight_windows_crediting(generator, settings, relative_error)
-            .map(|(windows, report, _)| (windows, report))
+        self.generate_weight_windows_crediting(
+            generator,
+            settings,
+            relative_error,
+            &ImportancePlan::default(),
+        )
+        .map(|(windows, report, _)| (windows, report))
     }
 
     /// [`Self::generate_weight_windows`], with, per particle, what the
@@ -2462,6 +2701,7 @@ impl Model {
         generator: &crate::variance_reduction::WeightWindowGeneratorDeGVR,
         settings: &TransportSettings,
         relative_error: Option<f64>,
+        plan: &ImportancePlan<'_>,
     ) -> Result<
         (
             Vec<crate::variance_reduction::WeightWindowBounds>,
@@ -2562,6 +2802,122 @@ impl Model {
                 }
             })
             .collect();
+
+        // A guide that stands in for the flux passes (an adapted mesh's
+        // probe, with the model's tallies): no flux passes on this mesh. The
+        // guide's windows, read at each voxel's centre, stand in for the
+        // flux-based ones: the windows the importance pass falls back on
+        // where it resolves nothing, and the scale it matches its own to.
+        if let Some(g) = plan
+            .guide
+            .filter(|_| plan.guide_only && generator.importance && !self.tallies.is_empty())
+        {
+            use crate::variance_reduction::WeightWindowBounds;
+            let [xs, ys, zs] = generator.mesh.centers();
+            let [nx, ny, _] = generator.mesh.shape();
+            let mut grouped = Vec::with_capacity(particles.len());
+            let mut single = Vec::with_capacity(particles.len());
+            for (i, &particle) in particles.iter().enumerate() {
+                let gw = g
+                    .iter()
+                    .find(|w| w.particle == particle)
+                    .ok_or("the guide has no windows for a generated particle")?;
+                let edges = fine[i].energy_bins.clone();
+                let ng = fine[i].n_groups();
+                let mid = |k: usize| -> f64 {
+                    match &edges {
+                        Some(ed) => {
+                            let (lo, hi) = (ed[k], ed[k + 1]);
+                            if lo > 0.0 {
+                                (lo * hi).sqrt()
+                            } else {
+                                0.5 * hi
+                            }
+                        }
+                        None => 1.0e6,
+                    }
+                };
+                let mut lower = Vec::with_capacity(ng * nv);
+                for k in 0..ng {
+                    let e = mid(k);
+                    for v in 0..nv {
+                        let (ix, iy, iz) = (v % nx, (v / nx) % ny, v / (nx * ny));
+                        lower.push(
+                            gw.locate([xs[ix], ys[iy], zs[iz]], e)
+                                .map(|b| gw.lower_bounds[b])
+                                .unwrap_or(-1.0),
+                        );
+                    }
+                }
+                let upper = lower
+                    .iter()
+                    .map(|&l| if l >= 0.0 { generator.ratio * l } else { -1.0 })
+                    .collect();
+                grouped.push(WeightWindowBounds {
+                    lower_bounds: lower,
+                    upper_bounds: upper,
+                    ..fine[i].build_bounds(&vec![1.0; ng * nv], particle)
+                });
+                single.push(
+                    generator
+                        .with_energy_bins(None)
+                        .build_bounds(&vec![1.0; nv], particle),
+                );
+            }
+            // The pass stops on its tallies' targets, within the time left
+            // and the plan's cap.
+            let cap = match (clock.left(), plan.cap_secs) {
+                (Some(left), Some(c)) => left.min(c),
+                (Some(left), None) => left,
+                (None, Some(c)) => c,
+                (None, None) => GUIDE_ONLY_CAP_SECS,
+            };
+            let ImportanceWindows {
+                windows: imp_windows,
+                scale,
+                pass,
+                credited,
+                unreached,
+                known_share,
+                peaks_lowered,
+                troughs_raised,
+                unresolved_raised,
+                credit,
+            } = self.importance_windows(
+                generator, settings, &targets, &single, &grouped, &births, cap, plan,
+            )?;
+            let fell_back = known_share.iter().all(|&x| x == 0.0);
+            let none = DeGVRPass {
+                n_histories: 0,
+                stop_reason: StopReason::TotalParticles,
+                transport_secs: 0.0,
+                bin_relative_error: Vec::new(),
+                weight_window_counts: None,
+            };
+            let windows = if fell_back { grouped } else { imp_windows };
+            let report = DeGVRReport {
+                density_reduction: n,
+                optical_depth,
+                fiducial: none.clone(),
+                asymptotic: none,
+                importance: Some(pass),
+                importance_tallies: credited,
+                importance_unreached: unreached,
+                importance_known_share: known_share,
+                importance_peaks_lowered: peaks_lowered,
+                importance_troughs_raised: troughs_raised,
+                importance_unresolved_raised: unresolved_raised,
+                fine_energy_bins: fine.into_iter().map(|f| f.energy_bins).collect(),
+                window_relative_error: windows
+                    .iter()
+                    .map(|w| vec![f64::NAN; w.lower_bounds.len()])
+                    .collect(),
+                source_scale: vec![scale; windows.len()],
+                local: None,
+                mesh: None,
+            };
+            return Ok((windows, report, if fell_back { Vec::new() } else { credit }));
+        }
 
         // Fiducial pass: all densities / N, analog; one flux mesh per particle.
         let mut fiducial = self.scaled_density_copy(1.0 / n)?;
@@ -2764,6 +3120,7 @@ impl Model {
                 &windows,
                 &births,
                 cap,
+                plan,
             )?;
             // With no importance resolved the flux-based windows stand, with
             // their errors and source scale.
@@ -6520,9 +6877,12 @@ pub struct DeGVRReport {
     /// The estimated optical depth an automatic N came from; `None` when N
     /// was given.
     pub optical_depth: Option<f64>,
-    /// The analog pass at density / N.
+    /// The analog pass at density / N. On an adapted mesh guided by its
+    /// probe (see [`WindowMeshAdaptation::probe_guided`]), which runs no flux
+    /// passes of its own, the probe's.
     pub fiducial: DeGVRPass,
-    /// The pass at density / (N/2) under the fiducial windows.
+    /// The pass at density / (N/2) under the fiducial windows. On an
+    /// adapted mesh guided by its probe, the probe's.
     pub asymptotic: DeGVRPass,
     /// With an automatic grouping, the fine group edges each particle's flux
     /// was scored in by both passes, in `particles` order; the windows carry
@@ -6613,6 +6973,12 @@ pub struct WindowMeshAdaptation {
     pub gradient: Option<[f64; 3]>,
     /// The chosen mesh's voxel widths along x, y and z, cm.
     pub widths: [f64; 3],
+    /// Whether the probe's windows stood in for the chosen mesh's flux
+    /// passes, with its importance pass refining under them: a model with
+    /// tallies whose probe's flux passes reached their relative error.
+    /// Otherwise the chosen mesh ran its own flux passes.
+    #[serde(default)]
+    pub probe_guided: bool,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.
@@ -6657,6 +7023,31 @@ pub const WINDOW_MESH_PROBE_VOXELS: usize = 8_000;
 /// The share of a generation's time budget its probe takes (see
 /// `Model::generate_weight_windows_on_adapted_mesh`).
 pub const WINDOW_MESH_PROBE_SHARE: f64 = 0.2;
+
+/// The relative error the probe's flux passes stop at, at the least, when
+/// the model has tallies to credit: the probe only has to find the shape of
+/// the importance, which its importance pass measures.
+pub const WINDOW_MESH_PROBE_RELATIVE_ERROR: f64 = 0.2;
+
+/// The share of the probe's importance pass spent exploring under its flux
+/// windows before it refines under windows from what it found.
+pub const WINDOW_MESH_PROBE_EXPLORE_SHARE: f64 = 0.08;
+
+/// The relative error of the credited tallies at which the probe's
+/// importance pass stops refining.
+pub const WINDOW_MESH_PROBE_IMPORTANCE_TARGET: f64 = 0.1;
+
+/// The relative error of the credited tallies at which the importance pass
+/// on an adapted mesh stops, once past its floor.
+pub const WINDOW_MESH_IMPORTANCE_TARGET: f64 = 0.03;
+
+/// The importance pass on an adapted mesh runs at least this many times the
+/// probe's time before it rebuilds its windows and stops on its target.
+pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 3.0;
+
+/// The importance pass on an adapted mesh runs at most this many times the
+/// probe's time.
+pub const WINDOW_MESH_IMPORTANCE_CAP: f64 = 6.0;
 
 /// The share of the response, by the score crossing each voxel face, whose
 /// importance gradient an adapted window mesh resolves to
@@ -6897,6 +7288,48 @@ struct ImportanceWindows {
     /// no importance was resolved.
     credit: Vec<BinCredit>,
 }
+
+/// The windows `Model::windows_from_importance` builds from an importance
+/// tally, with what it did to them.
+struct FromImportance {
+    windows: Vec<crate::variance_reduction::WeightWindowBounds>,
+    scale: Option<f64>,
+    known_share: Vec<f64>,
+    peaks_lowered: Vec<usize>,
+    troughs_raised: Vec<usize>,
+    unresolved_raised: Vec<usize>,
+    credit: Vec<BinCredit>,
+}
+
+/// How a generation's importance pass runs (see `Model::importance_windows`).
+/// The default is one stage under the flux windows for the pass's budget.
+#[derive(Debug, Clone, Copy, Default)]
+struct ImportancePlan<'a> {
+    /// Windows the pass refines under from the start (an adapted mesh's
+    /// probe's), in place of exploring under the flux windows.
+    guide: Option<&'a [crate::variance_reduction::WeightWindowBounds]>,
+    /// With a guide: the guide's windows stand in for the flux passes on
+    /// this mesh, which are then not run.
+    guide_only: bool,
+    /// Without a guide: explore under the flux windows for this share of the
+    /// pass's time, then refine under windows from the importance found.
+    explore: Option<f64>,
+    /// A refining stage stops once every credited tally's bins reach this
+    /// relative error.
+    target: Option<f64>,
+    /// The first refining stage runs this long (seconds) whatever the
+    /// tallies' error; the windows are then rebuilt from what it found and a
+    /// second stage stops on `target`.
+    floor_secs: Option<f64>,
+    /// With `guide_only`: the pass's time limit (seconds), within the
+    /// generation's.
+    cap_secs: Option<f64>,
+}
+
+/// The importance pass's time limit when a guide stands in for the flux
+/// passes and neither the generation nor the plan sets one (the pass
+/// otherwise stops on its tallies' target).
+const GUIDE_ONLY_CAP_SECS: f64 = 600.0;
 
 /// What an importance pass credited to each bin of one particle's windows,
 /// summed over the bin's fine bins.
