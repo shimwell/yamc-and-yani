@@ -399,7 +399,7 @@ def test_time_below_a_limit_already_met_is_zero():
 def test_time_below_reads_the_quantity_off_the_units():
     """A dose rate in Sv/h is effective dose, and the decay is the same."""
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    start = mat.contact_dose(dose_quantity="effective", units="uSv/h")
+    start = mat.contact_dose(units="uSv/h")
     expected = math.log(10.0) / _co60_decay_constant(mat)
     assert mat.time_below(start / 10.0, "uSv/h") == pytest.approx(expected, rel=1e-5)
 
