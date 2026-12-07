@@ -104,6 +104,9 @@ pub struct ShutdownDose {
     /// The source histories run (each one source neutron per irradiation
     /// stage); 0 for R2S.
     pub histories: u64,
+    /// What the weight windows did in the run, when it had windows (see
+    /// [`Model::last_weight_window_counts`]).
+    pub weight_window_counts: Option<yamc_physics::util::bank::WeightWindowCounts>,
     /// What the run found (see [`crate::ww_diagnose::check_dose_run`]): what
     /// the windows did, and per tally the steps a few histories carry.
     pub findings: Vec<crate::ww_diagnose::Finding>,
@@ -928,6 +931,7 @@ pub fn simulate_shutdown_dose(
     }
     // What the windows did (printed by the run itself), then the steps.
     dose.findings = std::mem::take(&mut model.last_weight_window_findings);
+    dose.weight_window_counts = model.last_weight_window_counts;
     dose.findings.extend(step_findings);
     Ok(dose)
 }
@@ -1015,6 +1019,7 @@ fn assemble(run: DoseRun, steps: &[Step], tallies: &[Arc<Tally>]) -> ShutdownDos
         tallies: out,
         radionuclides,
         histories: run.per_tally.first().map_or(0, |t| t.n_histories),
+        weight_window_counts: None,
         findings: Vec::new(),
     }
 }

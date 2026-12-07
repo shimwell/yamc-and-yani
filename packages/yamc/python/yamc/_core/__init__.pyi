@@ -1205,6 +1205,17 @@ class DoseResult:
         carry it. Unitless, so ``to()`` leaves it as it is.
         """
     @property
+    def weight_window_stats(self) -> typing.Optional[typing.Any]:
+        r"""
+        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        (N1S) run behind this result, as a dict of counts with the keys of
+        ``TransportResults.weight_window_stats`` (``histories``,
+        ``particles``, ``max_particles_per_history``, ``split_events``,
+        ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+        for a run without windows and for other results. ``particles /
+        histories`` is what a history costs.
+        """
+    @property
     def units(self) -> builtins.list[builtins.str]:
         r"""
         The unit of the values, one per score: the tally's unit per source

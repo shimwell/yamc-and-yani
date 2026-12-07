@@ -137,8 +137,14 @@ def test_a_run_says_which_steps_a_few_histories_carry(runs):
             assert f["message"] and f["suggest"]
             if f["code"].startswith("step_"):
                 assert f["tally"] == "dose"
+    # What the windows did, as a single-model run reports it.
+    analog, windowed = runs
+    assert analog.weight_window_stats is None
+    stats = windowed.weight_window_stats
+    assert stats["histories"] == 50_000
+    assert stats["particles"] >= stats["histories"]
+    assert stats["split_events"] + stats["roulette_kills"] + stats["roulette_survivals"] > 0
     # Converting units keeps them.
-    analog, _ = runs
     assert analog.to("1/(cm2 s)").diagnose() == analog.diagnose()
     assert analog.to("1/(cm2 s)").variance_of_variance == analog.variance_of_variance
 

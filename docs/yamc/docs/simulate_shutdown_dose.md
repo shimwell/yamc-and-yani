@@ -408,7 +408,10 @@ however small its ``std_dev`` looks. The run prints a warning for it, and
 A step that scored nothing where other steps scored is ``step_unscored``: its
 dose there is unmeasured, not zero. ``diagnose()`` also says what the windows did in the run
 (``split_budget``, ``weight_floor_roulettes``, ``no_window_collisions``,
-``splits_capped``), as a single-model run's ``diagnose()`` does.
+``splits_capped``), as a single-model run's ``diagnose()`` does, and
+``weight_window_stats`` holds the counts behind them: ``particles`` over
+``histories`` is what a history costs, and ``split_copies`` and
+``roulette_kills`` how hard the windows worked for it.
 
 <!-- doctest: skip -->
 ```python

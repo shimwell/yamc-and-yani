@@ -234,7 +234,18 @@ pub fn simulate_shutdown_dose(
                 yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
                 tally.mesh_element_volumes(),
             )?
-            .with_run(py, d.variance_of_variance, findings_for(&name)?)
+            .with_run(
+                py,
+                d.variance_of_variance,
+                findings_for(&name)?,
+                dose.weight_window_counts
+                    .as_ref()
+                    .map(|c| {
+                        crate::simulation::results::weight_window_counts_dict(py, c)
+                            .map(|d| d.into_any().unbind())
+                    })
+                    .transpose()?,
+            )
             .map(|r| (name, r))
         })
         .collect()

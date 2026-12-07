@@ -480,6 +480,8 @@ pub struct PyDoseResult {
     variance_of_variance: Option<Py<PyAny>>,
     /// What a shutdown dose run found, as finding dicts.
     findings: Option<Py<PyAny>>,
+    /// What a shutdown dose run's weight windows did, as a dict of counts.
+    weight_window_stats: Option<Py<PyAny>>,
 }
 
 impl PyDoseResult {
@@ -515,18 +517,22 @@ impl PyDoseResult {
             single: false,
             variance_of_variance: None,
             findings: None,
+            weight_window_stats: None,
         })
     }
 
     /// This result with what its shutdown dose run measured beyond the dose:
     /// each step's relative variance of the variance (rows as `mean`; none
-    /// when the run kept no per-bin moments) and its findings, as dicts.
+    /// when the run kept no per-bin moments), its findings, as dicts, and
+    /// what its weight windows did, as a dict of counts (`None` without).
     pub fn with_run(
         mut self,
         py: Python<'_>,
         variance_of_variance: Vec<Vec<f64>>,
         findings: Py<PyAny>,
+        weight_window_stats: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
+        self.weight_window_stats = weight_window_stats;
         self.variance_of_variance = if variance_of_variance.is_empty() {
             None
         } else {
@@ -667,6 +673,18 @@ impl PyDoseResult {
         self.variance_of_variance.as_ref().map(|v| v.clone_ref(py))
     }
 
+    /// What the weight windows did in the ``yamc.simulate_shutdown_dose``
+    /// (N1S) run behind this result, as a dict of counts with the keys of
+    /// ``TransportResults.weight_window_stats`` (``histories``,
+    /// ``particles``, ``max_particles_per_history``, ``split_events``,
+    /// ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+    /// for a run without windows and for other results. ``particles /
+    /// histories`` is what a history costs.
+    #[getter]
+    fn weight_window_stats(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.weight_window_stats.as_ref().map(|v| v.clone_ref(py))
+    }
+
     /// What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
     /// found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
     /// ``message``, ``suggest``, ``values`` and ``bins`` (as
@@ -755,6 +773,7 @@ impl PyDoseResult {
             single: self.single,
             variance_of_variance: self.variance_of_variance.as_ref().map(|v| v.clone_ref(py)),
             findings: self.findings.as_ref().map(|v| v.clone_ref(py)),
+            weight_window_stats: self.weight_window_stats.as_ref().map(|v| v.clone_ref(py)),
         })
     }
 
@@ -1234,6 +1253,7 @@ impl PyPulseSchedule {
             single,
             variance_of_variance: None,
             findings: None,
+            weight_window_stats: None,
         })
     }
 }
