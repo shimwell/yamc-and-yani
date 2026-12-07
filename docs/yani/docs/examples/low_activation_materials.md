@@ -112,9 +112,9 @@ for alloy in alloys:
 ```
 
 ```text
-316L(N)-IG: 21.1 W/kg after a day, remote recycling never, hands-on never, LLW never
-Eurofer97: 11.8 W/kg after a day, remote recycling after 73.9 years, hands-on never, LLW never
-V-4Cr-4Ti: 13.4 W/kg after a day, remote recycling after 6.78 years, hands-on never, LLW never
+316L(N)-IG: 21.1 W/kg after a day, remote recycling after 7.72e+03 years, hands-on after 1.36e+07 years, LLW after 5.19e+06 years
+Eurofer97: 11.8 W/kg after a day, remote recycling after 63.6 years, hands-on after 1.07e+05 years, LLW after 6.83e+06 years
+V-4Cr-4Ti: 13.4 W/kg after a day, remote recycling after 6.19 years, hands-on after 5.23e+05 years, LLW after 1.56e+04 years
 ```
 
 ```python
@@ -142,16 +142,15 @@ the dose a decade later differs by more than a million. For the first ten
 years each alloy's dose is Co60 and Mn54: the stainless steel reads 900 Sv/h
 from its 0.05% cobalt, Eurofer 13 Sv/h, and the vanadium alloy, with almost no
 iron or cobalt, 0.6 mSv/h. So V-4Cr-4Ti can be recycled by remote handling
-after seven years, Eurofer after 74, once its Co60 has gone, and the stainless
-steel not within 1000 years.
+after six years, Eurofer after 64, once its Co60 has gone, and the stainless
+steel only after almost 8,000 years.
 
 What is left after a century is set by impurities in every alloy: Nb94, from
 niobium and from molybdenum by Mo94(n,p), with Nb91 beside it. Its 20,000-year
 half-life holds the stainless steel at 15 mSv/h, just above the remote
 recycling limit, and Eurofer at 0.26 mSv/h. The vanadium alloy reaches
 0.05 mSv/h, Nb94 and Al26 from its aluminium. None of the three reaches hands-on
-recycling at these specified maxima; the vanadium alloy is closest, within a
-factor of five.
+recycling within 100,000 years at these specified maxima.
 [`largest_contributors`](../usage.md#results) gives the activity breakdown that
 decides the waste category, for one step:
 
@@ -169,12 +168,12 @@ Eurofer97 {'C14': '2.3e+05', 'Ni63': '1.2e+05', 'Mn53': '4.3e+04', 'other': '9.2
 V-4Cr-4Ti {'C14': '7.8e+04', 'H3': '2.1e+04', 'Nb91': '6.3e+03', 'other': '3e+03'}
 ```
 
-None of the three is low-level waste within 1000 years, and the reason is
-not the alloying elements. In Eurofer and the vanadium alloy the largest
+None of the three is low-level waste for at least 15,000 years, and the
+reason is not the alloying elements. In Eurofer and the vanadium alloy the largest
 activity after a century is C14, made by N14(n,p) on the nitrogen: 0.03% in
 the steel and 0.01% in the vanadium are enough to keep each above
-12,000 Bq/g, the steel further still because of Mn53 from its iron, which no
-specification can remove. In the stainless steel it is Ni63 from its 12%
+12,000 Bq/g for thousands of years, and Eurofer for millions, because of
+Mn53 (3.7 million years) from its iron, which no specification can remove. In the stainless steel it is Ni63 from its 12%
 nickel. Nitrogen is the impurity a low-level waste target puts the tightest
 limit on, as the [impurity limits example](impurity_limits.md) shows for the
 dose.

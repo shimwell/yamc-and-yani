@@ -90,12 +90,13 @@ print(f"below 10 uSv/h after {shutdown.time_below(10, 'uSv/h', time_units='a'):.
 ```
 
 ```text
-at shutdown: 1.47e+05 Sv/h
-below 10 uSv/h: never
+at shutdown: 1.51e+05 Sv/h
 after 1000 years: 14.8 uSv/h
+below 10 uSv/h after 1.15e+05 years
 ```
 
-It never does. To see why, plot the total with the nuclides behind it.
+Not for a hundred thousand years. To see why, plot the total with the
+nuclides behind it.
 [`largest_contributors`](../usage.md#results) picks the ones with the largest
 share of the dose at any time, so the long-lived ones that carry the tail are
 kept beside the short-lived ones that dominate at shutdown, and everything else
@@ -137,8 +138,9 @@ photons give the dose. That is why the Re186 line falls and then turns flat:
 the Re186 made directly during the irradiation decays with its own 3.7 day
 half-life over the first few months, until what is left is the Re186 that
 Re186m keeps making, in equilibrium with it and decaying only as slowly as
-Re186m does. The pair holds the tile at about 15 µSv/h indefinitely,
-just above the limit, so under this irradiation a tungsten tile is never
-hands-on material. Whether it gets there depends on the fluence: a shorter
+Re186m does. The pair holds the tile at about 15 µSv/h, just above the
+limit, for as long as Re186m lasts: `time_below` follows it past the plot to
+115,000 years, so under this irradiation a tungsten tile is not hands-on
+material on any timescale that matters. Whether it gets there depends on the fluence: a shorter
 irradiation or a softer spectrum makes less Re186m. That is the question to
 put to this calculation with your own spectrum and lifetime.

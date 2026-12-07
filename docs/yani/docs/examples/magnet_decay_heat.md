@@ -107,12 +107,12 @@ for m in constituents:
 ```
 
 ```text
-at shutdown: 5.43 W/m3
+at shutdown: 5.66 W/m3
 after a day: 0.486 W/m3, after a month: 0.121 W/m3, after a year: 0.0185 W/m3
-      316L jacket: 0.0006 W/kg at shutdown
+      316L jacket: 0.00061 W/kg at shutdown
            copper: 0.0013 W/kg at shutdown
-            Nb3Sn: 0.00013 W/kg at shutdown
- glass insulation: 0.00016 W/kg at shutdown
+            Nb3Sn: 0.00014 W/kg at shutdown
+ glass insulation: 0.00025 W/kg at shutdown
 ```
 
 Per kilogram the copper makes twice the heat of the steel at shutdown, and the

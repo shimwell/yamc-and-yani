@@ -133,17 +133,22 @@ fig.savefig("vacuum_vessel_waste.png", dpi=150)
 ```
 
 ```text
-1e+10 n/cm2/s: 2.95e+06 Bq/g at shutdown, LLW after 73.9 years, VLLW after never, out of scope after never
-1e+11 n/cm2/s: 2.95e+07 Bq/g at shutdown, LLW after 521 years, VLLW after never, out of scope after never
-1e+12 n/cm2/s: 2.94e+08 Bq/g at shutdown, LLW after never, VLLW after never, out of scope after never
+1e+10 n/cm2/s: 5.57e+06 Bq/g at shutdown, LLW after 71.8 years, VLLW after 4.01e+05 years, out of scope after 1.52e+05 years
+1e+11 n/cm2/s: 5.57e+07 Bq/g at shutdown, LLW after 434 years, VLLW after 6.89e+05 years, out of scope after 7.41e+05 years
+1e+12 n/cm2/s: 5.56e+08 Bq/g at shutdown, LLW after 2.26e+04 years, VLLW after 1.32e+06 years, out of scope after 1.98e+06 years
 ```
 
 ![Beta and gamma activity of the vessel steel against time after shutdown, at three fluxes](../images/vacuum_vessel_waste.png)
 
-Every vessel is ILW at shutdown, and none reaches VLLW or clearance within a
-thousand years. At 1e10 n/cm²/s it becomes LLW after about 75 years, at 1e11
-after about 500, and at 1e12 not at all. The activity scales with the flux, so
-the three curves are the same shape shifted by a decade each.
+Every vessel is ILW at shutdown. At 1e10 n/cm²/s it becomes LLW after about
+70 years, at 1e11 after about 430, and at 1e12 only after 23,000. The activity
+scales with the flux, so the three curves are the same shape shifted by a
+decade each, but the waits do not scale: each extra decade of flux has to be
+waited out on a longer-lived nuclide. VLLW and clearance take hundreds of
+thousands of years at any of these fluxes, so the vessel is LLW, not
+something to release. At the lowest flux it is out of scope before it is
+VLLW: the clearance limits are set nuclide by nuclide, and the one for Ni59,
+which is left at the end, is higher than VLLW's flat 4 Bq/g.
 
 ## What keeps it there
 
@@ -163,10 +168,10 @@ print({k: f"{v[-1]:.3g}" for k, v in series.items()})
 
 Ni63 (half-life 100 years) is what the vessel waits on: its decay sets when
 the steel falls through the LLW limit. Below it Ni59 (76,000 years) sets a
-floor that does not decay on any timescale that matters, with C14 from the
+floor that decays only over hundreds of thousands of years, with C14 from the
 nitrogen, Mo93 and its daughter Nb93m from the molybdenum, and Nb91. The floor
-scales with fluence like everything else, and at 1e12 n/cm²/s Ni59 alone sits
-above the LLW limit, which is why that vessel never gets there. Both nickel
+scales with fluence like everything else, and at 1e12 n/cm²/s it sits above
+the LLW limit, which is why that vessel waits tens of thousands of years. Both nickel
 products come from the steel's 12% nickel itself, not from an impurity, so a
 cleaner specification would not move them: a lower fluence, from more
 shielding in front of the vessel, would.
