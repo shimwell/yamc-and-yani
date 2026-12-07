@@ -489,9 +489,9 @@ A material can also be checked against the regulatory clearance, exemption and
 disposal limits directly, from yani 0.19.0. `clearance_index()` divides
 each radionuclide's activity by its limit in a set and sums the ratios; the
 material meets the limits when the sum is below the set's threshold, normally 1.
-The sets cover the UK (EPR 2016, IRR 2017), Germany (StrlSchV), the US (NRC 10
-CFR 61, Fetter), the EU Basic Safety Standards and IAEA GSR Part 3, and come
-from the
+The sets cover the UK (EPR 2016, IRR 2017, and the LLW and VLLW waste
+categories), Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic
+Safety Standards and IAEA GSR Part 3, and come from the
 [radiological-material-clearance-finder](https://github.com/fusion-energy/radiological_material_clearance_finder)
 crate, whose documentation describes each one and where its numbers come from.
 
@@ -511,6 +511,18 @@ print(result)          # a short report of the dominant nuclides
 
 results = final.clearance_indices()   # dict[str, ClearanceResult], every set
 routes = [name for name, r in results.items() if r.clearable]
+```
+
+The UK waste categories limit gross activity rather than each nuclide, so
+`UK_LLW` (4 GBq/t alpha, 12 GBq/t beta and gamma) and `UK_VLLW` (4 MBq/t, with
+40 MBq/t for H3 and C14 together) are met only when every one of their limits
+is; their `index` is the largest ratio, and `gross` gives each one. A material
+below `UK_LLW` but not `UK_VLLW` is LLW, and above `UK_LLW` it is ILW.
+
+<!-- doctest: skip -->
+```python
+llw = final.clearance_index("UK_LLW")
+llw.gross              # {'beta_gamma': ..., 'alpha': ...}, largest first
 ```
 
 `metal=True` applies the NRC's activated metal rows, `apply_default_limit` and

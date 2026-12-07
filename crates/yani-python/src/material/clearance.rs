@@ -121,6 +121,17 @@ impl PyClearanceResult {
         self.inner.out_of_scope
     }
 
+    /// Each gross limit's ratio, largest first, for a set that limits summed
+    /// activity rather than each nuclide (``UK_LLW``: alpha and beta-gamma;
+    /// ``UK_VLLW``: everything but H3 and C14, and those two together). Each
+    /// must be met on its own, so ``index`` is the largest, and ``by_nuclide``
+    /// and ``limits_used`` describe that one. Empty for a per-nuclide set.
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "dict[str, float]"))]
+    fn gross<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        pairs_to_dict(py, &self.inner.gross)
+    }
+
     /// Each nuclide's contribution to the index, largest first.
     #[getter]
     #[gen_stub(override_return_type(type_repr = "dict[str, float]"))]
@@ -263,6 +274,7 @@ impl PyClearanceResult {
             "credited": object(&r.credited),
             "uncovered": object(&r.uncovered),
             "unlimited": r.unlimited,
+            "gross": object(&r.gross),
             "uncovered_fraction": r.uncovered_fraction(),
         });
         let bytes = serde_json::to_vec_pretty(&json)
