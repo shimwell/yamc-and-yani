@@ -1309,7 +1309,7 @@ impl PyMaterial {
     ///     float: The decay time, zero if the limit holds from the start.
     ///
     /// Examples:
-    ///     >>> shutdown = results.step_materials(material_id=tile.id)[0]
+    ///     >>> shutdown = results.step_materials(material_id=tile.id)[1]
     ///     >>> shutdown.time_below(10, "uSv/h", time_units="a")
     ///     2.7...e+05
     #[pyo3(signature = (limit, units, *, time_units="s"))]
