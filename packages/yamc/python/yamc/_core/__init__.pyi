@@ -9184,7 +9184,10 @@ class WeightWindowBounds:
           ``bin_relative_error`` is the relative error 95% of this particle's
           scored window-mesh bins reached, which ``relative_error`` watches;
           with ``energy_bins="auto"``, of its flux summed over energy, which
-          the stop watches there rather than the fine groups.
+          the stop watches there rather than the fine groups. When the
+          generation chose the mesh for a model with tallies, the chosen mesh
+          runs no flux passes of its own (the probe's windows stand in for
+          them), and these are the probe's passes.
         - ``local``: for windows generated with ``targets``, a dict with the
           ``targets``' cell ids, the ``reverse`` pass from them, the ``ramp``
           of passes (each with its ``density_factor``), ``corridor_voxels``

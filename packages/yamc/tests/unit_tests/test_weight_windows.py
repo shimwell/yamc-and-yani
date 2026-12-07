@@ -689,6 +689,46 @@ def test_generation_fits_the_mesh_to_the_importance():
     assert given.generation["mesh"] is None
 
 
+@requires_data
+def test_chosen_mesh_refines_under_the_probe_windows():
+    """With tallies to credit, the chosen mesh runs no flux passes of its own:
+    the probe's windows stand in for them and the importance pass refines
+    under them. The report's flux passes are the probe's, and the importance
+    pass shares the particle budget among its stages."""
+    model, _ = _degvr_rod_model()
+    windows = model.generate_weight_windows(total_particles=3000, seed=1)
+    g = windows.generation
+    assert g["mesh"]["probe_shape"] is not None
+    for name in ("fiducial", "asymptotic"):
+        assert 0 < g[name]["n_histories"] <= 3000
+    importance = g["importance"]
+    assert importance["tallies"] == ["flux"]
+    assert 0 < importance["n_histories"] <= 3000
+    assert importance["known_share"] > 0.0
+    scored = [x for x in windows.lower_bounds if x > 0.0]
+    assert scored and max(scored) > min(scored)
+
+
+@requires_data
+def test_chosen_mesh_watches_an_unnamed_tally():
+    """The importance pass on a chosen mesh stops on its credited tallies'
+    error, which it watches whether or not they have a name or id: here one
+    unnamed detector voxel at the far end of the rod."""
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=50.0, boundary="vacuum")
+    cell = yamc.Cell(name="rod", region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    end = yamc.RegularRectangularMesh(lower_left=[-3, -3, 40], upper_right=[3, 3, 50], shape=[1, 1, 1])
+    tally = yamc.Tally(scores=["flux"], mesh=end, particle="neutron")
+    model = yamc.Model(geometry=yamc.Geometry([cell]), source=src, tallies=[tally])
+    g = model.generate_weight_windows(total_particles=3000, seed=1).generation
+    assert g["importance"]["tallies"] == ["tally 0"]
+    assert 0 < g["importance"]["n_histories"] <= 3000
+
+
 @requires_photon_data
 def test_generation_chooses_the_particles_from_the_model():
     """Without a particle the generator makes windows for what the model
