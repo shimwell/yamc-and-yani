@@ -40,7 +40,7 @@ print(f"Tritium made: {gas['H3'][1]:.1f} appm, helium-4: {gas['He4'][1]:.1f} app
 
 print("\nAfter                     Activity (Bq)   Decay heat (W)   Largest")
 labels = ["30 days of irradiation", "1 minute of cooling", "1 day more", "1 year more"]
-steps = results.step_materials(material_id)
+steps = results.step_materials(material_id)[1:]  # the end of each step
 for label, material in zip(labels, steps):
     by_nuclide = material.activity(by_nuclide=True)
     top = max(by_nuclide, key=by_nuclide.get)

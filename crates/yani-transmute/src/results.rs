@@ -925,6 +925,50 @@ impl TransmutationResults {
         }
     }
 
+    /// Every state of one material, the initial composition first, so entry
+    /// `i` is the state at `times[i]`: the one step `i` ends in. Empty when
+    /// the material is unknown.
+    pub fn materials(&self, material_id: u32) -> &[Material] {
+        self.materials
+            .get(&material_id)
+            .map_or(&[], |m| m.as_slice())
+    }
+
+    /// The schedule index of the step that ends in state `step`, for the
+    /// per-step records (rates, routes, spectra), which are stored by schedule
+    /// entry. State 0 is the initial composition, which no step led to.
+    pub fn schedule_step(&self, step: usize) -> Result<usize, String> {
+        match step {
+            0 => Err(format!(
+                "step 0 is the initial composition, which no step led to: a rate \
+                 or route belongs to a step, 1 to {}, the step that ends at times[step]",
+                self.num_steps()
+            )),
+            s if s > self.num_steps() => Err(format!(
+                "step {s} is past the last step, {}",
+                self.num_steps()
+            )),
+            s => Ok(s - 1),
+        }
+    }
+
+    /// For each state of `material_id`, the time since the end of its last
+    /// irradiating step (one with a non-zero source rate), in seconds, or
+    /// `None` for a state before it. A schedule that never irradiates cools
+    /// from the start. `None` when the material is unknown.
+    pub fn cooling_times(&self, material_id: u32) -> Option<Vec<Option<f64>>> {
+        let rates = self.get_source_rates(material_id)?;
+        let shutdown = rates.iter().rposition(|&r| r > 0.0).map_or(0, |s| s + 1);
+        let t0 = self.times[shutdown];
+        Some(
+            self.times
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| (i >= shutdown).then_some(t - t0))
+                .collect(),
+        )
+    }
+
     /// Get number of timesteps (not counting initial state).
     pub fn num_steps(&self) -> usize {
         self.timesteps.len()
@@ -1277,6 +1321,37 @@ mod tests {
         assert_eq!(steps.len(), results.timesteps.len());
         assert_eq!(steps[0].name.as_deref(), Some("after-one"));
         assert_eq!(steps[1].name.as_deref(), Some("after-two"));
+    }
+
+    #[test]
+    fn materials_and_times_share_one_index() {
+        let mut results = TransmutationResults::new(vec![1.0, 2.0]);
+        results.add_initial(7, material("initial"), vec![1.0, 0.0]);
+        results.add_step(7, material("after-one"));
+        results.add_step(7, material("after-two"));
+        let all = results.materials(7);
+        assert_eq!(all.len(), results.times.len());
+        assert_eq!(all[2].name.as_deref(), Some("after-two"));
+        assert!(results.materials(8).is_empty());
+        assert_eq!(results.schedule_step(2), Ok(1));
+        assert!(results.schedule_step(0).unwrap_err().contains("initial"));
+        assert!(results.schedule_step(3).is_err());
+    }
+
+    #[test]
+    fn cooling_times_count_from_the_last_irradiating_step() {
+        let mut results = TransmutationResults::new(vec![1.0, 2.0, 4.0, 8.0]);
+        results.add_initial(7, material("initial"), vec![1.0, 0.0, 1.0, 0.0]);
+        assert_eq!(
+            results.cooling_times(7),
+            Some(vec![None, None, None, Some(0.0), Some(8.0)])
+        );
+        results.add_initial(8, material("initial"), vec![0.0; 4]);
+        assert_eq!(
+            results.cooling_times(8),
+            Some(vec![Some(0.0), Some(1.0), Some(3.0), Some(7.0), Some(15.0)])
+        );
+        assert_eq!(results.cooling_times(9), None);
     }
 
     #[test]

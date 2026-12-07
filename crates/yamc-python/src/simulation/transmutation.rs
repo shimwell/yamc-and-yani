@@ -48,11 +48,11 @@ impl PyModelTransmutationResults {
     /// decay-only step (a ``Cooldown``, or a ``Pulse`` with rate 0), where no
     /// transport runs, and for a model with no tallies.
     ///
-    /// ``step`` indexes ``timesteps``, as ``get_source_rates`` and
-    /// ``get_reaction_rates`` do: step ``i`` is the transport at composition
-    /// ``i`` (``get_material(id, i)``), the step's first. Each step's tallies
-    /// are reset before its transport, so they reflect that composition
-    /// only. With ``method="coupled"`` a step runs a second transport, at the
+    /// ``step`` is indexed as ``times``, as ``get_reaction_rates`` takes it:
+    /// step ``i``, from 1 to ``num_steps``, is the step that ends at
+    /// ``times[i]``, and its transport ran at the composition it started
+    /// from, ``get_material(id, i - 1)``. Each step's tallies are reset before
+    /// its transport, so they reflect that composition only. With ``method="coupled"`` a step runs a second transport, at the
     /// composition the first one's rates predict for the end of the step,
     /// whose tallies are not kept: that composition is a stage of the solve,
     /// not a state of the material. Each of the two runs half the step's
@@ -68,15 +68,24 @@ impl PyModelTransmutationResults {
     /// results: they do not follow the burnup.
     ///
     /// Args:
-    ///     step: The schedule step, ``0 <= step < len(timesteps)``.
+    ///     step: The step, ``1 <= step <= num_steps``.
+    ///
+    /// Raises:
+    ///     IndexError: For step 0, the initial composition, which no step led
+    ///         to, and for a step past the last.
     ///
     /// Examples:
-    ///     >>> for step, t in enumerate(results.timesteps):
+    ///     >>> for step in range(1, results.num_steps + 1):
     ///     ...     step_results = results.tally_results(step)
     ///     ...     if step_results is not None:
-    ///     ...         print(t, step_results[tbr].mean)
-    fn tally_results(&self, step: usize) -> PyResult<Option<PyTransportResults>> {
-        let found = self.tallies.get(step).map_err(PyIndexError::new_err)?;
+    ///     ...         print(results.times[step], step_results[tbr].mean)
+    fn tally_results(slf: PyRef<'_, Self>, step: usize) -> PyResult<Option<PyTransportResults>> {
+        let step = slf
+            .as_super()
+            .inner
+            .schedule_step(step)
+            .map_err(PyIndexError::new_err)?;
+        let found = slf.tallies.get(step).map_err(PyIndexError::new_err)?;
         Ok(found.map(PyTransportResults::from))
     }
 
@@ -86,7 +95,7 @@ impl PyModelTransmutationResults {
     ///
     /// Per source particle, as ``simulate_transport`` returns results until
     /// they are scaled, so a tritium production tally gives the TBR and TBR
-    /// against irradiation time is one call. Multiply step ``i`` by its source
+    /// against irradiation time is one call. Multiply each by its step's source
     /// rate (``get_source_rates(material_id)``) for a rate per second;
     /// ``tally_results(step)`` returns each step with its rate applied and its
     /// units, and is what to use for heating in W or a dose rate.

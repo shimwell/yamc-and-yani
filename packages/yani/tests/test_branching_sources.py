@@ -84,7 +84,7 @@ def _nb93_report(sources):
     spectrum = yani.NeutronSource(energy=yani.sources.Histogram([1.35e7, 1.45e7], [1.0]))
     schedule = yani.PulseSchedule([yani.Pulse(rate=1.0e10, duration=(1, "h"), source=spectrum)])
     results = _retrying_downloads(lambda: foil.transmute(schedule=schedule))
-    return results.get_branching_report(foil.id, 0)
+    return results.get_branching_report(foil.id, 1)
 
 
 def _retrying_downloads(run, attempts=3, pause=10.0):

@@ -130,7 +130,7 @@ schedule = yani.PulseSchedule(
 )
 
 results = foil.transmute(schedule=schedule)    # TransmutationResults
-steps = results.step_materials(material_id=foil.id)   # one Material per step
+steps = results.step_materials(material_id=foil.id)   # one Material per state
 final = steps[-1]
 
 print(final.activity(), "Bq")
@@ -158,7 +158,7 @@ activity at the right-hand edge.
 ```python
 import matplotlib.pyplot as plt
 
-cooled = steps[1:]                         # drop the irradiation step
+cooled = steps[2:]                         # after the initial state and the irradiation
 per_step = [m.activity(by_nuclide=True) for m in cooled]
 
 # The five largest by peak value, everything else summed into "other".
@@ -195,7 +195,7 @@ decay, not decays per second, and an isomeric transition is a cheap decay.
 ```python
 import matplotlib.pyplot as plt
 
-cooled = steps[1:]                         # drop the irradiation step
+cooled = steps[2:]                         # after the initial state and the irradiation
 per_step = [m.decay_heat(by_nuclide=True) for m in cooled]
 
 # The five largest by peak value, everything else summed into "other".
@@ -250,7 +250,7 @@ decides whether the foil can be handled once the rest has gone.
 ```python
 import matplotlib.pyplot as plt
 
-cooled = steps[1:]                         # drop the irradiation step
+cooled = steps[2:]                         # after the initial state and the irradiation
 per_step = [m.contact_dose(by_nuclide=True) for m in cooled]
 
 # The five largest by peak value, everything else summed into "other".
@@ -312,11 +312,14 @@ for e, i in keep[:4]:
 </details>
 
 `days` above is the cumulative cooling time of each step, which is what the
-plots use for their x axis.
+plots use for their x axis. `results.cooling_times(foil.id, units="d")` gives
+the same numbers off the results, one per state, with `None` for the states
+before shutdown.
 
 `transmute()` returns a `TransmutationResults`, keyed by material id.
-`step_materials()` unpacks it into one `Material` per timestep, in order, each
-carrying the inventory at the end of that step. `get_final_material()` hands back
+`step_materials()` unpacks it into one `Material` per state, indexed as
+`results.times`: the initial composition first, then the inventory at the end
+of each step. `get_final_material()` hands back
 the last of them directly, returning `None` rather than raising if the id is not
 one it stepped. They are ordinary materials, so anything you can ask a material
 you can ask a result:

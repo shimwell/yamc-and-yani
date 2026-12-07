@@ -69,7 +69,7 @@ def test_extracted_manganese_lands_in_a_tank_outside_the_run():
     assert sorted(processed.material_ids) == [1, 9]
     assert _density(processed, 1, "Mn56", 1) < 0.5 * _density(plain, 1, "Mn56", 1)
     assert _density(processed, 9, "Mn56", 1) > 0.0
-    assert processed.get_source_rates(9) == [0.0, 0.0]
+    assert processed.get_source_rates(9) == [0.0, 0.0, 0.0]
     assert processed.get_material(9, 1).contact_dose() > 0.0
 
 

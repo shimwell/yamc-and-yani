@@ -439,9 +439,9 @@ schedule = yamc.PulseSchedule(
 results = material.transmute(schedule=schedule)
 
 # results is a TransmutationResults. step_materials() gives one Material per
-# schedule step, in order.
-for i, mat in enumerate(results.step_materials(material_id=material.id)):
-    print(f"Step {i+1}: {len(mat.nuclides)} nuclides")
+# state, the initial composition first, indexed as results.times.
+for t, mat in zip(results.times, results.step_materials(material_id=material.id)):
+    print(f"{t:.0f} s: {len(mat.nuclides)} nuclides")
 
 # The end state on its own, without walking the steps.
 final = results.get_final_material(material_id=material.id)
@@ -574,7 +574,7 @@ schedules = [
 many = yamc.transmute(cells, schedules)
 
 many.get_final_material(material_id=2)
-many.get_source_rates(material_id=2)   # that cell's flux magnitude per step
+many.get_source_rates(material_id=2)   # that cell's flux magnitude, indexed as times
 many.collapse_reuse                    # {"performed": ..., "requested": 3}
 ```
 
