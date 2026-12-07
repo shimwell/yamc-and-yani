@@ -13,14 +13,92 @@
 
 use std::collections::HashMap;
 
+use yamc_materials::material::Material;
+use yani::ChainNuclide;
+use yani_decay::DoseQuantity;
+
+/// The kept nuclides, each with its value at every step, and the sum of the
+/// rest at every step.
+pub type Contributors = (Vec<(String, Vec<f64>)>, Vec<f64>);
+
+/// The quantity a unit measures. `Gy` is J/kg, so a dose rate in `Gy/h` has
+/// the dimensions of a decay heat per mass; a unit naming Gy or Sv is read as
+/// a contact dose, and any other by its dimensions.
+enum Quantity {
+    Activity,
+    DecayHeat,
+    ContactDose(DoseQuantity),
+}
+
+impl Quantity {
+    fn from_units(units: &str) -> Result<Self, String> {
+        if units.contains("Sv") {
+            Ok(Quantity::ContactDose(DoseQuantity::Effective))
+        } else if units.contains("Gy") {
+            Ok(Quantity::ContactDose(DoseQuantity::AbsorbedAir))
+        } else if yamc_units::convert_extensive("Bq", units).is_ok() {
+            Ok(Quantity::Activity)
+        } else if yamc_units::convert_extensive("W", units).is_ok() {
+            Ok(Quantity::DecayHeat)
+        } else {
+            Err(format!(
+                "units {units:?} is not an activity (such as 'Bq', 'TBq', 'Ci', 'Bq/kg'), \
+                 a decay heat (such as 'W', 'MeV/s', 'W/kg') or a contact dose rate \
+                 (such as 'Gy/h', 'uSv/h')"
+            ))
+        }
+    }
+
+    /// `material`'s breakdown by nuclide in `units`, the values `activity`,
+    /// `decay_heat` and `contact_dose` (default build-up of 2) give.
+    fn by_nuclide(
+        &self,
+        material: &Material,
+        units: &str,
+        chain: &HashMap<String, ChainNuclide>,
+    ) -> Result<HashMap<String, f64>, String> {
+        let n = material.get_atoms_per_barn_cm()?;
+        Ok(match self {
+            Quantity::Activity => {
+                let scale = material.unit_scale("Bq", units, "activity")?;
+                yani_decay::activity_by_nuclide(&n, scale, chain)
+            }
+            Quantity::DecayHeat => {
+                let scale = material.unit_scale("W", units, "decay_heat")?;
+                yani_decay::decay_heat_by_nuclide(&n, scale, chain)
+            }
+            Quantity::ContactDose(q) => {
+                let factor = q.unit_factor(Some(units))?;
+                let mut doses = yani_decay::contact_dose_by_nuclide(&n, chain, *q, 2.0)?;
+                doses.values_mut().for_each(|d| *d *= factor);
+                doses
+            }
+        })
+    }
+}
+
+/// The `count` dominant nuclides of `materials`, one per step, in the quantity
+/// `units` measures (activity, decay heat or contact dose rate), ranked as
+/// [`largest_contributors`] ranks them.
+pub fn largest_contributors_in_units(
+    materials: &[&Material],
+    units: &str,
+    chain: &HashMap<String, ChainNuclide>,
+    count: usize,
+) -> Result<Contributors, String> {
+    let quantity = Quantity::from_units(units)?;
+    let per_step = materials
+        .iter()
+        .map(|m| quantity.by_nuclide(m, units, chain))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(largest_contributors(&per_step, count))
+}
+
 /// The `count` nuclides with the largest share of the step total at any step
 /// of `per_step`, each with its value at every step (0 where a step does not
 /// list it), in descending order of that share, ties broken by name. The
 /// second element is, at every step, the sum of every nuclide not kept.
-pub fn largest_contributors(
-    per_step: &[HashMap<String, f64>],
-    count: usize,
-) -> (Vec<(String, Vec<f64>)>, Vec<f64>) {
+pub fn largest_contributors(per_step: &[HashMap<String, f64>], count: usize) -> Contributors {
     let mut share: HashMap<&str, f64> = HashMap::new();
     for step in per_step {
         let total: f64 = step.values().sum();

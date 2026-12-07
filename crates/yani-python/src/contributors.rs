@@ -1,79 +1,12 @@
 //! The dominant nuclides of a per-nuclide quantity over a series of steps.
 
-use std::collections::HashMap;
-
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
-use yamc_materials::material::Material;
 use yamc_nuclide::config::ChainUse;
-use yani::ChainNuclide;
-use yani_decay::DoseQuantity;
 
 use crate::material::PyMaterial;
-
-/// The quantity a unit measures. `Gy` is J/kg, so a dose rate in `Gy/h` has
-/// the dimensions of a decay heat per mass; a unit naming Gy or Sv is read as
-/// a contact dose, and any other by its dimensions.
-enum Quantity {
-    Activity,
-    DecayHeat,
-    ContactDose(DoseQuantity),
-}
-
-impl Quantity {
-    fn from_units(units: &str) -> PyResult<Self> {
-        if units.contains("Sv") {
-            Ok(Quantity::ContactDose(DoseQuantity::Effective))
-        } else if units.contains("Gy") {
-            Ok(Quantity::ContactDose(DoseQuantity::AbsorbedAir))
-        } else if yamc_units::convert_extensive("Bq", units).is_ok() {
-            Ok(Quantity::Activity)
-        } else if yamc_units::convert_extensive("W", units).is_ok() {
-            Ok(Quantity::DecayHeat)
-        } else {
-            Err(PyValueError::new_err(format!(
-                "units {units:?} is not an activity (such as 'Bq', 'TBq', 'Ci', 'Bq/kg'), \
-                 a decay heat (such as 'W', 'MeV/s', 'W/kg') or a contact dose rate \
-                 (such as 'Gy/h', 'uSv/h')"
-            )))
-        }
-    }
-
-    /// `material`'s breakdown by nuclide in `units`.
-    fn by_nuclide(
-        &self,
-        material: &Material,
-        units: &str,
-        chain: &HashMap<String, ChainNuclide>,
-    ) -> PyResult<HashMap<String, f64>> {
-        let n = material
-            .get_atoms_per_barn_cm()
-            .map_err(PyValueError::new_err)?;
-        Ok(match self {
-            Quantity::Activity => {
-                let scale = material
-                    .unit_scale("Bq", units, "activity")
-                    .map_err(PyValueError::new_err)?;
-                yani_decay::activity_by_nuclide(&n, scale, chain)
-            }
-            Quantity::DecayHeat => {
-                let scale = material
-                    .unit_scale("W", units, "decay_heat")
-                    .map_err(PyValueError::new_err)?;
-                yani_decay::decay_heat_by_nuclide(&n, scale, chain)
-            }
-            Quantity::ContactDose(q) => {
-                let factor = q.unit_factor(Some(units)).map_err(PyValueError::new_err)?;
-                let mut doses = yani_decay::contact_dose_by_nuclide(&n, chain, *q, 2.0)
-                    .map_err(PyValueError::new_err)?;
-                doses.values_mut().for_each(|d| *d *= factor);
-                doses
-            }
-        })
-    }
-}
 
 /// The dominant nuclides over a series of steps, and the rest summed.
 ///
@@ -115,13 +48,11 @@ pub fn largest_contributors<'py>(
     units: &str,
     count: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let quantity = Quantity::from_units(units)?;
     let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
-    let per_step = materials
-        .iter()
-        .map(|m| quantity.by_nuclide(&m.internal, units, &chain))
-        .collect::<PyResult<Vec<_>>>()?;
-    let (kept, other) = yani_transmute::contributors::largest_contributors(&per_step, count);
+    let steps: Vec<_> = materials.iter().map(|m| &m.internal).collect();
+    let (kept, other) =
+        yani_transmute::contributors::largest_contributors_in_units(&steps, units, &chain, count)
+            .map_err(PyValueError::new_err)?;
     let out = PyDict::new(py);
     for (name, series) in kept {
         out.set_item(name, series)?;
