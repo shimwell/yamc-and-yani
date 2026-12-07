@@ -238,6 +238,21 @@ final.get_atoms_per_barn_cm()        # dict[str, float], the solver's own units
 Stable nuclides contribute nothing to activity or decay heat and are omitted from
 the by-nuclide dictionaries.
 
+A breakdown over many steps has far more nuclides than a plot can show.
+`largest_contributors()` keeps the dominant ones, those with the largest peak
+over the steps, and sums the rest into `"other"`, so the series still add up to
+the total at every step. The unit picks what they are ranked by: activity
+(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`) or contact dose rate
+(`"Gy/h"`, `"uSv/h"`):
+
+<!-- doctest: skip -->
+```python
+series = yani.largest_contributors(steps, units="Bq", count=5)  # dict[str, list[float]]
+for name, values in series.items():   # largest peak first, then "other"
+    print(name, values)
+yani.largest_contributors(steps, units="Sv/h")  # ranked by effective contact dose
+```
+
 `units=` gives the result in the unit you report in. The default is the total,
 in Bq or W, which needs `volume`. A per-volume unit needs neither `volume` nor
 `density`, and a per-mass unit needs only `density`. Per mass is per kg of the
@@ -775,6 +790,10 @@ chain.reactions["W186"]   # [('(n,2n)', 'W185', 1.0), ..., ('(n,a)', 'Hf183', 1.
 chain.decays["Hf183"]     # [('beta-', 'Ta183', 1.0)]
 chain.decays["W185_m1"]   # [('IT', 'W185', 1.0)]
 ```
+
+`from_arrow` needs a chain with a `decay` subsection, so it cannot open a TENDL
+or FENDL chain, which have none; a solve takes those through the settings
+instead.
 
 Stable nuclides have no decay modes and are absent from `decays`, as they are
 from `half_lives`. A `target` of `None` means the channel names no single

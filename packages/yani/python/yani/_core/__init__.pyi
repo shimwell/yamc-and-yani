@@ -50,6 +50,7 @@ __all__ = [
     "get_transmutation_reactions",
     "group_structure",
     "group_structure_names",
+    "largest_contributors",
     "lookup_neutron_cross_section_data",
     "lookup_photon_cross_section_data",
     "radionuclide_production",
@@ -5965,6 +5966,38 @@ def group_structure_names() -> builtins.list[builtins.str]:
         True
         >>> {n: len(yani.group_structure(n)) - 1 for n in names[:2]}
         {'XMAS-172': 172, 'VITAMIN-J-175': 175}
+    """
+
+def largest_contributors(materials: typing.Sequence[Material], units: builtins.str, count: builtins.int = 5) -> dict:
+    r"""
+    The dominant nuclides over a series of steps, and the rest summed.
+    
+    The dominant nuclides are the ``count`` with the largest peak value, at any
+    of the steps, of the quantity ``units`` measures: activity for a unit such
+    as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+    ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
+    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. These are
+    the values ``activity``, ``decay_heat`` and ``contact_dose`` give in those
+    units (contact dose with their default ``build_up``). Every other nuclide is
+    summed into ``"other"``, so at every step the values add up to the total.
+    
+    Args:
+        materials: One ``Material`` per step, such as
+            ``results.step_materials(material_id=...)`` or a slice of it.
+        units: The unit to rank and report in, which also picks the quantity.
+            A total (``"Bq"``, ``"W"``) needs the material's ``volume``; per
+            volume or per mass does not.
+        count: How many nuclides to keep. Defaults to 5.
+    
+    Returns:
+        dict[str, list[float]]: Nuclide to its value in ``units`` at every
+        step, in descending order of peak (ties by name), followed by
+        ``"other"``, the sum of every nuclide not kept, at every step.
+    
+    Examples:
+        >>> steps = results.step_materials(material_id=foil.id)
+        >>> series = yani.largest_contributors(steps, units="Bq")
+        >>> list(series)   # the five dominant nuclides, then "other"
     """
 
 def lookup_neutron_cross_section_data(nuclide: builtins.str) -> typing.Optional[builtins.str]:

@@ -13,6 +13,7 @@
 //! [`CollectiveOps`].
 
 pub mod branching_rule;
+pub mod contributors;
 pub mod cooling_time;
 pub mod coupled_uncertainty;
 pub mod covariance_fold;

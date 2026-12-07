@@ -159,23 +159,18 @@ activity at the right-hand edge.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.activity(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by peak activity, everything else summed into "other".
+series = yani.largest_contributors(cooled, units="Bq", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 ax.set_xscale("log"); ax.set_yscale("log")
 # Show six decades. Anything below that has decayed away, and letting it set
 # the y limits squashes the rest of the plot.
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]"); ax.set_ylabel("activity [Bq]")
 ax.legend()
 ```
@@ -196,23 +191,18 @@ decay, not decays per second, and an isomeric transition is a cheap decay.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.decay_heat(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by peak decay heat, everything else summed into "other".
+series = yani.largest_contributors(cooled, units="W", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 ax.set_xscale("log"); ax.set_yscale("log")
 # Show six decades. Anything below that has decayed away, and letting it set
 # the y limits squashes the rest of the plot.
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]"); ax.set_ylabel("decay heat [W]")
 ax.legend()
 ```
@@ -251,25 +241,20 @@ decides whether the foil can be handled once the rest has gone.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.contact_dose(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by peak contact dose, everything else summed into "other".
+series = yani.largest_contributors(cooled, units="Gy/h", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 # The total is a line of its own here, since "can this be handled" is a question
 # about the sum rather than about which nuclide is responsible for it.
 ax.plot(days, [m.contact_dose() for m in cooled], color="black", label="total")
 
 ax.set_xscale("log"); ax.set_yscale("log")
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]")
 ax.set_ylabel("contact dose rate [Gy/h]")
 ax.legend()

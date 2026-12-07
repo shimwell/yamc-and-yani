@@ -36,6 +36,7 @@ to the batch solver; see [Continuous processing](usage.md#continuous-processing)
 ## Results
 
 ::: yani.TransmutationResults
+::: yani.largest_contributors
 ::: yani.DoseCoefficients
 ::: yani.ClearanceResult
 ::: yani.PhotonCoefficients
