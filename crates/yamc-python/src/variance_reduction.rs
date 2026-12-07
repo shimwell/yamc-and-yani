@@ -996,7 +996,7 @@ impl PyWeightWindowGeneratorDeGVR {
 }
 
 /// Map a particle-type name to the enum, rejecting anything else.
-fn particle_type_from_str(s: &str) -> PyResult<ParticleType> {
+pub(crate) fn particle_type_from_str(s: &str) -> PyResult<ParticleType> {
     match s {
         "neutron" => Ok(ParticleType::Neutron),
         "photon" => Ok(ParticleType::Photon),

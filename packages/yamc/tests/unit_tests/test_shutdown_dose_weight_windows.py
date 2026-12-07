@@ -1,0 +1,125 @@
+"""generate_shutdown_dose_weight_windows and simulate_shutdown_dose(weight_windows=...).
+
+An iron ball (the body "rod") in a void hall is irradiated by 14 MeV neutrons
+at the origin and scored in a box just above it; one step moves it 200 cm up.
+"""
+import numpy as np
+import pytest
+import yamc
+
+CHAIN = "tests/transmutation-endf-b8.1-sfr.arrow"
+
+
+@pytest.fixture(autouse=True)
+def _chain():
+    yamc.transmutation_decay_data = CHAIN
+    yamc.transmutation_reactions = CHAIN
+    yamc.transmutation_fission_yields = CHAIN
+
+
+def _model():
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    iron.read_nuclear_data({"Fe56": "tests/Fe56.arrow"}, photon_data={"Fe": "tests/Fe.arrow"})
+    ball = yamc.Cell(name="rod", region=yamc.Sphere(radius=5.0).below, material=iron)
+    world = yamc.Sphere(radius=400.0, boundary="vacuum")
+    hall = yamc.Cell(name="space", region=world.below,
+                     bodies=[yamc.Body(name="rod", cells=[ball])])
+    source = yamc.NeutronSource(position=(0, 0, 0), energy=yamc.sources.Discrete([14.06e6], [1.0]))
+    return yamc.Model(geometry=yamc.Geometry([hall]), source=source, verbose=[])
+
+
+def _schedule(moved=(0, 0, 200)):
+    return yamc.PulseSchedule([
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "d")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": moved}),
+    ])
+
+
+def _tally():
+    mesh = yamc.RegularRectangularMesh(lower_left=[-10, -10, 6], upper_right=[10, 10, 26],
+                                       shape=[1, 1, 1])
+    return yamc.Tally(scores=["flux"], name="dose", mesh=mesh, particle="photon")
+
+
+@pytest.fixture(scope="module")
+def windows():
+    yamc.transmutation_decay_data = CHAIN
+    yamc.transmutation_reactions = CHAIN
+    yamc.transmutation_fission_yields = CHAIN
+    return yamc.generate_shutdown_dose_weight_windows(
+        _model(), _schedule(), tallies=[_tally()], total_particles=4000, seed=5, threads=2)
+
+
+def test_a_window_per_particle_and_layout(windows):
+    # Irradiated in the first layout only: a neutron window there, none in
+    # the moved one; a photon window in each layout observed.
+    assert windows.window("neutron", 0) is not None
+    assert windows.window("neutron", 3) is None
+    here, there = windows.window("photon", 0), windows.window("photon", 3)
+    assert here is not None and there is not None
+    assert here.particle == "photon"
+    assert len(windows.step_weights) == 4
+    assert all(u > 0 for u in windows.step_weights)
+    g = windows.generation
+    assert g["pilot"]["histories"] > 0 and g["importance"]["histories"] > 0
+    assert g["importance"]["photon_copies"] > 1
+    with pytest.raises(ValueError, match="step 4"):
+        windows.window("photon", 4)
+    with pytest.raises(ValueError, match="particle"):
+        windows.window("proton", 0)
+
+
+def test_windows_save_and_load(windows, tmp_path):
+    path = tmp_path / "sdr.arrow"
+    windows.to_arrow(path)
+    back = yamc.ShutdownDoseWeightWindows.from_arrow(path)
+    assert back.step_weights == windows.step_weights
+    assert back.generation == windows.generation
+    np.testing.assert_array_equal(back.window("photon", 3).lower_bounds,
+                                  windows.window("photon", 3).lower_bounds)
+    assert yamc.ShutdownDoseWeightWindows.from_arrow(windows.to_arrow()).step_weights == \
+        windows.step_weights
+
+
+def test_the_windowed_dose_matches_the_analog(windows):
+    model, schedule, tally = _model(), _schedule(), _tally()
+    analog = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+                                         total_particles=50_000, seed=11, threads=2)["dose"]
+    windowed = yamc.simulate_shutdown_dose(model, schedule, tallies=[tally],
+                                           total_particles=50_000, seed=12, threads=2,
+                                           weight_windows=windows)["dose"]
+    a, w = np.array(analog.mean)[:, 0], np.array(windowed.mean)[:, 0]
+    sigma = np.hypot(np.array(analog.std_dev)[:, 0], np.array(windowed.std_dev)[:, 0])
+    assert np.all(w > 0)
+    assert np.all(np.abs(w - a) < 5 * sigma), (a, w, sigma)
+
+
+def test_windows_serve_only_their_schedule(windows):
+    other = yamc.PulseSchedule([
+        yamc.Pulse(rate=1e12, duration=(1, "h")),
+        yamc.Cooldown(duration=(1, "h"), layout={"rod": (0, 0, 200)}),
+    ])
+    with pytest.raises(ValueError, match="made for a schedule"):
+        yamc.simulate_shutdown_dose(_model(), other, tallies=[_tally()], total_particles=10,
+                                    weight_windows=windows)
+
+
+def test_windows_are_for_n1s_without_model_windows(windows):
+    with pytest.raises(ValueError, match="n1s"):
+        yamc.simulate_shutdown_dose(_model(), _schedule(), tallies=[_tally()], total_particles=10,
+                                    method="r2s", weight_windows=windows)
+    model = _model()
+    model.variance_reduction = [windows.window("neutron", 0)]
+    with pytest.raises(ValueError, match="model carries weight windows"):
+        yamc.simulate_shutdown_dose(model, _schedule(), tallies=[_tally()], total_particles=10,
+                                    weight_windows=windows)
+    with pytest.raises(ValueError, match="model carries weight windows"):
+        yamc.generate_shutdown_dose_weight_windows(model, _schedule(), tallies=[_tally()],
+                                                   total_particles=100)
+
+
+def test_generation_needs_a_budget():
+    with pytest.raises(ValueError, match="total_particles, max_runtime or both"):
+        yamc.generate_shutdown_dose_weight_windows(_model(), _schedule(), tallies=[_tally()])

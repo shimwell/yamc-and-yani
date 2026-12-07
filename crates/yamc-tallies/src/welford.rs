@@ -1169,7 +1169,7 @@ impl WelfordWorkerState {
             }
         }
         if let Some(importance) = self.importance.as_deref_mut() {
-            importance.score(tally_idx, bin_idx, value);
+            importance.score(tally_idx, bin_idx, class, value);
         }
     }
 
