@@ -1732,71 +1732,32 @@ class Material:
             >>> [name for name, r in results.items() if r.clearable]
             ['Fetter', 'NRC_long', ...]
         """
-    def time_below(self, limit: builtins.float, units: builtins.str, *, time_units: builtins.str = 's') -> builtins.float:
+    def uk_waste_category(self) -> dict:
         r"""
-        How long this material must decay before a quantity stays below a
-        limit.
+        The UK solid radioactive waste category of the current inventory.
         
-        The unit says which quantity: an activity for a unit such as ``"Bq"``,
-        ``"Bq/g"`` or ``"Ci"``, a decay heat for ``"W"``, ``"W/kg"`` or
-        ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
-        ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
-        those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-        dose with their default ``build_up``).
+        Compares the gross alpha and the beta and gamma activity per gram with
+        the thresholds of the UK's *Policy for the Long Term Management of
+        Solid Low Level Radioactive Waste* (2007): low level waste (LLW) is at
+        most 4 GBq/te alpha and 12 GBq/te beta and gamma, and high volume very
+        low level waste (VLLW) at most 4 MBq/te in total, with tritium and
+        carbon-14 sharing a 40 MBq/te allowance. Anything above LLW is
+        intermediate level waste (ILW): the boundary to high level waste is
+        thermal, about 2 kW/m3, so compare ``decay_heat(units="W/m3")`` with it
+        yourself. Low volume VLLW is defined per consignment, not per material,
+        and is not decided here.
         
-        The inventory is decayed exactly, on the configured transmutation
-        chain, to whatever time it takes, so the answer does not depend on a
-        cooling schedule's steps and is never cut off at the last of them.
-        Call it on the material at shutdown, such as the irradiated step of
-        ``results.step_materials(...)``.
-        
-        The time returned is the one after which the limit holds for good. A
-        daughter growing in can lift a quantity back over a limit it had passed,
-        and passing it only to fail it later is not meeting it. Every
-        radionuclide decays away in the end, so a positive limit is always met.
-        
-        Args:
-            limit (float): The limit, in ``units``.
-            units (str): The unit of ``limit``, which also picks the quantity.
-                A total (``"Bq"``, ``"W"``) needs the material's ``volume``.
-            time_units (str): The unit of the time returned: ``"s"`` (the
-                default), ``"min"``, ``"h"``, ``"d"`` or ``"a"``.
+        Half-lives come from the configured transmutation chain, as for
+        ``activity()``, and nothing beyond the composition is needed.
         
         Returns:
-            float: The decay time, zero if the limit holds from the start.
+            dict: ``category`` (``"VLLW"``, ``"LLW"`` or ``"ILW"``), the
+            ``alpha``, ``beta_gamma``, ``tritium_and_c14`` and ``total``
+            activities in Bq/g, and ``reason``, which threshold decided it.
         
         Examples:
-            >>> shutdown = results.step_materials(material_id=tile.id)[0]
-            >>> shutdown.time_below(10, "uSv/h", time_units="a")
-            2.7...e+05
-        """
-    def time_to_clear(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True, time_units: builtins.str = 's') -> builtins.float:
-        r"""
-        How long this material must decay before it meets a clearance limit
-        set for good.
-        
-        The assessment is ``clearance_index``'s, made on the inventory decayed
-        exactly on the configured transmutation chain, so the answer does not
-        depend on a cooling schedule's steps. As for ``time_below``, the time is
-        the one after which the material stays clear.
-        
-        Args:
-            limit_set (str): Name of the limit set, such as
-                ``"UK_EPR16_out_of_scope"``.
-            metal (bool): As for ``clearance_index()``.
-            apply_default_limit (bool): As for ``clearance_index()``.
-            exclude_daughters (bool): As for ``clearance_index()``.
-            time_units (str): The unit of the time returned, as for
-                ``time_below``.
-        
-        Returns:
-            float: The decay time, zero if the material is clear from the start.
-        
-        Raises:
-            KeyError: If no limit set has that name.
-        
-        Examples:
-            >>> shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+            >>> activated.uk_waste_category()["category"]
+            'ILW'
         """
     def macroscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
         r"""
@@ -5972,14 +5933,17 @@ def largest_contributors(materials: typing.Sequence[Material], units: builtins.s
     r"""
     The dominant nuclides over a series of steps, and the rest summed.
     
-    The dominant nuclides are the ``count`` with the largest peak value, at any
-    of the steps, of the quantity ``units`` measures: activity for a unit such
-    as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+    The dominant nuclides are the ``count`` with the largest share of the total,
+    at any of the steps, of the quantity ``units`` measures: activity for a unit
+    such as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
     ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
-    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. These are
-    the values ``activity``, ``decay_heat`` and ``contact_dose`` give in those
-    units (contact dose with their default ``build_up``). Every other nuclide is
-    summed into ``"other"``, so at every step the values add up to the total.
+    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. Ranking by
+    share rather than by value keeps a long-lived nuclide that carries the late
+    tail of a cooling curve, however far below the starting total that tail is.
+    The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
+    in those units (contact dose with their default ``build_up``). Every other
+    nuclide is summed into ``"other"``, so at every step the values add up to
+    the total.
     
     Args:
         materials: One ``Material`` per step, such as
@@ -5991,7 +5955,7 @@ def largest_contributors(materials: typing.Sequence[Material], units: builtins.s
     
     Returns:
         dict[str, list[float]]: Nuclide to its value in ``units`` at every
-        step, in descending order of peak (ties by name), followed by
+        step, in descending order of largest share (ties by name), followed by
         ``"other"``, the sum of every nuclide not kept, at every step.
     
     Examples:

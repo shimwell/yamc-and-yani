@@ -144,10 +144,12 @@ problem appears: which product dominates depends entirely on how long you wait.
 
 `Ag106_m1` carries the activity for the first couple of months, then `Ag110_m1`
 takes over for a few hundred days, so what dominates depends on when you look.
-`Ag106` and `Pd109` are gone within days. Past a few years `Ag110_m1` has
-decayed too and `Ag108_m1` is what is left: it never peaks high enough to make
-the five largest, so the grey "other" line is the one still carrying the
-activity at the right-hand edge.
+`Ag106` is gone within hours. Past a few years `Ag110_m1` has decayed too and
+`Ag108_m1` is what is left, with its daughter `Ag108` beside it. `Ag108_m1` is
+never large, three decades below the peak, but it carries nearly all the
+activity at the right-hand edge, and `largest_contributors` ranks a nuclide by
+its share of the total at any step, so it is kept. `Ag109_m1` and `Pd109`,
+about 2% each at shutdown and gone within days, are in the grey "other".
 
 <details>
 <summary>Plotting code</summary>
@@ -156,7 +158,7 @@ activity at the right-hand edge.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-# The five dominant nuclides by peak activity, everything else summed into "other".
+# The five dominant nuclides by share of the activity, the rest summed into "other".
 series = yani.largest_contributors(cooled, units="Bq", count=5)
 peak = max(map(max, series.values()))
 
@@ -174,10 +176,11 @@ ax.legend()
 
 </details>
 
-Decay heat is the same call with a different observable, and tells a different
-story: `Ag110_m1` climbs from fifth place to third and `Ag109_m1` leaves the
-five altogether, replaced by `Rh106_m1`. What heats the material is energy per
-decay, not decays per second, and an isomeric transition is a cheap decay.
+Decay heat is the same call with a different unit, and picks the same five,
+but the grey "other" line is much smaller: 1% of the heat at shutdown against
+7% of the activity. That line is mostly `Ag109_m1` and `Pd109`, and what heats
+the material is energy per decay, not decays per second: an isomeric transition
+and a soft beta are cheap decays.
 
 ![Decay heat of the foil, by nuclide, against cooling time](images/decay_heat.png)
 
@@ -188,7 +191,7 @@ decay, not decays per second, and an isomeric transition is a cheap decay.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-# The five dominant nuclides by peak decay heat, everything else summed into "other".
+# The five dominant nuclides by share of the decay heat, the rest summed into "other".
 series = yani.largest_contributors(cooled, units="W", count=5)
 peak = max(map(max, series.values()))
 
@@ -216,9 +219,8 @@ by side.
 
 ![Contact dose rate of the foil, by nuclide, against cooling time](images/contact_dose.png)
 
-Here that costs `Ag109_m1` and `Pd109` their places: third and fourth in the
-activity, neither makes the five largest by dose, and `Rh106_m1` and `Ag108_m1`
-take their seats. Nine of the seventy-one nuclides carrying activity are simply
+Here `Ag108` drops out, since its decays give almost no photons, and
+`Rh106_m1` takes its place. Nine of the seventy-one nuclides carrying activity are simply
 absent: six emit no photons at all, `H3`, `Ru106` and `Pd107` among them, and
 three, `Ag104_m1`, `Rh100_m1` and `Rh108_m1`, are short-lived isomers whose decay
 records carry a gamma energy but no photon lines for the dose to use.
@@ -228,8 +230,8 @@ The dose itself is `Ag106_m1`'s out to twenty days, 96 to 99% of it, and
 have no equivalent of, is the flat line the total settles onto: `Ag108_m1` has a
 438 year half-life, so across the whole ten years it neither grows nor decays,
 and at the right-hand edge it is the entire dose. Three and a half decades below
-the peak and last in the five for most of the plot, it is nonetheless what
-decides whether the foil can be handled once the rest has gone.
+the peak, it is nonetheless what decides whether the foil can be handled once
+the rest has gone, which is why it heads the ranking.
 
 <details>
 <summary>Plotting code</summary>
@@ -238,7 +240,7 @@ decides whether the foil can be handled once the rest has gone.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-# The five dominant nuclides by peak contact dose, everything else summed into "other".
+# The five dominant nuclides by share of the contact dose, the rest summed into "other".
 series = yani.largest_contributors(cooled, units="Gy/h", count=5)
 peak = max(map(max, series.values()))
 

@@ -77,14 +77,17 @@ impl Quantity {
 
 /// The dominant nuclides over a series of steps, and the rest summed.
 ///
-/// The dominant nuclides are the ``count`` with the largest peak value, at any
-/// of the steps, of the quantity ``units`` measures: activity for a unit such
-/// as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+/// The dominant nuclides are the ``count`` with the largest share of the total,
+/// at any of the steps, of the quantity ``units`` measures: activity for a unit
+/// such as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
 /// ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
-/// dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. These are
-/// the values ``activity``, ``decay_heat`` and ``contact_dose`` give in those
-/// units (contact dose with their default ``build_up``). Every other nuclide is
-/// summed into ``"other"``, so at every step the values add up to the total.
+/// dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. Ranking by
+/// share rather than by value keeps a long-lived nuclide that carries the late
+/// tail of a cooling curve, however far below the starting total that tail is.
+/// The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
+/// in those units (contact dose with their default ``build_up``). Every other
+/// nuclide is summed into ``"other"``, so at every step the values add up to
+/// the total.
 ///
 /// Args:
 ///     materials: One ``Material`` per step, such as
@@ -96,7 +99,7 @@ impl Quantity {
 ///
 /// Returns:
 ///     dict[str, list[float]]: Nuclide to its value in ``units`` at every
-///     step, in descending order of peak (ties by name), followed by
+///     step, in descending order of largest share (ties by name), followed by
 ///     ``"other"``, the sum of every nuclide not kept, at every step.
 ///
 /// Examples:

@@ -242,16 +242,18 @@ Stable nuclides contribute nothing to activity or decay heat and are omitted fro
 the by-nuclide dictionaries.
 
 A breakdown over many steps has far more nuclides than a plot can show.
-`largest_contributors()` keeps the dominant ones, those with the largest peak
-over the steps, and sums the rest into `"other"`, so the series still add up to
-the total at every step. The unit picks what they are ranked by: activity
+`largest_contributors()` keeps the dominant ones, those with the largest share
+of the total at any step, and sums the rest into `"other"`, so the series still
+add up to the total at every step. Ranking by share rather than by value keeps
+a long-lived nuclide that carries the tail of a cooling curve, however far
+below the starting total that tail is. The unit picks what they are ranked by: activity
 (`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`) or contact dose rate
 (`"Gy/h"`, `"uSv/h"`):
 
 <!-- doctest: skip -->
 ```python
 series = yani.largest_contributors(steps, units="Bq", count=5)  # dict[str, list[float]]
-for name, values in series.items():   # largest peak first, then "other"
+for name, values in series.items():   # largest share first, then "other"
     print(name, values)
 yani.largest_contributors(steps, units="Sv/h")  # ranked by effective contact dose
 ```
@@ -545,6 +547,23 @@ below `UK_LLW` but not `UK_VLLW` is LLW, and above `UK_LLW` it is ILW.
 llw = final.clearance_index("UK_LLW")
 llw.gross              # {'beta_gamma': ..., 'alpha': ...}, largest first
 ```
+
+`uk_waste_category()` sorts the inventory into the UK's solid waste
+categories, from the gross alpha and beta and gamma activity per gram: LLW up
+to 4 GBq/t alpha and 12 GBq/t beta and gamma, high volume VLLW up to 4 MBq/t,
+ILW above LLW.
+
+<!-- doctest: skip -->
+```python
+waste = final.uk_waste_category()
+waste["category"]     # "VLLW", "LLW" or "ILW"
+waste["beta_gamma"]   # Bq/g, and "alpha", "tritium_and_c14", "total"
+waste["reason"]       # which threshold decided it
+```
+
+The boundary between ILW and high level waste is thermal, about 2 kW/m³, so
+compare `decay_heat(units="W/m3")` with it yourself. Low volume VLLW is defined
+per consignment, not per material, and is not decided here.
 
 `metal=True` applies the NRC's activated metal rows, `apply_default_limit` and
 `exclude_daughters` switch off the catch-all limit and the secular equilibrium

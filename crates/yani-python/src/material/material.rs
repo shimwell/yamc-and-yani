@@ -1361,6 +1361,43 @@ impl PyMaterial {
             yani_transmute::cooling_time::time_to_clear(&self.internal, limit_set, options, &chain)
                 .map_err(super::clearance::to_py_err)?;
         Ok(seconds * yamc_units::convert("s", time_units).map_err(PyValueError::new_err)?)
+    /// The UK solid radioactive waste category of the current inventory.
+    ///
+    /// Compares the gross alpha and the beta and gamma activity per gram with
+    /// the thresholds of the UK's *Policy for the Long Term Management of
+    /// Solid Low Level Radioactive Waste* (2007): low level waste (LLW) is at
+    /// most 4 GBq/te alpha and 12 GBq/te beta and gamma, and high volume very
+    /// low level waste (VLLW) at most 4 MBq/te in total, with tritium and
+    /// carbon-14 sharing a 40 MBq/te allowance. Anything above LLW is
+    /// intermediate level waste (ILW): the boundary to high level waste is
+    /// thermal, about 2 kW/m3, so compare ``decay_heat(units="W/m3")`` with it
+    /// yourself. Low volume VLLW is defined per consignment, not per material,
+    /// and is not decided here.
+    ///
+    /// Half-lives come from the configured transmutation chain, as for
+    /// ``activity()``, and nothing beyond the composition is needed.
+    ///
+    /// Returns:
+    ///     dict: ``category`` (``"VLLW"``, ``"LLW"`` or ``"ILW"``), the
+    ///     ``alpha``, ``beta_gamma``, ``tritium_and_c14`` and ``total``
+    ///     activities in Bq/g, and ``reason``, which threshold decided it.
+    ///
+    /// Examples:
+    ///     >>> activated.uk_waste_category()["category"]
+    ///     'ILW'
+    fn uk_waste_category<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        use radiological_material_clearance_finder as clearance;
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
+        let inventory = super::clearance::inventory(&self.internal, &chain)?;
+        let c = clearance::uk_waste_category(&inventory).map_err(super::clearance::to_py_err)?;
+        let out = PyDict::new(py);
+        out.set_item("category", c.category.to_string())?;
+        out.set_item("alpha", c.alpha)?;
+        out.set_item("beta_gamma", c.beta_gamma)?;
+        out.set_item("tritium_and_c14", c.tritium_and_c14)?;
+        out.set_item("total", c.total)?;
+        out.set_item("reason", c.reason)?;
+        Ok(out)
     }
 
     #[cfg(feature = "transport")]

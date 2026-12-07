@@ -131,6 +131,9 @@ nav:
   - Validation: validation.md
   - Examples:
     - Does my own ENDF evaluation activate iron like the library?: examples/endf_to_transmutation.md
+    - When can a first-wall tile be picked up by hand?: examples/first_wall_contact_dose.md
+    - How much heat do the superconducting coils make after shutdown?: examples/magnet_decay_heat.md
+    - How long until a DEMO vacuum vessel is low level waste?: examples/vacuum_vessel_waste.md
   - API reference: api.md
   # Absolute, because the PDF is written by the exporter after the build and
   # is not a file in docs/ for MkDocs to resolve a relative link against.
