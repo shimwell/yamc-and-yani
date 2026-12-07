@@ -146,7 +146,7 @@ def _schedule(source, cooling=7200.0):
 
 def _rate(results, material, reaction="(p,2n)"):
     """The edges of one reaction of Mo100 in the first step, by target."""
-    return dict(results.get_reaction_rates(material.id, 0)["Mo100"][reaction])
+    return dict(results.get_reaction_rates(material.id, 1)["Mo100"][reaction])
 
 
 def test_the_converter_writes_a_protons_data_under_its_own_names(converted):
@@ -171,7 +171,7 @@ def test_a_thin_target_reacts_at_the_evaluations_rate(proton_data):
     assert total == pytest.approx(sigma * 1e-24 * FLUX, rel=1e-3)
     # Both states of Tc99 are made, and nothing is named for a neutron.
     assert set(edges) == {"Tc99", "Tc99_m1"}
-    kinds = results.get_reaction_rates(material.id, 0)["Mo100"]
+    kinds = results.get_reaction_rates(material.id, 1)["Mo100"]
     assert all(kind.startswith("(p,") for kind in kinds), sorted(kinds)
 
     # Tc99m after the beam and after two hours' decay: the Bateman solution

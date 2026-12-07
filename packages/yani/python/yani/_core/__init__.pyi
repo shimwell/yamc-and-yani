@@ -3792,7 +3792,13 @@ class TransmutationResults:
         - ``fission_without_yields``: per nuclide, its ``fission_rate`` over
           the step that ends at each state, per barn-cm per second;
         - ``unknown_fission_share``: for the step that ends at each state, the
-          share of the whole fission rate whose products are unknown.
+          share of the whole fission rate whose products are unknown;
+        - ``above_evaluation``: per product whose cross sections end below the
+          top of a spectrum, ``top_energy`` (the last energy of its
+          evaluation, in eV) and ``flux_share`` (the share of the flux above
+          it, the largest over the spectra). Reactions on that product above
+          ``top_energy`` are not counted. A nuclide the material starts with
+          is refused instead, so none of those is ever listed.
         
         Every list is indexed as ``times``; a per-step one is 0 at index 0.
         
