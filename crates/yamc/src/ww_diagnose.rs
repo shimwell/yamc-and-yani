@@ -612,6 +612,83 @@ pub fn check_generation(
     out
 }
 
+/// Below this share of a field's credited score passing through window bins
+/// with an importance, [`check_dose_generation`] warns. On the maintenance
+/// example, generations that left the photon windows of a layout at 7% to 23%
+/// gained a third as much on its steps as one that reached 79% to 87%.
+pub const DOSE_PATHS_RESOLVED_SHARE: f64 = 0.5;
+
+/// Findings from how shutdown dose windows were generated
+/// ([`crate::shutdown_dose_windows::generate_shutdown_dose_weight_windows`]):
+/// a field (a particle in one layout) whose windows rest on an importance
+/// along less than [`DOSE_PATHS_RESOLVED_SHARE`] of the paths that scored in
+/// the importance pass (`importance_paths_unresolved`). The share of the
+/// field's bins with an importance says less: most of a large mesh is
+/// rarely entered and its bins never resolve, however well the windows
+/// serve the dose.
+pub fn check_dose_generation(windows: &crate::shutdown_dose_windows::DoseWindows) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let Some(importance) = windows.report.as_ref().map(|r| &r["importance"]) else {
+        return out;
+    };
+    let shares = |key: &str| -> Vec<Option<f64>> {
+        importance[key]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_f64()).collect())
+            .unwrap_or_default()
+    };
+    let (score_shares, known_shares) = (shares("resolved_score_share"), shares("known_share"));
+    for (i, field) in windows.fields.iter().enumerate() {
+        let Some(share) = score_shares.get(i).copied().flatten() else {
+            continue;
+        };
+        if share >= DOSE_PATHS_RESOLVED_SHARE {
+            continue;
+        }
+        let p = field.window.particle;
+        let c = field.configuration;
+        let steps: Vec<String> = windows
+            .step_configurations
+            .iter()
+            .enumerate()
+            .filter(|&(_, &sc)| sc == c)
+            .map(|(s, _)| s.to_string())
+            .collect();
+        let (which, fallback) = match p {
+            ParticleType::Neutron => (
+                format!("the neutron windows of layout {c}"),
+                "they keep the neutron flux windows",
+            ),
+            ParticleType::Photon => (
+                format!(
+                    "the photon windows of layout {c} (step{} {})",
+                    if steps.len() == 1 { "" } else { "s" },
+                    steps.join(", ")
+                ),
+                "they fall back on the weight that entered each bin",
+            ),
+        };
+        let mut f = Finding::new("importance_paths_unresolved", Severity::Warning, Some(p))
+            .message(format!(
+                "{which} rest on an importance along only {:.0}% of the paths that scored in \
+                 the importance pass; elsewhere {fallback}, and runs can be carried by a few \
+                 heavy histories.",
+                100.0 * share
+            ))
+            .suggest(
+                "Generate longer (max_runtime= or total_particles=), until every layout's \
+                 resolved_score_share in generation[\"importance\"] is well above half.",
+            )
+            .value("resolved_score_share", share)
+            .value("layout", c as f64);
+        if let Some(known) = known_shares.get(i).copied().flatten() {
+            f = f.value("known_share", known);
+        }
+        out.push(f);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Tallies
 // ---------------------------------------------------------------------------

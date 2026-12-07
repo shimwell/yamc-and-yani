@@ -362,7 +362,26 @@ same relative error. The mean is unchanged; only the error and the cost per
 history change. ``max_runtime`` (or ``total_particles``) is the generation's
 whole budget: a few minutes, more for a large model. Windows serve only a
 schedule whose steps sit in the same layouts, the model must carry none of its
-own, and they are for N1S only. How they are made, what each knob does and
+own, and they are for N1S only.
+
+Whether the budget was enough shows in
+``windows.generation["importance"]["resolved_score_share"]``: per window (its
+particle and layout in ``generation["fields"]``), the share of the paths that
+scored in the importance pass along which the window rests on an importance.
+Where it is under half, the generation prints a warning and
+``windows.diagnose()`` returns it (``importance_paths_unresolved``): runs of
+those steps can be carried by a few heavy histories, and a longer generation
+pays.
+
+<!-- doctest: skip -->
+```python
+for f in windows.diagnose():
+    print(f["message"])
+```
+
+The share of bins with an importance (``known_share``) says less: most bins of
+a large mesh are rarely entered and never resolve, however well the windows
+serve the dose. How they are made, what each knob does and
 what they gained on benchmarks:
 [Shutdown dose windows](weight_windows.md#shutdown-dose-windows-simulate_shutdown_dose).
 
@@ -467,7 +486,7 @@ early scores the histories it reached.
   ``layout`` places the model's bodies during the pulse, for ``simulate_shutdown_dose``: ``{body or name: None, (dx, dy, dz) or a 4x4 matrix}``, relative to where each body was built; ``None`` keeps the previous step's. ``.layout`` returns it as ``{name: None or 4x4 matrix}``.
 - ``yamc.Cooldown(duration, layout=None)``: a cooling step (no source); ``layout`` as for ``Pulse``.
 - ``yamc.simulate_shutdown_dose(model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None)``: the dose of ``model`` over a schedule whose steps may move or take out its bodies; returns ``{tally name: DoseResult}`` with one row per step. ``method="n1s"`` (the default) is the one-step method of [A machine that changes between steps](#a-machine-that-changes-between-steps); ``method="r2s"``, with ``mesh`` optional, is [Rigorous two-step (R2S)](#rigorous-two-step-r2s). ``weight_windows`` (N1S only) are [Weight windows](#weight-windows) made for the schedule.
-- ``yamc.generate_shutdown_dose_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``ShutdownDoseWeightWindows`` for ``simulate_shutdown_dose(weight_windows=...)``; ``.generation``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``ShutdownDoseWeightWindows.from_arrow(source)``.
+- ``yamc.generate_shutdown_dose_weight_windows(model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None)``: a ``ShutdownDoseWeightWindows`` for ``simulate_shutdown_dose(weight_windows=...)``; ``.generation``, ``.diagnose()``, ``.step_weights``, ``.window(particle, step)``, ``.to_arrow(path)``, ``ShutdownDoseWeightWindows.from_arrow(source)``.
 - ``yamc.PulseSchedule([steps...])``: the timeline; ``.sources`` lists its distinct sources, ``len(schedule)`` its step count.
 - ``schedule.time_correct_tally(results, steps=None, data_uncertainty=None)``: returns a ``DoseResult`` with ``.mean`` / ``.std_dev`` / ``.by_nuclide`` / ``.times``, and ``.data_std_dev`` / ``.total_std_dev`` / ``.data_uncertainty_info`` when ``data_uncertainty`` is given.
 

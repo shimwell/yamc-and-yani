@@ -543,7 +543,7 @@ pub fn generate_shutdown_dose_weight_windows(
     // 4. The windows.
     let births = plan.stage_births(&machine, BIRTHS);
     let stage_configurations: Vec<usize> = plan.stages.iter().map(|s| s.configuration).collect();
-    let (fields, known_share, scale) = windows_from_importance(
+    let (fields, known_share, score_share, scale) = windows_from_importance(
         &bins,
         &tally,
         &flux,
@@ -567,7 +567,18 @@ pub fn generate_shutdown_dose_weight_windows(
             "transport_time": pass.last_transport_secs.unwrap_or(0.0),
             "photon_copies": IMPORTANCE_PHOTON_COPIES,
             "known_share": known_share,
+            "resolved_score_share": score_share,
         },
+        "fields": fields
+            .iter()
+            .map(|f| serde_json::json!({
+                "particle": match f.window.particle {
+                    ParticleType::Neutron => "neutron",
+                    ParticleType::Photon => "photon",
+                },
+                "layout": f.configuration,
+            }))
+            .collect::<Vec<_>>(),
         "source_scale": scale,
         "step_weights": step_weights,
         "seconds": timer.elapsed_secs(),
@@ -580,6 +591,9 @@ pub fn generate_shutdown_dose_weight_windows(
         report: Some(report),
     };
     windows.validate()?;
+    for f in crate::ww_diagnose::check_dose_generation(&windows) {
+        eprintln!("WARNING: {}", f.printed());
+    }
     Ok(windows)
 }
 
@@ -667,7 +681,8 @@ fn step_weights(means: &[Vec<f64>], n_steps: usize, step_configurations: &[usize
 /// (upper bounds `ratio` times the lower), scaled by one factor so the
 /// source neutrons `births` (per stage, the stage in configuration
 /// `stage_configurations[stage]`) start at their survival weight; with each
-/// field's share of windows resting on an importance, and the factor.
+/// field's share of windows resting on an importance, its share of the
+/// credited score that passed through bins with one, and the factor.
 #[allow(clippy::type_complexity)]
 fn windows_from_importance(
     bins: &ImportanceBins,
@@ -676,7 +691,7 @@ fn windows_from_importance(
     stage_configurations: &[usize],
     births: &[Vec<Particle>],
     ratio: f64,
-) -> Result<(Vec<DoseWindowField>, Vec<f64>, Option<f64>), String> {
+) -> Result<(Vec<DoseWindowField>, Vec<f64>, Vec<f64>, Option<f64>), String> {
     let nv = flux.num_voxels();
     let importance = |b: usize| {
         let s: f64 = tally.score.iter().map(|slot| slot[b]).sum();
@@ -717,6 +732,7 @@ fn windows_from_importance(
     let k = (sum / count as f64).exp();
     let mut out = Vec::new();
     let mut known_share = Vec::new();
+    let mut score_share = Vec::new();
     for (f, offset, configuration) in bins.fields() {
         let configuration = configuration.map_or(0, usize::from);
         let n = f.lower_bounds.len();
@@ -760,6 +776,23 @@ fn windows_from_importance(
         let windowed = lower.iter().filter(|&&l| l > 0.0).count();
         known_share.push(if windowed > 0 {
             resolved.iter().filter(|&&r| r).count() as f64 / windowed as f64
+        } else {
+            0.0
+        });
+        // The credited score through the field's bins, and the part of it
+        // through bins with an importance: a score is credited to every bin
+        // its track and ancestors entered, so this is the share of the
+        // scoring paths the windows rest on an importance along.
+        let (mut through, mut through_resolved) = (0.0, 0.0);
+        for (b, &r) in resolved.iter().enumerate() {
+            let s: f64 = tally.score.iter().map(|slot| slot[offset + b]).sum();
+            through += s;
+            if r {
+                through_resolved += s;
+            }
+        }
+        score_share.push(if through > 0.0 {
+            through_resolved / through
         } else {
             0.0
         });
@@ -832,7 +865,7 @@ fn windows_from_importance(
             }
         }
     }
-    Ok((out, known_share, scale))
+    Ok((out, known_share, score_share, scale))
 }
 
 #[cfg(test)]
@@ -997,7 +1030,7 @@ mod tests {
             tally.weight[b] = weight;
             tally.score[0][b] = score;
         }
-        let (fields, known, scale) =
+        let (fields, known, score_share, scale) =
             windows_from_importance(&bins, &tally, &flux, &[0], &[Vec::new()], 5.0).unwrap();
         assert!(scale.is_none());
         // Neutrons: the importance where resolved, the flux window elsewhere,
@@ -1013,6 +1046,33 @@ mod tests {
         assert_eq!(photon.lower_bounds[2], -1.0);
         assert!((photon.upper_bounds[1] - 40.0).abs() < 1e-12);
         assert_eq!(known, vec![1.0 / 3.0, 0.5]);
+        // All the neutrons' credited score passed through resolved bins; of
+        // the photons', 50 of 51.
+        assert_eq!(score_share[0], 1.0);
+        assert!((score_share[1] - 50.0 / 51.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_layout_whose_scoring_paths_went_unresolved_is_reported() {
+        let mut w = windows();
+        // Hand-made windows say nothing.
+        w.report = None;
+        assert!(crate::ww_diagnose::check_dose_generation(&w).is_empty());
+        // The neutrons and the first layout's photons are well resolved; the
+        // second layout's photons (step 2) are not.
+        w.report = Some(serde_json::json!({"importance": {
+            "resolved_score_share": [0.98, 0.6, 0.07],
+            "known_share": [0.01, 0.02, 0.01],
+        }}));
+        let findings = crate::ww_diagnose::check_dose_generation(&w);
+        assert_eq!(findings.len(), 1);
+        let f = &findings[0];
+        assert_eq!(f.code, "importance_paths_unresolved");
+        assert_eq!(f.particle, Some(ParticleType::Photon));
+        assert!(f.message.contains("layout 1 (step 2)"), "{}", f.message);
+        assert!(f.message.contains("7%"), "{}", f.message);
+        assert_eq!(f.values["layout"], 1.0);
+        assert_eq!(f.values["known_share"], 0.01);
     }
 
     #[test]

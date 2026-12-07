@@ -71,6 +71,25 @@ def test_a_window_per_particle_and_layout(windows):
         windows.window("proton", 0)
 
 
+def test_generation_reports_how_much_of_the_dose_paths_it_resolved(windows):
+    g = windows.generation
+    fields = g["fields"]
+    # A neutron window in the irradiated layout, a photon window per layout
+    # observed, each with its shares in the same order.
+    assert {(f["particle"], f["layout"]) for f in fields} == {
+        ("neutron", 0), ("photon", 0), ("photon", 1)}
+    shares = g["importance"]["resolved_score_share"]
+    assert len(shares) == len(fields) == len(g["importance"]["known_share"])
+    assert all(0.0 <= s <= 1.0 for s in shares)
+    # diagnose() warns of exactly the windows under half.
+    findings = windows.diagnose()
+    assert all(f["code"] == "importance_paths_unresolved" for f in findings)
+    assert all(f["severity"] == "warning" for f in findings)
+    flagged = {(f["particle"], f["values"]["layout"]) for f in findings}
+    expected = {(f["particle"], float(f["layout"])) for f, s in zip(fields, shares) if s < 0.5}
+    assert flagged == expected
+
+
 def test_windows_save_and_load(windows, tmp_path):
     path = tmp_path / "sdr.arrow"
     windows.to_arrow(path)

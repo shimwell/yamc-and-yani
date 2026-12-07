@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamc::geometry::body::Placement;
@@ -365,8 +366,10 @@ fn schedule_parts(
 ///     threads: Worker threads; ``None`` uses all cores.
 ///     max_runtime: Wall-time budget for the whole generation: seconds or a
 ///         ``(value, unit)`` tuple. A few minutes, more for a large model:
-///         ``generation["importance"]["known_share"]`` is the share of each
-///         field's windows that rest on an importance.
+///         ``generation["importance"]["resolved_score_share"]`` says, per
+///         window, how much of the dose's paths the windows rest on an
+///         importance along, and the generation warns (``diagnose()``) where
+///         that is under half.
 ///
 /// Returns:
 ///     ShutdownDoseWeightWindows: Give them to
@@ -477,8 +480,17 @@ impl PyShutdownDoseWeightWindows {
     /// ``importance`` (their ``histories`` and ``transport_time``, and for
     /// the importance run the ``photon_copies`` each decay photon was
     /// followed as and, per window, the ``known_share`` of its bins that
-    /// rest on a resolved importance); ``source_scale``; ``step_weights``;
-    /// ``seconds``. ``None`` for windows not generated.
+    /// rest on a resolved importance and the ``resolved_score_share`` of the
+    /// score it credited that passed through those bins); ``fields``, the
+    /// ``particle`` and ``layout`` of each window, in the order of those
+    /// lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
+    /// windows not generated.
+    ///
+    /// ``resolved_score_share`` is the one to watch: most bins of a large
+    /// mesh are rarely entered and never resolve however well the windows
+    /// serve the dose, but where the paths that score cross bins without an
+    /// importance, runs of those steps can be carried by a few heavy
+    /// histories.
     #[getter]
     pub fn generation<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         self.inner
@@ -486,6 +498,19 @@ impl PyShutdownDoseWeightWindows {
             .as_ref()
             .map(|r| py.import("json")?.call_method1("loads", (r.to_string(),)))
             .transpose()
+    }
+
+    /// Check how the windows were generated: a window (a particle in one
+    /// layout) resting on an importance along less than half of the paths
+    /// that scored in the importance pass (``importance_paths_unresolved``,
+    /// a warning the generation also prints). Returns findings, the dicts
+    /// ``TransportResults.diagnose()`` describes; none for windows not
+    /// generated.
+    pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        yamc::ww_diagnose::check_dose_generation(&self.inner)
+            .iter()
+            .map(|f| crate::simulation::finding_dict(py, f))
+            .collect()
     }
 
     /// Save the windows to an Arrow IPC file, for ``from_arrow`` to load in
