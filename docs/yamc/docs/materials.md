@@ -459,8 +459,9 @@ A transmuted material can be checked against the regulatory clearance,
 exemption and disposal limits directly, from yamc 0.14.0.
 ``clearance_index()`` divides each radionuclide's activity by its limit in a set
 and sums the ratios; the material meets the limits when the sum is below the
-set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017),
-Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic Safety
+set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017, and
+the LLW and VLLW waste categories, which limit gross activity and so report
+each limit's ratio in ``gross``), Germany (StrlSchV), the US (NRC 10 CFR 61, Fetter), the EU Basic Safety
 Standards and IAEA GSR Part 3, and come from the
 [radiological-material-clearance-finder](https://github.com/fusion-energy/radiological_material_clearance_finder)
 crate, whose documentation describes each one and where its numbers come from.

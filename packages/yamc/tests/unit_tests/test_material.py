@@ -352,6 +352,22 @@ def test_clearance_index_of_a_stable_material_is_zero():
     assert result.clearable
 
 
+def test_the_uk_waste_categories_limit_gross_activity():
+    """Co60 is all beta-gamma: UK_LLW's index is its Bq/g over 12 kBq/g, and
+    UK_VLLW's over 4 Bq/g, each the largest of the set's gross limits."""
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    bq_per_g = mat.activity(units="Bq/g")
+
+    llw = mat.clearance_index("UK_LLW")
+    assert llw.index == pytest.approx(bq_per_g / 12e3, rel=1e-6)
+    assert llw.gross == pytest.approx({"beta_gamma": bq_per_g / 12e3, "alpha": 0.0}, rel=1e-6)
+    assert list(llw.gross)[0] == "beta_gamma"
+
+    vllw = mat.clearance_index("UK_VLLW")
+    assert vllw.index == pytest.approx(bq_per_g / 4.0, rel=1e-6)
+    assert mat.clearance_index("UK_EPR16_out_of_scope").gross == {}
+
+
 def test_clearance_indices_needs_a_volume_only_for_the_total_activity_sets():
     """Atom densities fix the mass density, so the Ci/m3 sets need nothing more."""
     without_volume = Material.from_atom_densities(_ACTIVATED_IRON).clearance_indices()

@@ -4507,9 +4507,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radiological-material-clearance-finder"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5dde677db92be3ceb7a166bc7116a6eb05237fd10833318c0a59271e218657b"
+checksum = "66d5b130c9177ef4bd9cd5d2d615a01fbceb57393fddb0c38325d25608ec2e44"
 dependencies = [
  "roxmltree",
  "serde",

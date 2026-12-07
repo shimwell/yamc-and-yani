@@ -140,6 +140,15 @@ class ClearanceResult:
         UK sets means every radionuclide present is shorter lived than 100 s.
         """
     @property
+    def gross(self) -> dict[str, float]:
+        r"""
+        Each gross limit's ratio, largest first, for a set that limits summed
+        activity rather than each nuclide (``UK_LLW``: alpha and beta-gamma;
+        ``UK_VLLW``: everything but H3 and C14, and those two together). Each
+        must be met on its own, so ``index`` is the largest, and ``by_nuclide``
+        and ``limits_used`` describe that one. Empty for a per-nuclide set.
+        """
+    @property
     def by_nuclide(self) -> dict[str, float]:
         r"""
         Each nuclide's contribution to the index, largest first.
@@ -1652,7 +1661,11 @@ class Material:
         Each radionuclide's activity is divided by its limit in the set and the
         ratios are summed; the material meets the limits when the sum is below
         the set's threshold, normally 1. The limit sets cover UK, German, US, EU
-        and IAEA clearance, exemption and disposal tables, and come from the
+        and IAEA clearance, exemption and disposal tables, and the UK LLW and
+        VLLW waste categories (``"UK_LLW"``, ``"UK_VLLW"``), which limit gross
+        activity rather than each nuclide, so their ``index`` is the largest
+        of their limits' ratios and ``ClearanceResult.gross`` gives each. They
+        come from the
         ``radiological-material-clearance-finder`` crate, whose documentation
         describes each one and where its numbers come from.
         
