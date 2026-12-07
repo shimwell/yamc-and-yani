@@ -155,6 +155,11 @@ pub(crate) struct TransportCtx<'a> {
     /// Per-voxel counters of what each of `weight_windows` did, in the same
     /// order, when the run keeps weight-window maps.
     pub(crate) ww_maps: Option<&'a [crate::ww_maps::WeightWindowMapAccumulator]>,
+    /// What a particle's weight counts for against `weight_windows`: the
+    /// class factor of a shutdown dose's decay-photon copy (see
+    /// [`crate::shutdown_dose_windows`]), 1 for everything else. The windows
+    /// act as if the weight were this many times what it is.
+    pub(crate) window_factor: f64,
     /// Whether `YAMC_DEBUG` first-particle tracing is enabled.
     pub(crate) debug: bool,
     /// Run-scoped cache of flattened per-(nuclide, MT) inelastic kinematics
@@ -979,6 +984,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                             apply_weight_window(
                                 ctx.weight_windows,
                                 ctx.ww_maps,
+                                ctx.window_factor,
                                 particle,
                                 cell,
                                 rng,
@@ -1101,6 +1107,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
     ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
+    window_factor: f64,
     replica: Option<&replica::ReplicaContext>,
     density_factor: f64,
 ) {
@@ -1177,6 +1184,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
         apply_weight_window(
             weight_windows,
             ww_maps,
+            window_factor,
             particle,
             cell,
             rng,
@@ -1514,6 +1522,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             welford_worker,
                             ctx.weight_windows,
                             ctx.ww_maps,
+                            ctx.window_factor,
                             ctx.replica,
                             1.0,
                         );
@@ -1791,6 +1800,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 welford_worker,
                 ctx.weight_windows,
                 ctx.ww_maps,
+                ctx.window_factor,
                 ctx.replica,
                 density_factor,
             );
@@ -2000,7 +2010,11 @@ pub(crate) fn importance_here(
     };
     state.current = particle.importance_entry;
     if let Some(bin) = bins.locate_ahead(particle) {
-        particle.importance_entry = state.enter(particle.importance_entry, bin, particle.weight);
+        particle.importance_entry = state.enter(
+            particle.importance_entry,
+            bin,
+            particle.weight * ctx.window_factor,
+        );
     }
 }
 
@@ -2019,7 +2033,9 @@ pub(crate) fn importance_flight(
         return;
     };
     let mut entry = particle.importance_entry;
-    let weight = particle.weight;
+    // The weight as the windows count it: a decay-photon copy's ledger holds
+    // what its weight is worth to the dose.
+    let weight = particle.weight * ctx.window_factor;
     bins.walk(particle, distance, |bin| {
         entry = state.enter(entry, bin, weight);
     });
@@ -2056,6 +2072,7 @@ pub(crate) fn importance_inherit(
 pub(crate) fn apply_weight_window<T: Tracker>(
     weight_windows: &[&crate::variance_reduction::WeightWindowBounds],
     ww_maps: Option<&[crate::ww_maps::WeightWindowMapAccumulator]>,
+    factor: f64,
     particle: &mut yamc_particle::particle::Particle,
     cell: &crate::geometry::cell::Cell,
     rng: &mut FastRng,
@@ -2076,7 +2093,17 @@ pub(crate) fn apply_weight_window<T: Tracker>(
     // in. A particle outside the mesh or the energy binning has no bin.
     let map = ww_maps.and_then(|maps| maps.get(index));
     let bin = ww.locate(particle.position, particle.energy);
-    apply_window_at(ww, map, bin, particle, cell, rng, particle_bank, tracker);
+    apply_window_at(
+        ww,
+        map,
+        bin,
+        factor,
+        particle,
+        cell,
+        rng,
+        particle_bank,
+        tracker,
+    );
 }
 
 /// The first voxel face along this flight, within `max_distance`, where the
@@ -2108,7 +2135,7 @@ pub(crate) fn next_crossing_check(
         particle.position,
         particle.direction,
         particle.energy,
-        particle.weight,
+        particle.weight * ctx.window_factor,
         max_distance,
         split,
     )
@@ -2145,10 +2172,14 @@ fn check_after_surface_crossing<T: Tracker>(
     {
         return;
     }
-    let Some(bin) = ww
-        .locate(particle.position, particle.energy)
-        .filter(|&b| ww.crossing_acts(b, particle.position, particle.weight, true))
-    else {
+    let Some(bin) = ww.locate(particle.position, particle.energy).filter(|&b| {
+        ww.crossing_acts(
+            b,
+            particle.position,
+            particle.weight * ctx.window_factor,
+            true,
+        )
+    }) else {
         return;
     };
     particle_bank.record_ww_crossing();
@@ -2160,6 +2191,7 @@ fn check_after_surface_crossing<T: Tracker>(
         ww,
         map,
         Some(bin),
+        ctx.window_factor,
         particle,
         cell,
         rng,
@@ -2197,7 +2229,7 @@ pub(crate) fn count_unchecked_crossings(
     let Some(map) = maps.get(index) else {
         return;
     };
-    let w = particle.weight;
+    let w = particle.weight * ctx.window_factor;
     ww.walk_faces(
         particle.position,
         particle.direction,
@@ -2241,7 +2273,14 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
         let Some(bin) = bin.filter(|_| enabled) else {
             continue;
         };
-        if !particle.alive || !ww.crossing_acts(bin, particle.position, particle.weight, split) {
+        if !particle.alive
+            || !ww.crossing_acts(
+                bin,
+                particle.position,
+                particle.weight * ctx.window_factor,
+                split,
+            )
+        {
             continue;
         }
         particle_bank.record_ww_crossing();
@@ -2252,6 +2291,7 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
             ww,
             map,
             Some(bin),
+            ctx.window_factor,
             particle,
             cell,
             rng,
@@ -2264,11 +2304,14 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
 /// Apply `ww` to `particle` as if it were in window bin `bin` (`None`
 /// outside the mesh or the energy bins): split it above the window, roulette
 /// it at or below it or below the weight floor, and count what happened.
+/// The window acts as if the weight were `factor` times what it is (see
+/// `TransportCtx::window_factor`); the weight floor on the weight itself.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_window_at<T: Tracker>(
     ww: &crate::variance_reduction::WeightWindowBounds,
     map: Option<&crate::ww_maps::WeightWindowMapAccumulator>,
     bin: Option<usize>,
+    factor: f64,
     particle: &mut yamc_particle::particle::Particle,
     cell: &crate::geometry::cell::Cell,
     rng: &mut FastRng,
@@ -2283,6 +2326,8 @@ pub(crate) fn apply_window_at<T: Tracker>(
         }
         return;
     };
+    // A weight counting `factor` times itself meets the window divided by it.
+    let (lower, upper) = (lower / factor, upper / factor);
     // `bounds_at` returned a window, so the bin is known.
     let bin = bin.unwrap_or_default();
     let w = particle.weight;
@@ -2670,6 +2715,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                     apply_weight_window(
                         ctx.weight_windows,
                         ctx.ww_maps,
+                        1.0,
                         &mut photon,
                         cell,
                         rng,
@@ -3079,6 +3125,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                 apply_weight_window(
                     ctx.weight_windows,
                     ctx.ww_maps,
+                    ctx.window_factor,
                     particle,
                     cell,
                     rng,
@@ -3824,7 +3871,16 @@ mod tests {
         let mut hit = |weight: f64, position: [f64; 3], bank: &mut ParticleBank| {
             let mut p = Particle::new(position, [1.0, 0.0, 0.0], 1.0e6);
             p.weight = weight;
-            apply_weight_window(&windows, None, &mut p, &cell, &mut rng, bank, &mut tracker);
+            apply_weight_window(
+                &windows,
+                None,
+                1.0,
+                &mut p,
+                &cell,
+                &mut rng,
+                bank,
+                &mut tracker,
+            );
             p
         };
         let inside = [5.0, 5.0, 5.0];

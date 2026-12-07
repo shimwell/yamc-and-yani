@@ -59,6 +59,8 @@ use yamc_tallies::{ParentNuclideFilter, Tally};
 use crate::geometry::backend::GeometryKind;
 use crate::geometry::body::{Motion, Placement};
 use crate::model::{Model, TransportSettings};
+use crate::shutdown_dose_windows::DoseWindows;
+use crate::variance_reduction::WeightWindowBounds;
 
 /// Where the named bodies sit in one configuration, each relative to where
 /// it was built (its placement in the model's configuration 0): a rigid
@@ -232,7 +234,72 @@ impl DoseClasses {
     }
 }
 
+/// What a shutdown dose run does beyond transporting the schedule: its
+/// weight windows, and on a generation pass the importances it estimates.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DoseRunOptions<'a> {
+    /// Windows per particle and configuration, with the step weights of the
+    /// copies' class factors (see [`crate::shutdown_dose_windows`]).
+    pub windows: Option<&'a DoseWindows>,
+    /// The step weights of the class factors, when no windows give them:
+    /// an importance pass credits a copy's ledger with the weight it counts
+    /// for.
+    pub step_weights: Option<Vec<f64>>,
+    /// On an importance pass, per tally, the weight of each folded bin
+    /// (`steps x bins`) a classed score is credited with what it adds to.
+    pub credit: Option<Vec<Option<Vec<f64>>>>,
+    /// Copies of each decay photon per view, sharing its weight: more
+    /// photons for an importance pass to estimate theirs from (1 otherwise).
+    /// Only the first counts towards a window bin's entries, so a bin is
+    /// judged by the decay photons that entered it.
+    pub photon_copies: u32,
+}
+
 impl DosePlan {
+    /// The number of configurations the plan's stages and views use.
+    pub(crate) fn n_configurations(&self) -> usize {
+        self.stages
+            .iter()
+            .map(|s| s.configuration)
+            .chain(self.views.iter().copied())
+            .max()
+            .map_or(0, |c| c + 1)
+    }
+
+    /// The configuration each step of the schedule is observed in.
+    pub(crate) fn step_configurations(&self) -> Vec<usize> {
+        self.view_of_step.iter().map(|&v| self.views[v]).collect()
+    }
+
+    /// The configurations of the irradiation stages, each once, in order.
+    pub(crate) fn stage_configurations(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for s in &self.stages {
+            if !out.contains(&s.configuration) {
+                out.push(s.configuration);
+            }
+        }
+        out
+    }
+
+    /// `n` source neutrons of each irradiation stage, in its configuration,
+    /// sampled on a stream of their own.
+    pub(crate) fn stage_births(&self, model: &Model, n: usize) -> Vec<Vec<Particle>> {
+        let mut rng = crate::util::fast_rng::FastRng::new(0x5EED_D05E);
+        self.stages
+            .iter()
+            .map(|st| {
+                (0..n)
+                    .map(|_| {
+                        let mut p = model.sample_from(&st.sources, &st.selector, &mut rng);
+                        p.configuration = st.configuration as u16;
+                        p
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Lay out `steps` over `model` (already configured) and its pulses'
     /// `sources`.
     fn new(model: &Model, sources: &[Vec<ParticleSource>], steps: &[Step]) -> Result<Self, String> {
@@ -338,6 +405,7 @@ impl DosePlan {
         registry: &NuclideRegistry,
         decay_data: &[Vec<DecayPhotonNuclideData>],
         tallies: &[&Tally],
+        options: &DoseRunOptions<'a>,
     ) -> Result<DoseSetup<'a>, String> {
         let targets: BTreeSet<u16> = decay_data
             .iter()
@@ -363,18 +431,64 @@ impl DosePlan {
                     .map(Arc::new)
             })
             .collect::<Result<_, _>>()?;
+        // Each class's factor: what its copies' weight counts for against
+        // the photon windows (and on the ledger of an importance pass).
+        let step_weights = options.step_weights.as_deref().or(options
+            .windows
+            .map(|w| w.step_weights.as_slice())
+            .filter(|u| !u.is_empty()));
+        let class_factors = match step_weights {
+            Some(u) => {
+                if u.len() != self.rates.len() {
+                    return Err(format!(
+                        "{} step weights for a schedule of {} steps",
+                        u.len(),
+                        self.rates.len()
+                    ));
+                }
+                classes
+                    .coeffs
+                    .iter()
+                    .map(|c| c.iter().map(|&(s, tcf)| tcf * u[s as usize]).sum())
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let class_credit = options.credit.as_ref().map(|weights| {
+            Arc::new(yamc_tallies::importance::ClassCredit {
+                coeffs: Arc::clone(&classes.coeffs),
+                tallies: tallies
+                    .iter()
+                    .zip(weights)
+                    .map(|(t, w)| w.as_ref().map(|w| (t.num_bins(), w.clone())))
+                    .collect(),
+            })
+        });
         Ok(DoseSetup {
             plan: self,
             parents,
             parent_of_id,
             classes,
             folds,
+            class_factors,
+            class_credit,
+            windows: options.windows,
+            photon_copies: options.photon_copies.max(1),
         })
     }
 }
 
 /// [`DoseSetup::parent_of_id`] of a nuclide id no decay photon carries.
 const NO_PARENT: u32 = u32::MAX;
+
+/// The streams a decay photon's copies derive from its own seed: its flights
+/// take `u32::MAX` (see `Model::run_staged`), the roulette at birth
+/// [`BIRTH_ROULETTE`], the importance pass's extra copies those below
+/// [`BIRTH_STREAMS`], and the parts of a split at birth those below
+/// [`BIRTH_SPLIT_FIRST`]. Secondaries a walk banks count up from 0.
+const BIRTH_ROULETTE: u32 = u32::MAX - 1;
+const BIRTH_STREAMS: u32 = u32::MAX - 2;
+const BIRTH_SPLIT_FIRST: u32 = u32::MAX - 1_000_000;
 
 /// A [`DosePlan`] set up for one run.
 pub(crate) struct DoseSetup<'a> {
@@ -388,6 +502,15 @@ pub(crate) struct DoseSetup<'a> {
     pub classes: DoseClasses,
     /// One per tally.
     pub folds: Vec<Arc<ClassFold>>,
+    /// Per class, what a copy's weight counts for against the windows;
+    /// empty for 1.
+    class_factors: Vec<f64>,
+    /// On an importance pass, how a copy's scores are credited.
+    pub class_credit: Option<Arc<yamc_tallies::importance::ClassCredit>>,
+    /// Windows per particle and configuration.
+    windows: Option<&'a DoseWindows>,
+    /// Copies of each decay photon per view (see [`DoseRunOptions`]).
+    photon_copies: u32,
 }
 
 impl DoseSetup<'_> {
@@ -404,9 +527,48 @@ impl DoseSetup<'_> {
         p
     }
 
+    /// What a copy of class `class` weighs against the windows, per unit of
+    /// its weight (1 for a particle without a class, or a run without class
+    /// factors).
+    #[inline]
+    pub(crate) fn factor(&self, class: u32) -> f64 {
+        self.class_factors
+            .get(class as usize)
+            .copied()
+            .unwrap_or(1.0)
+    }
+
+    /// The windows of the walks in each configuration of the run, `[neutron
+    /// walks, photon walks]`; empty without windows per configuration. A
+    /// neutron walk sees only the neutron window: the photons it makes are
+    /// not transported themselves (their copies are, see
+    /// [`Self::emit_copies`]), so they are not checked at birth.
+    pub(crate) fn walk_windows(&self) -> Vec<[Vec<&WeightWindowBounds>; 2]> {
+        let Some(w) = self.windows else {
+            return Vec::new();
+        };
+        (0..self.plan.n_configurations())
+            .map(|c| {
+                [
+                    w.window(ParticleType::Neutron, c).into_iter().collect(),
+                    w.window(ParticleType::Photon, c).into_iter().collect(),
+                ]
+            })
+            .collect()
+    }
+
     /// Put into `bank` a copy of decay photon `photon` (made by irradiation
     /// stage `stage`) for every view it scores in, where its emitter decays
     /// there, each on the photon's own stream `seed`.
+    ///
+    /// With windows, each copy meets its view's photon window where it is
+    /// born, its weight counting for its class's factor: split (each part on
+    /// a stream of its own, shared by the views) or rouletted (on a draw
+    /// shared by the views) before it flies. With more than one
+    /// [`DoseRunOptions::photon_copies`], each copy is that many, sharing
+    /// its weight; on an importance pass (`importance`) all but the first
+    /// of them enter the ledger uncounted.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn emit_copies(
         &self,
         geometry: &GeometryKind,
@@ -415,6 +577,7 @@ impl DoseSetup<'_> {
         stage: usize,
         seed: u32,
         bank: &mut ParticleBank,
+        mut importance: Option<&mut yamc_tallies::importance::ImportanceState>,
     ) {
         let parent = match self.parent_of_id.get(parent.get() as usize - 1) {
             Some(&p) if p != NO_PARENT => p as usize,
@@ -438,6 +601,7 @@ impl DoseSetup<'_> {
             stage,
             parent,
         };
+        let m = self.photon_copies;
         for (v, &to) in self.plan.views.iter().enumerate() {
             let class = self.classes.class(emitter.stage, v, emitter.parent);
             if !self.classes.scores(class) {
@@ -455,6 +619,84 @@ impl DoseSetup<'_> {
                 copy.configuration = to as u16;
             }
             copy.decay_class = class;
+            copy.weight /= f64::from(m);
+            let window = self
+                .windows
+                .and_then(|w| w.window(ParticleType::Photon, to));
+            for j in 0..m {
+                let mut copy_j = copy.clone();
+                let seed_j = if j == 0 {
+                    seed
+                } else {
+                    if let Some(state) = importance.as_deref_mut() {
+                        copy_j.importance_entry = state.uncounted(copy_j.importance_entry);
+                    }
+                    yamc_rng::secondary_seed(seed, BIRTH_STREAMS - j)
+                };
+                match window {
+                    Some(ww) => self.check_at_birth(ww, copy_j, seed_j, bank),
+                    None => bank.add_source_particle(copy_j, seed_j),
+                }
+            }
+        }
+    }
+
+    /// Bank `copy` (to be transported on stream `seed`) after its window
+    /// `ww` has acted on it where it is born: split into parts on streams
+    /// derived from `seed`, or rouletted on a draw from it. The derivations
+    /// are the same in every view, so the copies of one photon keep sharing
+    /// their random numbers.
+    fn check_at_birth(
+        &self,
+        ww: &WeightWindowBounds,
+        mut copy: Particle,
+        seed: u32,
+        bank: &mut ParticleBank,
+    ) {
+        let bounds = ww
+            .locate(copy.position, copy.energy)
+            .and_then(|b| ww.bounds_near(b, copy.position));
+        let Some((lower, upper)) = bounds else {
+            bank.record_ww_no_window();
+            bank.add_source_particle(copy, seed);
+            return;
+        };
+        let f = self.factor(copy.decay_class);
+        let (lower, upper) = (lower / f, upper / f);
+        let w = copy.weight;
+        if w > upper {
+            let needed = (w / upper).ceil();
+            let target = (needed as u64).clamp(1, ww.max_split as u64);
+            let left = crate::transport::WW_SPLIT_BUDGET_PER_HISTORY
+                .saturating_sub(bank.ww_splits()) as u64;
+            let n = target
+                .min(1 + left)
+                .min(u64::from(BIRTH_STREAMS - BIRTH_SPLIT_FIRST));
+            bank.record_ww_split(
+                (n - 1) as usize,
+                (target - n) as usize,
+                needed > ww.max_split as f64,
+            );
+            copy.weight = w / n as f64;
+            for i in 1..n as u32 {
+                let part = yamc_rng::secondary_seed(seed, BIRTH_SPLIT_FIRST - i);
+                bank.add_source_particle(copy.clone(), part);
+            }
+            bank.add_source_particle(copy, seed);
+        } else if w <= lower {
+            let survive = (w * ww.max_split as f64).min(ww.survival_factor * lower);
+            let xi = crate::util::fast_rng::FastRng::new(yamc_rng::expand_seed(
+                yamc_rng::secondary_seed(seed, BIRTH_ROULETTE),
+            ))
+            .random();
+            let survived = xi < w / survive;
+            bank.record_ww_roulette(survived);
+            if survived {
+                copy.weight = survive;
+                bank.add_source_particle(copy, seed);
+            }
+        } else {
+            bank.record_ww_in_window();
             bank.add_source_particle(copy, seed);
         }
     }
@@ -494,6 +736,7 @@ pub(crate) enum StagedRun<'a> {
     /// A shutdown dose run over `plan`, its result handed back in `out`.
     ShutdownDose {
         plan: &'a DosePlan,
+        options: DoseRunOptions<'a>,
         out: &'a mut Option<DoseRun>,
     },
     /// Draw the source particles from activated regions' decay photons (R2S).
@@ -618,6 +861,10 @@ pub(crate) fn check_inputs(
 /// One transport run: `settings.total_particles` histories (each one source
 /// neutron per irradiation stage), or as many as `settings.max_runtime`
 /// allows. See the module docs for the method. `model` is not modified.
+/// `windows`, made for this schedule by
+/// [`crate::shutdown_dose_windows::generate_shutdown_dose_weight_windows`],
+/// are its weight windows; the model must then carry none of its own.
+/// Without them the run uses the model's, if any.
 pub fn simulate_shutdown_dose(
     model: &Model,
     configurations: &[Layout],
@@ -625,8 +872,46 @@ pub fn simulate_shutdown_dose(
     steps: &[Step],
     tallies: &[Arc<Tally>],
     settings: &TransportSettings,
+    windows: Option<&DoseWindows>,
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
+    if let Some(w) = windows {
+        w.check_schedule(configurations, steps)?;
+        if !model.weight_windows().is_empty() {
+            return Err(
+                "the model carries weight windows as well as the shutdown dose \
+                        windows given: take them off the model (model.variance_reduction)"
+                    .into(),
+            );
+        }
+    }
+    let (mut model, plan) = dose_model(model, configurations, sources, steps, tallies)?;
+    let mut out = None;
+    model.run_staged(
+        settings,
+        StagedRun::ShutdownDose {
+            plan: &plan,
+            options: DoseRunOptions {
+                windows,
+                ..Default::default()
+            },
+            out: &mut out,
+        },
+    )?;
+    let run = out.ok_or("the shutdown dose run returned no statistics")?;
+    Ok(assemble(run, steps, &model.tallies))
+}
+
+/// `model` laid out for a shutdown dose run over `steps`: configured, with
+/// every pulse's sources, decay photons on and `tallies` fresh; and the
+/// plan of its stages and views.
+pub(crate) fn dose_model(
+    model: &Model,
+    configurations: &[Layout],
+    sources: &[Vec<ParticleSource>],
+    steps: &[Step],
+    tallies: &[Arc<Tally>],
+) -> Result<(Model, DosePlan), String> {
     let mut model = configure(model, configurations)?;
     let plan = DosePlan::new(&model, sources, steps)?;
     // The sources are sampled per stage; the model holds them all so they
@@ -643,16 +928,7 @@ pub fn simulate_shutdown_dose(
         .map(|t| binned(t, &[]))
         .collect::<Result<_, _>>()?;
     model.convergence_targets = Vec::new();
-    let mut out = None;
-    model.run_staged(
-        settings,
-        StagedRun::ShutdownDose {
-            plan: &plan,
-            out: &mut out,
-        },
-    )?;
-    let run = out.ok_or("the shutdown dose run returned no statistics")?;
-    Ok(assemble(run, steps, &model.tallies))
+    Ok((model, plan))
 }
 
 /// Each step's row of every tally, and the per-radionuclide shares.

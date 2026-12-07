@@ -2045,7 +2045,7 @@ impl Model {
     /// The energy edges of this model's tallies that score `particle` (those
     /// with an energy filter and either no particle filter or one for
     /// `particle`), sorted: automatic window groups keep them.
-    fn tally_energy_edges(&self, particle: yamc_particle::ParticleType) -> Vec<f64> {
+    pub(crate) fn tally_energy_edges(&self, particle: yamc_particle::ParticleType) -> Vec<f64> {
         use yamc_tallies::filter::Filter;
         let mut edges = Vec::new();
         for t in &self.tallies {
@@ -4314,10 +4314,12 @@ impl Model {
         self.last_importance = None;
         self.last_weight_window_findings.clear();
         self.last_stop_reason = None;
-        let (dose_plan, mut dose_out, cell_source) = match staged {
-            None => (None, None, None),
-            Some(StagedRun::ShutdownDose { plan, out }) => (Some(plan), Some(out), None),
-            Some(StagedRun::Cells(c)) => (None, None, Some(c)),
+        let (dose_plan, dose_options, mut dose_out, cell_source) = match staged {
+            None => (None, None, None, None),
+            Some(StagedRun::ShutdownDose { plan, options, out }) => {
+                (Some(plan), Some(options), Some(out), None)
+            }
+            Some(StagedRun::Cells(c)) => (None, None, None, Some(c)),
         };
         let staged = dose_plan.is_some() || cell_source.is_some();
         let threads = settings.threads;
@@ -4639,11 +4641,14 @@ impl Model {
         };
         // A shutdown dose run's classes, over every radionuclide the N1S
         // data can stamp on a decay photon.
-        let dose = match dose_plan {
-            Some(plan) => {
-                Some(plan.setup(&nuclide_registry, &decay_photon_nuclide_data, &tallies)?)
-            }
-            None => None,
+        let dose = match (dose_plan, &dose_options) {
+            (Some(plan), Some(options)) => Some(plan.setup(
+                &nuclide_registry,
+                &decay_photon_nuclide_data,
+                &tallies,
+                options,
+            )?),
+            _ => None,
         };
 
         // Global particle ID counter for tracking (atomic for thread safety)
@@ -4780,10 +4785,18 @@ impl Model {
                     };
                     let state = match &self.importance_estimation {
                         Some(request) => {
-                            state.with_importance(yamc_tallies::importance::ImportanceState::new(
+                            let importance = yamc_tallies::importance::ImportanceState::new(
                                 request.bins.n_bins(),
                                 request.credit.clone(),
-                            ))
+                            );
+                            // A shutdown dose pass credits its copies' scores
+                            // by what they add to the time-corrected rows.
+                            let importance =
+                                match dose.as_ref().and_then(|d| d.class_credit.clone()) {
+                                    Some(c) => importance.with_class_credit(c),
+                                    None => importance,
+                                };
+                            state.with_importance(importance)
                         }
                         None => state,
                     };
@@ -5046,6 +5059,7 @@ impl Model {
                 woodcock_tl_mesh_eligible: &woodcock_tl_mesh_eligible,
                 weight_windows: &weight_window_refs,
                 ww_maps: (!ww_map_accumulators.is_empty()).then_some(&ww_map_accumulators[..]),
+                window_factor: 1.0,
                 transmutation_tallies: transmutation_tallies.as_deref(),
                 decay_photon_nuclide_data: &decay_photon_nuclide_data,
                 lost_particle_count: &lost_particle_count,
@@ -5067,6 +5081,28 @@ impl Model {
                 surface_scoring: None,
                 ..*transport_ctx
             };
+            // A shutdown dose run with windows per configuration: per
+            // configuration, the contexts of its neutron walks (quiet, with
+            // the neutron window) and of its photon copies (the photon
+            // window).
+            let dose_walk_windows = dose.as_ref().map(|d| d.walk_windows()).unwrap_or_default();
+            let dose_ctxs: Vec<[TransportCtx; 2]> = dose_walk_windows
+                .iter()
+                .map(|[neutron, photon]| {
+                    [
+                        TransportCtx {
+                            weight_windows: neutron,
+                            ww_maps: None,
+                            ..quiet_ctx
+                        },
+                        TransportCtx {
+                            weight_windows: photon,
+                            ww_maps: None,
+                            ..*transport_ctx
+                        },
+                    ]
+                })
+                .collect();
 
             // Global index of the first particle in the current chunk. Per-
             // particle seeds are keyed purely to the global particle index
@@ -5472,6 +5508,7 @@ impl Model {
                                                 stage,
                                                 particle_bank.walk_seed(),
                                                 &mut particle_bank,
+                                                welford_worker.importance.as_deref_mut(),
                                             );
                                             if let Some(p) = parent {
                                                 lineage.resize(particle_bank.len(), p);
@@ -5483,10 +5520,30 @@ impl Model {
                                     // walk's class; a shutdown dose run's
                                     // neutrons score nothing at all.
                                     welford_worker.class = particle.decay_class;
-                                    let walk_ctx = if dose.is_some() && unclassed {
-                                        &quiet_ctx
+                                    let base_ctx = match (&dose, unclassed) {
+                                        (None, _) => transport_ctx,
+                                        (Some(_), _) if !dose_ctxs.is_empty() => &dose_ctxs
+                                            [particle.configuration as usize]
+                                            [usize::from(!unclassed)],
+                                        (Some(_), true) => &quiet_ctx,
+                                        (Some(_), false) => transport_ctx,
+                                    };
+                                    // A copy's weight counts for its class's
+                                    // factor against the windows and on an
+                                    // importance pass's ledger.
+                                    let factor = match &dose {
+                                        Some(d) if !unclassed => d.factor(particle.decay_class),
+                                        _ => 1.0,
+                                    };
+                                    let factored_ctx;
+                                    let walk_ctx = if factor == 1.0 {
+                                        base_ctx
                                     } else {
-                                        transport_ctx
+                                        factored_ctx = TransportCtx {
+                                            window_factor: factor,
+                                            ..*base_ctx
+                                        };
+                                        &factored_ctx
                                     };
                                     // A decay photon's copy draws its flights
                                     // from a stream of its own, as it does its
@@ -7094,10 +7151,10 @@ struct CoupledReport {
 /// [`IMPORTANCE_MIN_SCORED`], keep their reference window (see
 /// `Model::coupled_importance_windows`): a ratio of few entries or few scores
 /// is mostly noise.
-const IMPORTANCE_MIN_ENTRIES: u64 = 20;
+pub(crate) const IMPORTANCE_MIN_ENTRIES: u64 = 20;
 
 /// See [`IMPORTANCE_MIN_ENTRIES`].
-const IMPORTANCE_MIN_SCORED: u64 = 10;
+pub(crate) const IMPORTANCE_MIN_SCORED: u64 = 10;
 
 /// Fine bins whose entries went on to score fewer times than this take no
 /// part in merging automatic groups of windows from importances: at about
@@ -7242,7 +7299,7 @@ fn adapted_window_shape(extent: [f64; 3], gradient: [f64; 3]) -> [usize; 3] {
 /// particle straying into it splits until its history's budget is spent,
 /// and the copies carry on together. No window the pass could not measure
 /// asks for more splitting than the most important bin it did measure.
-fn raise_unresolved_windows(lower: &mut [f64], resolved: &[bool], nv: usize) -> usize {
+pub(crate) fn raise_unresolved_windows(lower: &mut [f64], resolved: &[bool], nv: usize) -> usize {
     let mut raised = 0;
     for (group, known) in lower.chunks_mut(nv).zip(resolved.chunks(nv)) {
         let floor = group

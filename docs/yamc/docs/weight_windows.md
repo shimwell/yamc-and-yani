@@ -1096,6 +1096,9 @@ see [Transmutation data](nuclear_data.md#transmutation-data)); the window shapes
 the pulse-schedule time-correction is applied afterwards unchanged (it is a linear
 post-scaling and does not interact with the window). See
 ``examples/python/decay_photon_degvr.py``.
+For ``yamc.simulate_shutdown_dose`` (a schedule over one model, its bodies
+moved between steps) the windows are made for the schedule instead: see
+[Shutdown dose windows](#shutdown-dose-windows-simulate_shutdown_dose).
 
 One caveat: reducing material density for the DeGVR passes lowers the activation
 rate as well as the attenuation, so the decay-photon source scales with density
@@ -1103,6 +1106,171 @@ and the log-linear-in-density extrapolation is more approximate than for pure
 attenuation. The window stays unbiased regardless (windows are unbiased for any
 bounds); only its efficiency is affected. Use a modest generation budget (the N1S
 activation path runs twice at reduced density).
+
+### Shutdown dose windows (``simulate_shutdown_dose``)
+
+The windows above are for one model in one geometry. A shutdown dose over a
+schedule (``yamc.simulate_shutdown_dose``, see
+[A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps))
+moves neutrons in each irradiated layout and copies of their decay photons in
+each observed one, and a copy's score counts towards each step's dose times
+its radionuclide's time correction factor. Its windows are generated for the
+schedule:
+
+<!-- doctest: skip -->
+```python
+windows = yamc.generate_shutdown_dose_weight_windows(
+    machine, schedule, tallies=[worker], max_runtime=(5, "min"))
+dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
+                                   max_runtime=(1, "h"), weight_windows=windows)
+```
+
+They differ from a model's windows in two ways.
+
+- **One field per particle and layout.** There is a neutron window for each
+  layout a pulse irradiates in, and a photon window for each layout a step
+  is observed in. A body taken out or moved changes where photons matter,
+  and the windows follow it.
+- **A decay photon counts for its dose.** A copy's weight is checked against
+  its photon window times its class factor, ``sum_s TCF(s) u_s`` over the
+  steps ``s`` it is observed in, ``u_s`` a weight per step (about one over
+  the step's dose, relative to the other steps in the same layout,
+  ``windows.step_weights``). A photon from a radionuclide that has decayed
+  away by the steps observed (Mn56 a day after shutdown) then counts for
+  little and is rouletted as it is born, and one from a radionuclide that
+  dominates the dose is split, before either flies. The copies of one decay
+  photon in different layouts are split and rouletted on the same random
+  numbers, so differences between layouts keep their correlation.
+
+Generation runs, within the budget:
+
+1. Neutron flux windows (DeGVR, without its importance pass) in the first
+   irradiated layout, on the mesh ``Model.generate_weight_windows`` picks
+   without a ``mesh``: a fifth of the budget at most.
+2. A pilot run of the schedule under them, for each step's dose in every
+   tally bin: a quarter of what is left.
+3. An importance run of the schedule under them. Every score is credited to
+   the window bins its track and its ancestors entered with what it adds to
+   every step's dose, each over that dose, so every step and tally bin counts
+   for the same relative error. Each decay photon is followed as 8 copies
+   per layout, sharing its weight, for more photon paths per neutron
+   history (fewer histories in the budget, but more of the paths that reach
+   a distant tally). Only the first copy counts towards a bin's entries
+   below, so a bin is judged by the decay photons that entered it.
+4. The windows: the inverse importance in every bin entered 20 times by
+   tracks of which 10 went on to score. A neutron bin without one keeps its
+   flux window; a photon bin entered 20 times without one gets a window from
+   the weight that entered it (a flux, matched on a log average to the
+   photon windows that rest on an importance), so photons born where few go
+   on to score are rouletted rather than transported at full weight; both
+   are raised to the lowest resolved window of their group. A photon bin the
+   pass barely entered gets no window. One scale for all of them puts the
+   source neutrons at their survival weight.
+
+The arguments:
+
+- ``model``, ``schedule``, ``tallies``: as given to ``simulate_shutdown_dose``.
+  The model must carry no weight windows of its own, and the windows serve
+  only a schedule whose steps sit in the same layouts, every body placed,
+  moved or taken out alike (its rates and durations may change; the windows
+  then aim less well, never wrongly).
+- ``total_particles``: histories in place of, or as well as, ``max_runtime``:
+  a quarter for the pilot, the rest for the importance run (the flux windows
+  take what DeGVR needs).
+- ``seed``: the flux windows' passes take it, and the pilot and the
+  importance run each a seed derived from it, so no run replays another's
+  histories.
+- ``threads``: as for a run.
+- ``max_runtime``: the whole generation's wall time, seconds or a
+  ``(value, unit)`` tuple. Four minutes on 8 threads served the benchmarks
+  below; one minute gave 40% (steel) to 90% (copper) of their figure of
+  merit. A large model needs more:
+  ``windows.generation["importance"]["known_share"]`` is the share of each
+  field's windows that rest on an importance, and where it is a few percent
+  most of the windows are fallbacks.
+
+What comes back:
+
+<!-- doctest: skip -->
+```python
+windows.generation            # how they were made: mesh_shape, the flux pass,
+                              # pilot and importance histories and times, the
+                              # share of each window resting on an importance
+windows.step_weights          # u_s per step
+windows.window("photon", 3)   # the photon WeightWindowBounds in step 3's layout
+windows.window("neutron", 0)  # None in a layout no pulse irradiates
+windows.to_arrow("sdr_windows.arrow")
+windows = yamc.ShutdownDoseWeightWindows.from_arrow("sdr_windows.arrow")
+```
+
+The dose run refuses windows made for another schedule (other steps, or a
+body placed, moved or taken out otherwise in a step), a model that carries
+windows of its own, and ``method="r2s"``.
+
+On the slabs of #124 (a 14.1 MeV point source 20 cm in front of 40 cm of 316
+steel or 30 cm of copper, a year at 1e14 n/s, the dose in a 20 cm cube 10 cm
+behind at shutdown and a day later), windows from a four-minute generation on
+8 threads (about 1750 CPU s) gave, over three generations and four seeds of
+90 s each (figures of merit per CPU second, pooled over the seeds):
+
+| | steel, shutdown | steel, 1 day | copper, shutdown | copper, 1 day |
+|---|---|---|---|---|
+| analog | 0.73 | 0.055 | 1.5 | 2.7 |
+| ``Model.generate_weight_windows`` on the model as built | 0.0028 | 0.0015 | 281 | 174 |
+| shutdown dose windows | 20 | 4.4 to 4.8 | 190 to 195 | 164 to 168 |
+
+The single-model windows (decay photons on, the tally binned by emitter,
+applied to the same schedule) aim at the untimed decay-photon dose: on copper
+they do best, on steel they split 1250 particles a history and lose to analog
+by two orders of magnitude. The shutdown dose windows gain 28 and 80 times on
+steel and 130 and 62 times on copper, with every generation within 10% of the
+others. Without the photon fallback windows (photon bins without a resolved
+importance left without a window) they gained 11 and 30 times on steel and 18
+and 9 times on copper.
+
+On the two examples whose bodies move, with the same four-minute generation
+and four seeds of 90 s (one generation each; gains over analog per step):
+
+- The changing machine of ``examples/python/shutdown_dose_changing_machine.py``
+  (11 steps, the dose in a hot-cell voxel the port plug is carried to):
+  1.8 to 12 times, 12 in the six days with the plug in the hot cell; the
+  single-model windows gained 0.33 to 4.2 times, and more in two steps (the
+  DT pulse, and 30 days after the plug is taken away).
+- [The maintenance example](examples/maintenance_dose.md) (5 steps, the dose
+  at a worker the plug is set down beside): 17 to 34 times in the first four
+  steps (8 seeds), where the single-model windows gained 0.01 to 1.5 times.
+  The last step, 30 days after the plug is taken away and 400 times below
+  the dose beside it, is the weak one: one seed in 8 scored a photon worth
+  14 times the step's mean, so pooled over the 8 seeds the windows did worse
+  than analog there (the other 7 gave 2.4 times). The generation resolved an
+  importance in 1.5% of the window bins, so most of the windows were
+  fallbacks; give such a model a longer generation and check the dose's
+  relative error and its variance of the variance step by step.
+
+What each part is worth, on the same cases (one generation each, gains over
+analog; the shutdown dose windows' own row first):
+
+| | steel, shutdown | steel, 1 day | copper, shutdown | copper, 1 day | machine, plug in the hot cell | maintenance, steps 0 to 3 |
+|---|---|---|---|---|---|---|
+| shutdown dose windows | 28 | 79 to 88 | 127 to 130 | 61 to 63 | 12 | 17 to 34 |
+| no check where a decay photon is born | 17 | 40 | 51 | 25 | | |
+| no class factor (``f_k = 1``) | 38 | 72 | 148 | 53 | 1.3 | 8 to 14 |
+| one copy per decay photon in the importance run | 30 | 111 | 134 | 71 | 12 | 7 to 27 |
+| a one-minute generation | 11 | 22 | 115 | 53 | | |
+
+The class factor moves effort from the doses that are cheap to the ones that
+are not (on the machine from the pulse to the cooling days, where it gains
+ten times); checking each photon where it is born is worth 1.6 to 2.5
+times; the 8 copies pay where photons rarely reach the tally (maintenance)
+and cost 15 to 30% a day after shutdown on the slabs, where they often do.
+
+These figures were measured before two changes: the pilot and the importance
+run now sample histories of their own, and a photon bin's entries count decay
+photons rather than their copies (fewer photon windows rest on an
+importance). Rerun on the slabs after them (one generation, two seeds each),
+the windows gained 22 and 76 times on steel and 117 and 55 times on copper,
+against 26 to 28, 73 to 96, 125 to 134 and 56 to 63 times for the three
+earlier generations on the same seeds.
 
 ## Notes
 

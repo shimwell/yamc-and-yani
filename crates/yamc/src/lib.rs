@@ -11,6 +11,7 @@ pub mod options;
 pub mod overlap_check;
 pub mod r2s;
 pub mod shutdown_dose;
+pub mod shutdown_dose_windows;
 pub mod stochastic_volume;
 pub mod track;
 mod transport;

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3_stub_gen::derive::gen_stub_pyfunction;
+use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use yamc::geometry::body::Placement;
 use yamc::shutdown_dose::{Layout, Step};
@@ -17,6 +17,7 @@ use yani_python::distribution::{PyDoseResult, PyNeutronSource, PyPulseSchedule};
 use crate::geometry::{PyRegularCylindricalMesh, PyRegularRectangularMesh};
 use crate::simulation::PyModel;
 use crate::tally::PyTally;
+use crate::variance_reduction::PyWeightWindowBounds;
 
 /// Simulate the shutdown dose rate of a machine over its irradiation and
 /// cooling schedule, in one transport run.
@@ -92,6 +93,12 @@ use crate::tally::PyTally;
 ///         ``RegularRectangularMesh``, a ``RegularCylindricalMesh``, or a tet
 ///         ``MeshGeometry`` (every tet, each inside one cell, as the model's
 ///         own tet mesh is). ``None`` activates whole cells.
+///     weight_windows: With ``method="n1s"``, the
+///         ``ShutdownDoseWeightWindows`` that
+///         ``yamc.generate_shutdown_dose_weight_windows`` made for this
+///         model, schedule and tallies; the model must then carry no weight
+///         windows of its own. ``None`` runs with the model's weight windows,
+///         if it carries any, else analog.
 ///
 /// Returns:
 ///     ``{tally name: DoseResult}``, each with one row per schedule step:
@@ -113,7 +120,7 @@ use crate::tally::PyTally;
 ///     >>> dose["dose"].to("uSv/h").mean[-1]
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None))]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, method="n1s", mesh=None, max_runtime=None, weight_windows=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn simulate_shutdown_dose(
     py: Python<'_>,
@@ -131,8 +138,14 @@ pub fn simulate_shutdown_dose(
     #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
         &Bound<'_, PyAny>,
     >,
+    weight_windows: Option<PyRef<'_, PyShutdownDoseWeightWindows>>,
 ) -> PyResult<BTreeMap<String, PyDoseResult>> {
     let mesh = mesh.map(r2s_mesh).transpose()?;
+    if method == "r2s" && weight_windows.is_some() {
+        return Err(PyValueError::new_err(
+            "weight_windows are for method=\"n1s\": R2S runs a photon transport per step",
+        ));
+    }
     match (method, &mesh) {
         ("r2s", _) | ("n1s", None) => {}
         ("n1s", Some(_)) => {
@@ -147,6 +160,75 @@ pub fn simulate_shutdown_dose(
             )));
         }
     }
+    let (total_particles, max_runtime) =
+        run_limits(total_particles, max_runtime, "simulate_shutdown_dose")?;
+    let py_tallies = tallies;
+    let (names, tallies) = named_tallies(&py_tallies)?;
+    let (configurations, sources, steps) = schedule_parts(py, schedule)?;
+
+    let settings = yamc::model::TransportSettings {
+        total_particles,
+        seed,
+        threads,
+        max_runtime,
+        data_uncertainty: None,
+        convergence: Default::default(),
+        weight_window_maps: false,
+    };
+    let model = &model.inner;
+    let windows = weight_windows.as_ref().map(|w| &w.inner);
+    let dose = py
+        .detach(|| match method {
+            "n1s" => yamc::shutdown_dose::simulate_shutdown_dose(
+                model,
+                &configurations,
+                &sources,
+                &steps,
+                &tallies,
+                &settings,
+                windows,
+            ),
+            _ => yamc::r2s::simulate_r2s(
+                model,
+                &configurations,
+                &sources,
+                &steps,
+                &tallies,
+                &settings,
+                mesh.as_ref(),
+            ),
+        })
+        .map_err(PyValueError::new_err)?;
+    // The pulses' rates are particles per second, so the dose is each tally's
+    // unit at a strength of one particle per second.
+    let per_second = yamc_tallies::SourceStrength::new(1.0, yamc_tallies::StrengthPer::Second)
+        .map_err(PyValueError::new_err)?;
+    names
+        .into_iter()
+        .zip(&py_tallies)
+        .zip(dose.tallies)
+        .map(|((name, tally), d)| {
+            PyDoseResult::from_rows(
+                py,
+                d.mean,
+                d.std_dev,
+                d.by_nuclide,
+                dose.times.clone(),
+                yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
+                tally.mesh_element_volumes(),
+            )
+            .map(|r| (name, r))
+        })
+        .collect()
+}
+
+/// `total_particles` and `max_runtime` checked: at least one given, a
+/// positive particle count, the runtime in seconds.
+fn run_limits(
+    total_particles: Option<usize>,
+    max_runtime: Option<&Bound<'_, PyAny>>,
+    what: &str,
+) -> PyResult<(Option<usize>, Option<f64>)> {
     if total_particles == Some(0) {
         return Err(PyValueError::new_err(
             "total_particles must be positive (use None for no particle cap)",
@@ -156,12 +238,19 @@ pub fn simulate_shutdown_dose(
         .map(crate::distribution::parse_duration)
         .transpose()?;
     if total_particles.is_none() && max_runtime.is_none() {
-        return Err(PyValueError::new_err(
-            "simulate_shutdown_dose needs total_particles, max_runtime or both",
-        ));
+        return Err(PyValueError::new_err(format!(
+            "{what} needs total_particles, max_runtime or both"
+        )));
     }
+    Ok((total_particles, max_runtime))
+}
+
+/// The tallies' names (each needed, and unique) and the tallies.
+fn named_tallies(
+    tallies: &[PyRef<'_, PyTally>],
+) -> PyResult<(Vec<String>, Vec<Arc<yamc_tallies::Tally>>)> {
     let mut names = Vec::with_capacity(tallies.len());
-    for t in &tallies {
+    for t in tallies {
         let name = t.inner.name.clone().ok_or_else(|| {
             PyValueError::new_err("give each tally a name: the results are keyed by it")
         })?;
@@ -172,12 +261,21 @@ pub fn simulate_shutdown_dose(
         }
         names.push(name);
     }
-    let py_tallies = tallies;
-    let tallies: Vec<Arc<yamc_tallies::Tally>> =
-        py_tallies.iter().map(|t| t.inner.clone()).collect();
+    Ok((names, tallies.iter().map(|t| t.inner.clone()).collect()))
+}
 
-    // Distinct layouts as configurations, distinct pulse sources (by
-    // identity) as source sets.
+/// The schedule's distinct layouts as configurations (numbered in order of
+/// first use), its pulses' distinct sources (by identity) as source sets,
+/// and its steps.
+#[allow(clippy::type_complexity)]
+fn schedule_parts(
+    py: Python<'_>,
+    schedule: &PyPulseSchedule,
+) -> PyResult<(
+    Vec<Layout>,
+    Vec<Vec<yamc_source::source::ParticleSource>>,
+    Vec<Step>,
+)> {
     let mut configurations: Vec<Layout> = Vec::new();
     let mut source_objs: Vec<Py<PyAny>> = Vec::new();
     let mut sources: Vec<Vec<yamc_source::source::ParticleSource>> = Vec::new();
@@ -224,7 +322,84 @@ pub fn simulate_shutdown_dose(
             source: if s.rate > 0.0 { source } else { None },
         });
     }
+    Ok((configurations, sources, steps))
+}
 
+/// Generate weight windows for ``yamc.simulate_shutdown_dose`` (N1S) of
+/// ``model`` over ``schedule``, aimed at the dose in ``tallies`` at every
+/// step.
+///
+/// A shutdown dose history moves neutrons in each irradiation's layout and
+/// copies of their decay photons in each observed layout, and a copy counts
+/// towards each step's dose with its radionuclide's time correction factor.
+/// The windows follow that: there is a neutron window for each irradiated
+/// layout and a photon window for each observed one, and a decay photon's
+/// weight counts against its photon window times what its radionuclide adds
+/// to the steps' doses (each over that dose), so a photon from a nuclide
+/// that has decayed away by the steps observed is rouletted as it is born
+/// and one from a nuclide that dominates is split.
+///
+/// The generation runs, within the budget: neutron flux windows (DeGVR, in
+/// the first irradiated layout, a fifth of the time); a pilot run of the
+/// schedule for each step's dose in every tally bin (a quarter of what is
+/// left); and an importance run of the schedule under the flux windows that
+/// credits every score with what it adds to each step's dose over that dose.
+/// The windows are the inverse importances; a neutron window bin without a
+/// resolved importance keeps its flux window, and a photon one the pass
+/// entered gets one from the weight that entered it.
+/// The window mesh is that of ``Model.generate_weight_windows`` without a
+/// ``mesh``: mean free path cubes over the model.
+///
+/// Args:
+///     model: The machine, as given to ``simulate_shutdown_dose``. It must
+///         carry no weight windows.
+///     schedule: The ``PulseSchedule`` the dose will be run over. The
+///         windows serve only schedules whose steps sit in the same layouts
+///         (every body placed, moved or taken out alike).
+///     tallies: The dose tallies, as given to ``simulate_shutdown_dose``.
+///     total_particles: Histories, instead of or as well as
+///         ``max_runtime``: a quarter for the pilot, the rest for the
+///         importance run (the flux windows take what DeGVR needs).
+///     seed: Base random seed. The pilot and the importance run each
+///         derive a seed of their own from it.
+///     threads: Worker threads; ``None`` uses all cores.
+///     max_runtime: Wall-time budget for the whole generation: seconds or a
+///         ``(value, unit)`` tuple. A few minutes, more for a large model:
+///         ``generation["importance"]["known_share"]`` is the share of each
+///         field's windows that rest on an importance.
+///
+/// Returns:
+///     ShutdownDoseWeightWindows: Give them to
+///     ``simulate_shutdown_dose(..., weight_windows=...)``; save them with
+///     ``to_arrow``.
+///
+/// Examples:
+///     >>> ww = yamc.generate_shutdown_dose_weight_windows(
+///     ...     model, schedule, tallies=[dose_tally], max_runtime=(5, "min"))
+///     >>> dose = yamc.simulate_shutdown_dose(model, schedule, tallies=[dose_tally],
+///     ...     max_runtime=(1, "h"), weight_windows=ww)
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (model, schedule, tallies, total_particles=None, seed=1, threads=None, max_runtime=None))]
+pub fn generate_shutdown_dose_weight_windows(
+    py: Python<'_>,
+    model: &PyModel,
+    schedule: &PyPulseSchedule,
+    tallies: Vec<PyRef<'_, PyTally>>,
+    total_particles: Option<usize>,
+    seed: u64,
+    threads: Option<usize>,
+    #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))] max_runtime: Option<
+        &Bound<'_, PyAny>,
+    >,
+) -> PyResult<PyShutdownDoseWeightWindows> {
+    let (total_particles, max_runtime) = run_limits(
+        total_particles,
+        max_runtime,
+        "generate_shutdown_dose_weight_windows",
+    )?;
+    let (_, tallies) = named_tallies(&tallies)?;
+    let (configurations, sources, steps) = schedule_parts(py, schedule)?;
     let settings = yamc::model::TransportSettings {
         total_particles,
         seed,
@@ -235,48 +410,133 @@ pub fn simulate_shutdown_dose(
         weight_window_maps: false,
     };
     let model = &model.inner;
-    let dose = py
-        .detach(|| match method {
-            "n1s" => yamc::shutdown_dose::simulate_shutdown_dose(
+    let inner = py
+        .detach(|| {
+            yamc::shutdown_dose_windows::generate_shutdown_dose_weight_windows(
                 model,
                 &configurations,
                 &sources,
                 &steps,
                 &tallies,
                 &settings,
-            ),
-            _ => yamc::r2s::simulate_r2s(
-                model,
-                &configurations,
-                &sources,
-                &steps,
-                &tallies,
-                &settings,
-                mesh.as_ref(),
-            ),
-        })
-        .map_err(PyValueError::new_err)?;
-    // The pulses' rates are particles per second, so the dose is each tally's
-    // unit at a strength of one particle per second.
-    let per_second = yamc_tallies::SourceStrength::new(1.0, yamc_tallies::StrengthPer::Second)
-        .map_err(PyValueError::new_err)?;
-    names
-        .into_iter()
-        .zip(&py_tallies)
-        .zip(dose.tallies)
-        .map(|((name, tally), d)| {
-            PyDoseResult::from_rows(
-                py,
-                d.mean,
-                d.std_dev,
-                d.by_nuclide,
-                dose.times.clone(),
-                yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
-                tally.mesh_element_volumes(),
             )
-            .map(|r| (name, r))
         })
-        .collect()
+        .map_err(PyValueError::new_err)?;
+    Ok(PyShutdownDoseWeightWindows { inner })
+}
+
+/// Weight windows for a shutdown dose run, from
+/// ``yamc.generate_shutdown_dose_weight_windows``: a neutron window for each
+/// irradiated layout of the schedule, a photon window for each observed one,
+/// and the per-step weights a decay photon's weight is scaled by against
+/// them. Give them to ``simulate_shutdown_dose(..., weight_windows=...)``.
+#[gen_stub_pyclass]
+#[pyclass(
+    module = "yamc._core",
+    name = "ShutdownDoseWeightWindows",
+    from_py_object
+)]
+#[derive(Clone)]
+pub struct PyShutdownDoseWeightWindows {
+    pub inner: yamc::shutdown_dose_windows::DoseWindows,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyShutdownDoseWeightWindows {
+    /// The window for ``particle`` (``"neutron"`` or ``"photon"``) in the
+    /// layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
+    /// plot or inspect); ``None`` where there is none (no neutron window in
+    /// a layout that is never irradiated).
+    pub fn window(&self, particle: &str, step: usize) -> PyResult<Option<PyWeightWindowBounds>> {
+        let particle = crate::variance_reduction::particle_type_from_str(particle)?;
+        let configuration = *self.inner.step_configurations.get(step).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "step {step} is past the schedule's {} steps",
+                self.inner.step_configurations.len()
+            ))
+        })?;
+        Ok(self
+            .inner
+            .window(particle, configuration)
+            .map(|w| PyWeightWindowBounds {
+                inner: w.clone(),
+                generation: None,
+            }))
+    }
+
+    /// Per schedule step, the weight ``u_s`` of its dose in a decay photon's
+    /// class factor ``sum_s TCF(s) u_s`` (relative within a layout).
+    #[getter]
+    pub fn step_weights(&self) -> Vec<f64> {
+        self.inner.step_weights.clone()
+    }
+
+    /// How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
+    /// pass's ``density_reduction`` and histories); ``pilot`` and
+    /// ``importance`` (their ``histories`` and ``transport_time``, and for
+    /// the importance run the ``photon_copies`` each decay photon was
+    /// followed as and, per window, the ``known_share`` of its bins that
+    /// rest on a resolved importance); ``source_scale``; ``step_weights``;
+    /// ``seconds``. ``None`` for windows not generated.
+    #[getter]
+    pub fn generation<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.inner
+            .report
+            .as_ref()
+            .map(|r| py.import("json")?.call_method1("loads", (r.to_string(),)))
+            .transpose()
+    }
+
+    /// Save the windows to an Arrow IPC file, for ``from_arrow`` to load in
+    /// another session.
+    ///
+    /// Args:
+    ///     path (str | os.PathLike | None): Where to write.
+    ///
+    /// Returns:
+    ///     bytes | None: The file's bytes when ``path`` is None.
+    #[pyo3(signature = (path=None))]
+    pub fn to_arrow(
+        &self,
+        py: Python<'_>,
+        path: Option<std::path::PathBuf>,
+    ) -> PyResult<Option<Py<pyo3::types::PyBytes>>> {
+        let bytes = self.inner.to_arrow_bytes().map_err(PyValueError::new_err)?;
+        yani_python::file_io::write_or_return(py, path, &bytes)
+    }
+
+    /// Load windows that ``to_arrow`` saved.
+    ///
+    /// Args:
+    ///     source (str | os.PathLike | bytes): A file path, or the bytes
+    ///         ``to_arrow()`` returned.
+    #[classmethod]
+    pub fn from_arrow(
+        _cls: &Bound<'_, pyo3::types::PyType>,
+        source: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let bytes = yani_python::file_io::read_source(source)?;
+        let inner = yamc::shutdown_dose_windows::DoseWindows::from_arrow_bytes(&bytes)
+            .map_err(PyValueError::new_err)?;
+        Ok(Self { inner })
+    }
+
+    pub fn __repr__(&self) -> String {
+        let count = |p| {
+            self.inner
+                .fields
+                .iter()
+                .filter(|f| f.window.particle == p)
+                .count()
+        };
+        format!(
+            "ShutdownDoseWeightWindows(steps={}, neutron_windows={}, photon_windows={})",
+            self.inner.step_configurations.len(),
+            count(yamc_particle::particle::ParticleType::Neutron),
+            count(yamc_particle::particle::ParticleType::Photon),
+        )
+    }
 }
 
 /// The mesh R2S activates on, from the yamc mesh object given as `mesh=`.
