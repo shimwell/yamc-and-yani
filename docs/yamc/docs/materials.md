@@ -505,7 +505,7 @@ if final is not None:
     final.activity(units="TBq")                       # a total, needs volume
     final.decay_heat(units="W/cm3")
     final.decay_heat(units="W/cm3", component="gamma")   # the gamma part alone
-    final.contact_dose(units="uSv/h", dose_quantity="effective")
+    final.contact_dose(units="uSv/h")
     energies, rates = final.decay_photon_spectrum(units="1/(s cm3)")   # photons/s/cm3
     for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
         print(continuum.nuclide, continuum.emission_rate)       # photons/s/cm3
@@ -1172,7 +1172,7 @@ of a sum. Each item says which way it goes, and where.
   normalisation is drawn. A shutdown dose draws the normalisations alone.
 - **Dose constants.** Contact dose is built from the material's photon mass
   attenuation coefficients, the air mass energy-absorption coefficients or the
-  ICRP-116 conversion coefficients (by ``dose_quantity``), and a constant
+  ICRP-116 conversion coefficients (by the ``units``: Gy or Sv), and a constant
   build-up factor (``build_up``, 2.0 by default). A shutdown dose tally is scored
   with fluence-to-dose coefficients. None of these tables publishes a per-value
   uncertainty and the build-up factor is a model constant, so none is perturbed.

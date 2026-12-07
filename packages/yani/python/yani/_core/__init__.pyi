@@ -1576,7 +1576,7 @@ class Material:
             >>> for continuum in activated.decay_photon_continua():
             ...     print(continuum.nuclide, continuum.emission_rate)
         """
-    def contact_dose(self, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def contact_dose(self, *, units: builtins.str = 'Gy/h', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate from the material's own decay photons.
         
@@ -1609,19 +1609,15 @@ class Material:
         continuum is integrated over its part of that range.
         
         Args:
-            dose_quantity (str): ``'absorbed-air'`` for the absorbed dose in air
-                in Gy/h (the default, following FISPACT-II), or ``'effective'``
-                for the ICRP-116 effective dose in Sv/h.
+            units (str): The dose rate, and through it the dose quantity: a
+                rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
+                dose, and a rate in Gy (``"Gy/h"``, the default, following
+                FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
             build_up (float): Build-up factor standing in for the photons that
                 scatter in the slab and still arrive. Default 2.0, as the
                 FISPACT-II manual suggests.
             by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
                 of the total. Nuclides that contribute nothing are left out.
-            units (str | None): The unit of the dose rate. ``None`` (the
-                default) gives Gy/h for ``'absorbed-air'`` and Sv/h for
-                ``'effective'``; any rate of the same kind is accepted, such as
-                ``"uGy/h"`` or ``"mGy/h"`` for the absorbed dose and
-                ``"uSv/h"`` or ``"mSv/h"`` for the effective dose.
         
         Returns:
             float | dict[str, float]: Contact dose rate in ``units``.
@@ -1640,9 +1636,9 @@ class Material:
             380.088...
             >>> activated.contact_dose(by_nuclide=True)
             {'Co60': 380.088...}
-            >>> activated.contact_dose(dose_quantity='effective')
+            >>> activated.contact_dose(units='Sv/h')
             380.728...
-            >>> activated.contact_dose(dose_quantity='effective', units='mSv/h')
+            >>> activated.contact_dose(units='mSv/h')
             380728.0...
         """
     def clearance_index(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True) -> ClearanceResult:
@@ -3855,7 +3851,7 @@ class TransmutationResults:
             ValueError: if a total is asked for and the material has no
                 ``volume`` in cm^3, or ``units`` is not a power.
         """
-    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, dose_quantity: builtins.str = 'absorbed-air', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False, units: typing.Optional[builtins.str] = None) -> typing.Any:
+    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate at one timestep, with the nuclear-data spread on it.
         
@@ -3893,14 +3889,12 @@ class TransmutationResults:
             step: Timestep index (0 = initial composition). As in
                 ``get_activity_uncertainty``, step 0 has a spread whenever the
                 ``"half_life"`` or ``"decay_photon_lines"`` source is sampled.
-            dose_quantity (str): ``'absorbed-air'`` (Gy/h, the default) or
-                ``'effective'`` (Sv/h), as ``Material.contact_dose`` takes them.
+            units (str): As ``Material.contact_dose`` takes it: a rate in Sv
+                (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
+                default) for the absorbed dose in air.
             build_up (float): Build-up factor, a plain multiplier on the answer.
             by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
                 ``Estimate`` for the total.
-            units (str | None): As ``Material.contact_dose`` takes it: ``None``
-                for Gy/h or Sv/h, or a rate of the same kind such as ``"uGy/h"``
-                or ``"mSv/h"``.
         
         Returns:
             Estimate | dict[str, Estimate] | None: None if the transmutation

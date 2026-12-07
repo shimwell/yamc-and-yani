@@ -1093,19 +1093,15 @@ impl PyMaterial {
     /// continuum is integrated over its part of that range.
     ///
     /// Args:
-    ///     dose_quantity (str): ``'absorbed-air'`` for the absorbed dose in air
-    ///         in Gy/h (the default, following FISPACT-II), or ``'effective'``
-    ///         for the ICRP-116 effective dose in Sv/h.
+    ///     units (str): The dose rate, and through it the dose quantity: a
+    ///         rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
+    ///         dose, and a rate in Gy (``"Gy/h"``, the default, following
+    ///         FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
     ///     build_up (float): Build-up factor standing in for the photons that
     ///         scatter in the slab and still arrive. Default 2.0, as the
     ///         FISPACT-II manual suggests.
     ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
     ///         of the total. Nuclides that contribute nothing are left out.
-    ///     units (str | None): The unit of the dose rate. ``None`` (the
-    ///         default) gives Gy/h for ``'absorbed-air'`` and Sv/h for
-    ///         ``'effective'``; any rate of the same kind is accepted, such as
-    ///         ``"uGy/h"`` or ``"mGy/h"`` for the absorbed dose and
-    ///         ``"uSv/h"`` or ``"mSv/h"`` for the effective dose.
     ///
     /// Returns:
     ///     float | dict[str, float]: Contact dose rate in ``units``.
@@ -1124,29 +1120,20 @@ impl PyMaterial {
     ///     380.088...
     ///     >>> activated.contact_dose(by_nuclide=True)
     ///     {'Co60': 380.088...}
-    ///     >>> activated.contact_dose(dose_quantity='effective')
+    ///     >>> activated.contact_dose(units='Sv/h')
     ///     380.728...
-    ///     >>> activated.contact_dose(dose_quantity='effective', units='mSv/h')
+    ///     >>> activated.contact_dose(units='mSv/h')
     ///     380728.0...
-    #[pyo3(signature = (*, dose_quantity="absorbed-air", build_up=2.0, by_nuclide=false, units=None))]
+    #[pyo3(signature = (*, units="Gy/h", build_up=2.0, by_nuclide=false))]
     fn contact_dose(
         &self,
         py: Python<'_>,
-        dose_quantity: &str,
+        units: &str,
         build_up: f64,
         by_nuclide: bool,
-        units: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let quantity = match dose_quantity {
-            "absorbed-air" => yani_decay::DoseQuantity::AbsorbedAir,
-            "effective" => yani_decay::DoseQuantity::Effective,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "dose_quantity must be 'absorbed-air' or 'effective', got '{other}'"
-                )));
-            }
-        };
-        let factor = quantity.unit_factor(units).map_err(PyValueError::new_err)?;
+        let (quantity, factor) =
+            yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
         let atom_densities = self
             .internal
             .get_atoms_per_barn_cm()

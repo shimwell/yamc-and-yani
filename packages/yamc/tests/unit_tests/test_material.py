@@ -407,7 +407,7 @@ def test_contact_dose_matches_openmc():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
 
     assert mat.contact_dose() == pytest.approx(380.0531883582, rel=1e-9)
-    assert mat.contact_dose(dose_quantity="effective") == pytest.approx(
+    assert mat.contact_dose(units="Sv/h") == pytest.approx(
         380.6934275503, rel=1e-9
     )
 
@@ -449,10 +449,10 @@ def test_contact_dose_self_shielding_lowers_a_denser_host():
     assert in_lead < in_iron
 
 
-def test_contact_dose_rejects_an_unknown_quantity():
+def test_contact_dose_rejects_units_that_name_no_dose_quantity():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    with pytest.raises(ValueError, match="absorbed-air"):
-        mat.contact_dose(dose_quantity="banana")
+    with pytest.raises(ValueError, match="Sv"):
+        mat.contact_dose(units="banana")
 
 
 def test_contact_dose_rejects_a_non_positive_build_up():
