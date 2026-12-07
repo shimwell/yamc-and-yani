@@ -134,6 +134,14 @@ nav:
     - When can a first-wall tile be picked up by hand?: examples/first_wall_contact_dose.md
     - How much heat do the superconducting coils make after shutdown?: examples/magnet_decay_heat.md
     - How long until a DEMO vacuum vessel is low level waste?: examples/vacuum_vessel_waste.md
+    - How much helium does a Eurofer first wall make?: examples/first_wall_gas_production.md
+    - How long until a Eurofer first wall reaches its dpa limit?: examples/first_wall_dpa.md
+    - How much does self-shielding change a tungsten divertor's activation?: examples/divertor_self_shielding.md
+    - Does pulsed operation change the decay heat?: examples/pulsed_irradiation.md
+    - Which structural alloy activates least?: examples/low_activation_materials.md
+    - How pure must Eurofer be to recycle by hand after a century?: examples/impurity_limits.md
+    - Where does a vessel steel's Co60 come from?: examples/production_routes.md
+    - How much tritium sits in a lithium-lead breeder?: examples/tritium_extraction.md
   - API reference: api.md
   # Absolute, because the PDF is written by the exporter after the build and
   # is not a file in docs/ for MkDocs to resolve a relative link against.

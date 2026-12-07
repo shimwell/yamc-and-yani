@@ -2104,8 +2104,11 @@ if activity_estimate is not None:
 The evolution includes the initial state, matching `get_nuclide_evolution()`.
 Unknown IDs or unavailable uncertainty results return `None`; they do not
 establish zero uncertainty. The noise tuple holds the replica spread and the
-Monte Carlo noise removed from it. `std_dev_range` describes how well the
-estimated sigma is settled, not a confidence interval on the physical value.
+Monte Carlo noise removed from it. `std_dev_range` is `(std_dev,
+std_dev_correlated)`: the spread with a nuclide's decay photon intensities
+taken as independent and as fully correlated, which differ only for a quantity
+those intensities enter. How well the sigma itself is settled is
+`std_dev_standard_error`.
 
 ## Limits worth knowing
 
