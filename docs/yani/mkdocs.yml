@@ -98,7 +98,7 @@ extra_javascript:
 
 markdown_extensions:
   # Maths. `generic: true` emits MathJax-agnostic markup that the loader in
-  # docs/javascripts/mathjax.js renders; the Bateman equations on the overview
+  # docs/javascripts/mathjax.js renders; the Bateman equations on the method
   # page are the reason this is here.
   - pymdownx.arithmatex:
       generic: true

@@ -1,10 +1,39 @@
 # Method
 
-This page describes what YANI computes and in what order. The
-[overview](index.md) gives the governing equation. Where a cheaper option was
-tried and measured, the result is recorded here as well.
+This page describes what YANI computes and in what order. Where a cheaper
+option was tried and measured, the result is recorded here as well.
 
-## Overview
+## What it solves
+
+The nuclide inventory of a material under irradiation is a system of coupled
+linear ODEs, the Bateman equations with reaction terms:
+
+$$
+\frac{\mathrm{d}N_i}{\mathrm{d}t} =
+\underbrace{\sum_{j}\left(\lambda_{j\rightarrow i} + \sigma_{j\rightarrow i}\,\phi\right)N_j}_{\text{production}}
+\;-\;
+\underbrace{\left(\lambda_i + \sigma_i\,\phi\right)N_i}_{\text{loss}}
+$$
+
+where $N_i$ is the atom density of nuclide $i$, $\lambda_{j\rightarrow i}$ the
+decay constant of each parent $j$ that decays into it, $\sigma_{j\rightarrow i}$
+the microscopic cross section of each reaction on $j$ that produces it, and
+$\phi$ the scalar flux. Every nuclide is produced by both routes, decay and
+neutron reaction, and lost by both.
+
+Assembled over every nuclide in the network this is a matrix $A$, and one
+timestep is a matrix exponential:
+
+$$
+\mathbf{N}(t) = e^{At}\,\mathbf{N}(0)
+$$
+
+The coefficients of $A$ come from a transmutation network (decay constants,
+branching, reaction products, fission yields) and from folding the spectrum
+against continuous-energy cross sections to get each $\sigma\phi$.
+[Nuclear data libraries](libraries.md) describes the libraries these come from.
+
+## Stages of a run
 
 A run has six stages:
 
@@ -283,6 +312,33 @@ depends on what the material is made of, so every irradiation step after the
 first collapses again at the composition it starts from; the first step uses
 the starting composition's collapse. Without self-shielding the rates do not
 depend on the composition and each spectrum is collapsed once.
+
+### Continuous processing
+
+`Processing` adds removal, transfer and feed terms to the Bateman equations of
+the materials it names. Over a step, for nuclide $i$ of material $m$:
+
+$$
+\frac{\mathrm{d}N_i}{\mathrm{d}t} = (A\mathbf{N})_i
+\;-\; \lambda N_i
+\;+\; \lambda N_i^{\text{src}}\,\frac{V_{\text{src}}}{V_m}
+\;+\; s_i
+\;+\; k\,f_i\,N_{\text{ref}}
+$$
+
+that is removal (or transfer out) at a rate $\lambda$, transfer in from a source
+material, a constant feed $s_i$, and a feed of composition $f_i$ proportional to
+the inventory of a reference nuclide. Every term is linear in the inventory and
+held constant over the interval it is solved on, so a step is still a single
+matrix exponential and still exact. The constant feed is the one inhomogeneous
+term; it is made homogeneous by a unit pseudo-nuclide whose column holds $s$,
+so the exponential of the augmented matrix carries
+$\int_0^t e^{A\tau}\,s\,\mathrm{d}\tau$ exactly. Materials a transfer links are
+solved together as one block matrix, and every other material keeps its own
+independent solve. A rate given as a table is piecewise constant in time, and a
+step is split at its breakpoints, so the table is solved exactly rather than
+averaged. A run with processing does not yet take `data_uncertainty`. See
+[Continuous processing](usage.md#continuous-processing).
 
 ### Coupled to transport
 
