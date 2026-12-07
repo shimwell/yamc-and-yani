@@ -1643,7 +1643,8 @@ yani.convert_photon("photoat-026_Fe_000.endf", "out/photon",
 
 `convert_photonuclear` keeps a photonuclear evaluation (TENDL's gamma
 sublibrary) as evaluated, its MF=3 cross sections on their own grids and every
-original section, without NJOY.
+original section, without NJOY. It is for yamc; see
+[TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 NJOY is needed for the ENDF route and nothing avoids it: an ENDF evaluation
 describes the resonance region with resonance parameters rather than pointwise

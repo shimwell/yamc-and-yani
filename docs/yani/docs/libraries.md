@@ -169,42 +169,6 @@ about 0.5 GB, against 2.8 MB for ENDF/B-VIII.1's, because every parent is
 evaluated at 37 energies. The first run that reads it downloads it, and later
 runs read it from the cache.
 
-### TENDL photonuclear data
-
-[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations of `TENDL-g.tgz`
-beside the neutron data: 2,850 targets in TENDL-2025's release `2026-11-14`
-and 2,809 in TENDL-2017's `2026-11-15`. These describe photonuclear reactions
-on nuclides, not photoatomic interactions on elements.
-
-Output lives under `photonuclear/{Nuclide}.arrow/`:
-
-- `photonuclear.arrow` holds MF=3 cross sections on their original energy grids,
-  Q values and ENDF interpolation, in eV and barns.
-- `photonuclear_sections.arrow` preserves every original ENDF section,
-  including outgoing-particle distributions.
-- `version.json` identifies `particle="photonuclear"` and `scope="evaluated"`.
-
-The particle index and release manifest list the available evaluations and
-files. These are evaluated data, not transport-ready secondary distributions.
-`Material.transmute()` remains neutron-flux driven and does not consume these
-tables, and yamc does not yet sample photonuclear collisions. In particular,
-TENDL gamma data cannot replace a photoatomic `photon/` library.
-
-For a local evaluation, the converter and readback are available on this wheel:
-
-<!-- doctest: skip -->
-```python
-folder = yani.convert_photonuclear(
-    input_path="g-Fe056.tendl", output_dir="out/photonuclear",
-    library="tendl-2025",
-)
-summary = yani.read_photonuclear_from_arrow(folder)
-print(summary["name"], summary["mts"])
-```
-
-The readback checks the Arrow cross sections against the preserved MF=3 source.
-Neither neutron NJOY processing nor auxiliary atomic tabulations are needed.
-
 ## How big each library is
 
 The neutron counts are from each library's current release (`2026-11-13`,
