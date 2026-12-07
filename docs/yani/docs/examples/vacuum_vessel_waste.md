@@ -98,52 +98,56 @@ elapsed = 0.0
 for step in cooling:
     elapsed += step.duration
     years.append(elapsed / (365.25 * 86400))
-
-def first(condition: list[bool]) -> str:
-    """The first cooling time at which `condition` holds, or "never"."""
-    i = next((i for i, c in enumerate(condition) if c), None)
-    return "never" if i is None else f"{years[i]:.3g} years"
 ```
 
 ## When does it change category?
 
-[`uk_waste_category`](../usage.md#clearance-and-disposal-limits) classifies
-an inventory as VLLW, LLW or ILW from its alpha and its beta and gamma activity
-per gram, and
+The UK categories are thresholds on activity per tonne, so they are a
+comparison with [`activity(units="Bq/g")`](../usage.md#results). The LLW limit
+is on beta and gamma activity; the alpha limit, 4 GBq/t, does not come into it
+here, since steel makes no alpha emitters. Below VLLW,
 [`clearance_index`](../usage.md#clearance-and-disposal-limits) against the
-`UK_EPR16_out_of_scope` limits says whether it is radioactive waste at all:
+`UK_EPR16_out_of_scope` limits says whether the steel is radioactive waste at
+all:
 
 ```python
+def first(condition: list[bool]) -> str:
+    """The first cooling time at which `condition` holds, or "never"."""
+    i = next((i for i, c in enumerate(condition) if c), None)
+    return "never" if i is None else f"{years[i]:.3g} years"
+
+# The UK categories, per gram: 12 GBq/t is 12,000 Bq/g and 4 MBq/t is 4 Bq/g.
+LLW, VLLW = 12e3, 4.0
+
 import matplotlib.pyplot as plt
 
 fig, ax = plt.subplots()
 for flux, vessel in zip(fluxes, vessels):
     cooled = results.step_materials(material_id=vessel.id)[1:]
-    classes = [m.uk_waste_category() for m in cooled]
-    category = [c["category"] for c in classes]
+    activity = [m.activity(units="Bq/g") for m in cooled]
     index = [m.clearance_index("UK_EPR16_out_of_scope").index for m in cooled]
     print(
-        f"{flux:.0e} n/cm2/s: {category[0]} at shutdown, "
-        f"LLW after {first([c != 'ILW' for c in category])}, "
-        f"VLLW after {first([c == 'VLLW' for c in category])}, "
+        f"{flux:.0e} n/cm2/s: {activity[0]:.3g} Bq/g at shutdown, "
+        f"LLW after {first([a <= LLW for a in activity])}, "
+        f"VLLW after {first([a <= VLLW for a in activity])}, "
         f"out of scope after {first([x < 1 for x in index])}"
     )
-    ax.plot(years, [c["beta_gamma"] for c in classes], label=f"{flux:.0e} n/cm²/s")
+    ax.plot(years, activity, label=f"{flux:.0e} n/cm²/s")
 
-ax.axhline(12e3, color="red", linestyle="--", label="LLW limit, 12 GBq/t")
-ax.axhline(4, color="orange", linestyle="--", label="VLLW limit, 4 MBq/t")
+ax.axhline(LLW, color="red", linestyle="--", label="LLW limit, 12 GBq/t")
+ax.axhline(VLLW, color="orange", linestyle="--", label="VLLW limit, 4 MBq/t")
 ax.set_xscale("log")
 ax.set_yscale("log")
 ax.set_xlabel("time after shutdown [years]")
-ax.set_ylabel("beta and gamma activity [Bq/g]")
+ax.set_ylabel("activity [Bq/g]")
 ax.legend(fontsize="small")
 fig.savefig("vacuum_vessel_waste.png", dpi=150)
 ```
 
 ```text
-1e+10 n/cm2/s: ILW at shutdown, LLW after 73.9 years, VLLW after never, out of scope after never
-1e+11 n/cm2/s: ILW at shutdown, LLW after 521 years, VLLW after never, out of scope after never
-1e+12 n/cm2/s: ILW at shutdown, LLW after never, VLLW after never, out of scope after never
+1e+10 n/cm2/s: 2.95e+06 Bq/g at shutdown, LLW after 73.9 years, VLLW after never, out of scope after never
+1e+11 n/cm2/s: 2.95e+07 Bq/g at shutdown, LLW after 521 years, VLLW after never, out of scope after never
+1e+12 n/cm2/s: 2.94e+08 Bq/g at shutdown, LLW after never, VLLW after never, out of scope after never
 ```
 
 ![Beta and gamma activity of the vessel steel against time after shutdown, at three fluxes](../images/vacuum_vessel_waste.png)
@@ -179,6 +183,6 @@ products come from the steel's 12% nickel itself, not from an impurity, so a
 cleaner specification would not move them: a lower fluence, from more
 shielding in front of the vessel, would.
 
-The boundary between ILW and high level waste is thermal, about 2 kW/m³, and
-not decided by `uk_waste_category`. Compare `decay_heat(units="W/m3")` with it
-for a component near the plasma.
+The boundary between ILW and high level waste is thermal, about 2 kW/m³, so it
+is a comparison with `decay_heat(units="W/m3")` instead, which matters for a
+component nearer the plasma.

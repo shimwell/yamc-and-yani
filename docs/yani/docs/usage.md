@@ -548,23 +548,6 @@ llw = final.clearance_index("UK_LLW")
 llw.gross              # {'beta_gamma': ..., 'alpha': ...}, largest first
 ```
 
-`uk_waste_category()` sorts the inventory into the UK's solid waste
-categories, from the gross alpha and beta and gamma activity per gram: LLW up
-to 4 GBq/t alpha and 12 GBq/t beta and gamma, high volume VLLW up to 4 MBq/t,
-ILW above LLW.
-
-<!-- doctest: skip -->
-```python
-waste = final.uk_waste_category()
-waste["category"]     # "VLLW", "LLW" or "ILW"
-waste["beta_gamma"]   # Bq/g, and "alpha", "tritium_and_c14", "total"
-waste["reason"]       # which threshold decided it
-```
-
-The boundary between ILW and high level waste is thermal, about 2 kW/m³, so
-compare `decay_heat(units="W/m3")` with it yourself. Low volume VLLW is defined
-per consignment, not per material, and is not decided here.
-
 `metal=True` applies the NRC's activated metal rows, `apply_default_limit` and
 `exclude_daughters` switch off the catch-all limit and the secular equilibrium
 credit that some tables define, and `uncovered_fraction` is the number to check
