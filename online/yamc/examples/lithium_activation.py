@@ -39,7 +39,7 @@ print(f"Tritium made: {gas['H3'][1]:.1f} appm, helium-4: {gas['He4'][1]:.1f} app
 
 print("\nAfter                    Activity (Bq)   Largest part")
 labels = ["30 days of irradiation", "1 minute of cooling", "1 day more", "1 year more"]
-for label, material in zip(labels, results.step_materials(material_id)):
+for label, material in zip(labels, results.step_materials(material_id)[1:]):
     by_nuclide = material.activity(by_nuclide=True)
     top = max(by_nuclide, key=by_nuclide.get)
     print(f"{label:24s} {material.activity():12.4e}    {top} {by_nuclide[top] / material.activity():.1%}")

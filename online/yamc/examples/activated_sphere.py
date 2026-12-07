@@ -47,5 +47,5 @@ print(f"Tritium bred in a year: {grams:.2f} g")
 
 print("\nAfter                     Activity (Bq)   Decay heat (W)")
 labels = ["1 year of operation", "1 hour of cooling", "10 years more"]
-for label, material in zip(labels, results.step_materials(material_id)):
+for label, material in zip(labels, results.step_materials(material_id)[1:]):
     print(f"{label:24s} {material.activity():14.4e} {material.decay_heat():14.4e}")

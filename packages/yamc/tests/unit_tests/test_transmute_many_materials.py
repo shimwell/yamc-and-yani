@@ -75,7 +75,7 @@ def test_each_material_matches_its_own_transmute():
         assert together.get_source_rates(material_id) == single.get_source_rates(
             material_id
         )
-    assert together.get_source_rates(2) == [3e13, 0.0]
+    assert together.get_source_rates(2) == [0.0, 3e13, 0.0]
 
 
 def test_a_shared_spectrum_on_one_steel_is_collapsed_once():

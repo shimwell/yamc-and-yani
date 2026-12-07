@@ -31,11 +31,10 @@ schedule = yani.PulseSchedule(
 )
 results = iron.transmute(schedule=schedule)
 
-# One material per step, at the end of it: the pulse, then each cooldown.
+# One material per state, from shutdown on, with its time since shutdown.
+cooling = results.cooling_times(iron.id or 0, units="a") or []
 steps = results.step_materials(iron.id or 0)
-YEAR = 365.25 * 86400.0
-shutdown = results.times[1]
-after = [(t - shutdown) / YEAR for t in results.times[1:]]
+after, steps = zip(*[(t, m) for t, m in zip(cooling, steps) if t is not None])
 
 print("After shutdown     Activity (Bq)   Decay heat (W)   Largest")
 for t, material in zip(after, steps):
