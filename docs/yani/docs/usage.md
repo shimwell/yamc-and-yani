@@ -213,17 +213,20 @@ usable, and the next call that needs the data loads it again.
 Every material has one from construction: the `id` passed to it, or else a
 fresh one that no earlier yani material in the process was given (yamc numbers
 its own materials separately).
-`step_materials()` unpacks the results into `list[Material]`, one per step,
-each holding the inventory at the end of that step and keeping the original's
-`id`. Extensive quantities need the material's `volume` in cm³:
+`step_materials()` unpacks the results into `list[Material]`, one per state:
+the initial composition first, then the inventory at the end of each step, each
+keeping the original's `id`. Every list the results give and every `step`
+argument share that index with `times`, so entry `i` is the state at
+`times[i]`, which step `i` ends in. Extensive quantities need the material's
+`volume` in cm³:
 
 <!-- doctest: skip -->
 ```python
 results = material.transmute(schedule=schedule)
 steps = results.step_materials(material_id=material.id)
 
-for step, mat in enumerate(steps, start=1):
-    print(step, mat.activity(), "Bq", mat.decay_heat(), "W")
+for t, mat in zip(results.times, steps):
+    print(t, mat.activity(), "Bq", mat.decay_heat(), "W")
 
 final = steps[-1]
 final.activity(by_nuclide=True)      # dict[str, float], Bq per nuclide
@@ -368,11 +371,14 @@ for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
 ### Inventory and gas-production diagnostics
 
 Composition getters include the initial state at index zero; `times` is the
-matching cumulative-time array. Unknown material IDs or states return `None`:
+matching cumulative-time array, and `cooling_times()` the time since shutdown,
+the end of the last irradiating step, with `None` before it. Unknown material
+IDs or states return `None`:
 
 ```python
 print(results.material_ids, results.num_steps, results.times)
 co60 = results.get_nuclide_evolution(material_id=material.id, nuclide="Co60")
+cooling = results.cooling_times(material_id=material.id, units="a")
 state = results.get_material(material_id=material.id, step=1)
 if state is not None:
   print(state.get_nuclide_names())
@@ -589,8 +595,8 @@ saved, and the solves then run in parallel. `data_uncertainty`,
 `Material.transmute()` applies them to one, and the same seed perturbs a given
 evaluation the same way in every material.
 
-`get_source_rates()` gives the rate each step drove a material at, zero for a
-cooldown. On a spectrum solve that is the material's own flux magnitude in
+`get_source_rates()` gives the rate each step drove a material at, indexed as
+`times`, so entry 0, the initial composition, is zero, as is a cooldown. On a spectrum solve that is the material's own flux magnitude in
 n/cm²/s; on a yamc transport run it is the source strength in n/s.
 
 ### Saving results
@@ -803,7 +809,7 @@ the example above:
 
 <!-- doctest: skip -->
 ```python
-routes = results.get_production_routes(material_id=mid, product="Ta183", step=0)
+routes = results.get_production_routes(material_id=mid, product="Ta183", step=1)
 for route in routes or []:          # None if the material or the step is unknown
     print(f"{route['route']:<32} {route['share']:.1%}")
 
@@ -836,7 +842,7 @@ The flux-weighted isomeric branching comes from the same place:
 
 <!-- doctest: skip -->
 ```python
-branching = results.get_isomeric_branching(material_id=mid, step=0) or []
+branching = results.get_isomeric_branching(material_id=mid, step=1) or []
 branching[0]
 # {'parent': 'W186', 'reaction': '(n,2n)', 'production': 9.35e-14,
 #  'split': [('W185_m1', 0.535), ('W185', 0.465)]}
@@ -870,7 +876,7 @@ parent's removal rate rests on anything the evaluation does not give:
 
 <!-- doctest: skip -->
 ```python
-report = results.get_branching_report(material_id=mid, step=0)
+report = results.get_branching_report(material_id=mid, step=1)
 if report is not None:
     channel = report["channels"][0]
     channel["parent"], channel["reaction"], channel["representation"]
@@ -914,7 +920,7 @@ the spectrum that drove it:
 <!-- doctest: skip -->
 ```python
 capture = results.get_reaction_rate_spectrum(
-    material_id=mid, nuclide="W186", kind="(n,gamma)", step=0
+    material_id=mid, nuclide="W186", kind="(n,gamma)", step=1
 ) or {}
 
 edges = capture["boundaries"]     # group boundaries in eV, one longer than rates
