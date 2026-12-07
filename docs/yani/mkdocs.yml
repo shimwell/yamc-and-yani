@@ -136,6 +136,7 @@ nav:
     - How long until a DEMO vacuum vessel is low level waste?: examples/vacuum_vessel_waste.md
     - How much helium does a Eurofer first wall make?: examples/first_wall_gas_production.md
     - How long until a Eurofer first wall reaches its dpa limit?: examples/first_wall_dpa.md
+    - How well is a magnet's decay heat known?: examples/magnet_decay_heat_uncertainty.md
     - How much does self-shielding change a tungsten divertor's activation?: examples/divertor_self_shielding.md
     - Does pulsed operation change the decay heat?: examples/pulsed_irradiation.md
     - Which structural alloy activates least?: examples/low_activation_materials.md
