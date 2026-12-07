@@ -2496,6 +2496,7 @@ impl Model {
                 probe_seconds: 0.0,
                 gradient: None,
                 widths: chosen.mesh.width(),
+                probe_guided: false,
             });
             return Ok((windows, report));
         }
@@ -2569,8 +2570,16 @@ impl Model {
         // With tallies, the probe's windows stand in for the flux passes on
         // the chosen mesh, and its importance pass refines under them: first
         // for a floor of the probe's time, then until the credited tallies
-        // reach their target, within a cap of the probe's time.
-        let plan = if guided {
+        // reach their target, within a cap of the probe's time. Only when the
+        // probe's own flux passes reached their relative error, though:
+        // windows from passes a budget cut short leave the importance pass
+        // too little to start from (4,000-history generations of a rod
+        // resolved an importance in 2% to 30% of the window bins under them,
+        // against 80% under the chosen mesh's own flux passes).
+        let converged = |p: &DeGVRPass| p.stop_reason == StopReason::ConvergenceTargets;
+        let probe_guided =
+            guided && converged(&probe_report.fiducial) && converged(&probe_report.asymptotic);
+        let plan = if probe_guided {
             ImportancePlan {
                 guide: Some(probe_windows.as_slice()),
                 guide_only: true,
@@ -2584,7 +2593,7 @@ impl Model {
         };
         let (windows, mut report, _) =
             self.generate_weight_windows_crediting(&chosen, &rest, relative_error, &plan)?;
-        if guided {
+        if probe_guided {
             // The flux passes these windows rest on are the probe's.
             report.fiducial = probe_report.fiducial;
             report.asymptotic = probe_report.asymptotic;
@@ -2594,6 +2603,7 @@ impl Model {
             probe_seconds,
             gradient,
             widths: chosen.mesh.width(),
+            probe_guided,
         });
         Ok((windows, report))
     }
@@ -6866,11 +6876,12 @@ pub struct DeGVRReport {
     /// The estimated optical depth an automatic N came from; `None` when N
     /// was given.
     pub optical_depth: Option<f64>,
-    /// The analog pass at density / N. On an adapted mesh for a model with
-    /// tallies, which runs no flux passes of its own, the probe's.
+    /// The analog pass at density / N. On an adapted mesh guided by its
+    /// probe (see [`WindowMeshAdaptation::probe_guided`]), which runs no flux
+    /// passes of its own, the probe's.
     pub fiducial: DeGVRPass,
     /// The pass at density / (N/2) under the fiducial windows. On an
-    /// adapted mesh for a model with tallies, the probe's.
+    /// adapted mesh guided by its probe, the probe's.
     pub asymptotic: DeGVRPass,
     /// With an automatic grouping, the fine group edges each particle's flux
     /// was scored in by both passes, in `particles` order; the windows carry
@@ -6961,6 +6972,12 @@ pub struct WindowMeshAdaptation {
     pub gradient: Option<[f64; 3]>,
     /// The chosen mesh's voxel widths along x, y and z, cm.
     pub widths: [f64; 3],
+    /// Whether the probe's windows stood in for the chosen mesh's flux
+    /// passes, with its importance pass refining under them: a model with
+    /// tallies whose probe's flux passes reached their relative error.
+    /// Otherwise the chosen mesh ran its own flux passes.
+    #[serde(default)]
+    pub probe_guided: bool,
 }
 
 /// How local windows were generated; see `Model::generate_weight_windows`.

@@ -172,16 +172,21 @@ Its flux passes stop at a relative error of 0.2 (or at a looser
 ``relative_error``): they only need windows good enough to carry particles to
 the tallies. Its importance pass explores under them for 8% of its time, then
 refines under windows from what it found until the credited tallies reach a
-relative error of 0.1. The chosen mesh then runs no flux passes: the probe's
-windows, read at each voxel's centre, stand in for them, both as the windows
-the importance pass runs under and as the windows kept where it resolves no
-importance. Its importance pass first runs as long as the probe took, whatever
-the tallies' error, then, under windows rebuilt from what it found, until the
-credited tallies reach 3%, within four times the probe's time and the
-``max_runtime`` left. ``generation["fiducial"]`` and ``["asymptotic"]`` are
-then the probe's passes. A model without tallies, whose importance pass
-credits the flux in the window mesh, still runs the flux passes on the
-chosen mesh.
+relative error of 0.1. If its flux passes reached their relative error, the
+chosen mesh then runs no flux passes: the probe's windows, read at each
+voxel's centre, stand in for them, both as the windows the importance pass
+runs under and as the windows kept where it resolves no importance. Its
+importance pass first runs as long as the probe took, whatever the tallies'
+error, then, under windows rebuilt from what it found, until the credited
+tallies reach 3%, within four times the probe's time and the ``max_runtime``
+left. ``generation["mesh"]["probe_guided"]`` says so, and
+``generation["fiducial"]`` and ``["asymptotic"]`` are then the probe's passes.
+A probe whose flux passes a budget cut short, a ``total_particles`` of a few
+thousand say, leaves too little for the importance pass to start from (in
+4,000-history generations of a rod it resolved an importance in 2% to 30% of
+the window bins under the probe's windows, against 80% under the chosen
+mesh's own), so the chosen mesh then runs its own flux passes, as does a model
+without tallies, whose importance pass credits the flux in the window mesh.
 
 Against the mean-free-path cubes the generation chose before (below), over
 two generations of each on the
