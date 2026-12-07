@@ -1,4 +1,5 @@
 import inspect
+import math
 from pathlib import Path
 
 import yamc
@@ -372,6 +373,47 @@ def test_clearance_indices_can_be_restricted_to_named_sets():
 def test_clearance_index_names_the_available_sets_for_an_unknown_one():
     with pytest.raises(KeyError, match="Available"):
         Material.from_atom_densities(_ACTIVATED_IRON).clearance_index("NOT_A_SET")
+
+
+def _co60_decay_constant(mat):
+    """Co60's decay constant in the configured chain, read back from activity()."""
+    bq_per_cm3 = mat.activity(units="Bq/cm3", by_nuclide=True)["Co60"]
+    return bq_per_cm3 / (mat.get_atoms_per_barn_cm()["Co60"] * 1e24)
+
+
+def test_time_below_is_the_exponential_decay_time():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    start = mat.activity(units="Bq/g")
+    expected = math.log(1000.0) / _co60_decay_constant(mat)
+    assert mat.time_below(start / 1000.0, "Bq/g") == pytest.approx(expected, rel=1e-5)
+    assert mat.time_below(start / 1000.0, "Bq/g", time_units="a") == pytest.approx(
+        expected / (365.25 * 86400), rel=1e-5
+    )
+
+
+def test_time_below_a_limit_already_met_is_zero():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    assert mat.time_below(mat.activity(units="Bq/g") * 2, "Bq/g") == 0.0
+
+
+def test_time_below_reads_the_quantity_off_the_units():
+    """A dose rate in Sv/h is effective dose, and the decay is the same."""
+    mat = Material.from_atom_densities(_COBALT_IN_IRON)
+    start = mat.contact_dose(dose_quantity="effective", units="uSv/h")
+    expected = math.log(10.0) / _co60_decay_constant(mat)
+    assert mat.time_below(start / 10.0, "uSv/h") == pytest.approx(expected, rel=1e-5)
+
+
+def test_time_to_clear_is_when_the_index_decays_to_one():
+    mat = Material.from_atom_densities(_ACTIVATED_IRON)
+    index = mat.clearance_index("UK_EPR16_out_of_scope").index
+    expected = math.log(index) / _co60_decay_constant(mat)
+    assert mat.time_to_clear("UK_EPR16_out_of_scope") == pytest.approx(expected, rel=1e-5)
+
+
+def test_time_to_clear_names_the_available_sets_for_an_unknown_one():
+    with pytest.raises(KeyError, match="Available"):
+        Material.from_atom_densities(_ACTIVATED_IRON).time_to_clear("NOT_A_SET")
 
 
 def test_clearance_result_serialises():

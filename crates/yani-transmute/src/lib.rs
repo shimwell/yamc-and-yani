@@ -13,6 +13,7 @@
 //! [`CollectiveOps`].
 
 pub mod branching_rule;
+pub mod cooling_time;
 pub mod coupled_uncertainty;
 pub mod covariance_fold;
 pub mod covariance_provenance;
@@ -33,6 +34,7 @@ pub mod multigroup;
 pub mod n1s_uncertainty;
 pub mod nearest_correlation;
 pub mod processing;
+pub mod quantity;
 mod replica_inventories;
 pub mod resonance_rates;
 pub mod resonance_sampling;

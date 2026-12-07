@@ -531,6 +531,30 @@ The rest of a `ClearanceResult` says how the index was reached:
   `to_json()` returns the JSON as bytes, so `json.loads(result.to_json())`
   gives it as plain Python.
 
+### How long until a limit is met
+
+`time_below()` and `time_to_clear()` answer "how long must this cool?" from
+one material, usually the one at shutdown. They decay its inventory exactly on
+the transmutation chain, to whatever time it takes, so the answer does not
+depend on the steps of a cooling schedule and is never cut off at the last of
+them. The unit picks the quantity, as for `largest_contributors`: Bq for
+activity, W for decay heat, Sv/h for effective contact dose and Gy/h for
+absorbed dose in air.
+
+<!-- doctest: skip -->
+```python
+shutdown = material   # the material at shutdown, the irradiated step of step_materials()
+shutdown.time_below(10, "uSv/h", time_units="a")          # hands-on contact dose
+shutdown.time_below(12e3, "Bq/g", time_units="a")         # a specific activity
+shutdown.time_to_clear("UK_EPR16_out_of_scope", time_units="a")
+```
+
+The time is the one after which the limit holds for good, which is later than
+the first crossing when a daughter grows back in over the limit. It is zero
+when the limit holds from the start. Every radionuclide decays away in the end,
+so a positive limit is always met, if only after a very long time: a number in
+the hundreds of thousands of years is the answer, not a failure.
+
 ### Several materials at once
 
 `yani.transmute()` is the plural of `Material.transmute()`, for the cells of a
