@@ -26,6 +26,7 @@ pub const SUBSHELLS: &[&str] = &[
 
 /// Cached microscopic cross sections for a single element at a given energy.
 /// Used during transport to avoid repeated interpolation.
+#[derive(Debug, Clone, Copy)]
 pub struct ElementMicroXS {
     pub total: f64,
     pub coherent: f64,

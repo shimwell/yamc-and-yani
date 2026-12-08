@@ -8593,13 +8593,15 @@ mod tests {
             particle.weight = 1.0;
             particle.alive = true;
 
-            let macro_xs = mat.calculate_photon_xs(particle.energy);
+            let mut photon_xs = yamc_materials::PhotonXsCache::default();
+            let macro_xs = mat.cached_photon_xs(particle.energy, &mut photon_xs);
             let mut bank = ParticleBank::new();
 
             let crate::transport::PhotonCollision { mt, .. } = handle_photon_collision(
                 &mut particle,
                 &mat,
                 &macro_xs,
+                &photon_xs,
                 &mut bank,
                 1000.0,
                 &mut rng,

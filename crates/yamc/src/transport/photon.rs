@@ -54,16 +54,18 @@ pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
     macro_xs: &MacroPhotonXS,
+    photon_xs: &PhotonXsCache,
     particle_bank: &mut ParticleBank,
     photon_cutoff: f64,
     rng: &mut R,
 ) -> PhotonCollision {
     // Sample which element the photon interacts with, then collide with it.
-    let (_, element) = material.sample_element(macro_xs.total, particle.energy, rng);
+    let (element, micro_xs) = material.sample_element(macro_xs.total, photon_xs, rng);
     let collision = collide_with_element(
         particle,
         material,
-        &element,
+        element,
+        micro_xs,
         photon_cutoff,
         particle_bank,
         rng,
@@ -75,17 +77,18 @@ pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
 }
 
 /// The collision of `particle` with `element` of `material`: sample the
-/// reaction from the element's micro XS and run it.
+/// reaction from the element's micro XS at the particle's energy
+/// (`micro_xs`) and run it.
 fn collide_with_element<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
     element: &PhotonInteraction,
+    micro_xs: &ElementMicroXS,
     photon_cutoff: f64,
     particle_bank: &mut ParticleBank,
     rng: &mut R,
 ) -> PhotonCollision {
     let alpha = particle.energy / MASS_ELECTRON_EV;
-    let micro_xs = element.calculate_xs(particle.energy);
 
     // Sample the reaction channel via cumulative comparison against the
     // total micro XS, then dispatch to the per-channel handler. Each
@@ -119,7 +122,7 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
             particle,
             material,
             element,
-            &micro_xs,
+            micro_xs,
             photon_cutoff,
             particle_bank,
             rng,

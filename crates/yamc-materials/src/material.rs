@@ -51,6 +51,7 @@ pub use id::IdAllocator;
 mod loading;
 mod macro_xs;
 mod photon;
+pub use photon::PhotonXsCache;
 pub mod thermal;
 
 /// Fast O(1) energy grid lookup using logarithmic binning.
@@ -558,7 +559,7 @@ fn perturbed_macro_total(
 }
 
 /// Macroscopic photon cross sections computed per-collision.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct MacroPhotonXS {
     pub total: f64,
     pub coherent: f64,
