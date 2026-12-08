@@ -1287,7 +1287,13 @@ impl PyTransportResults {
     /// - ``split_events``, ``split_copies`` and
     ///   ``max_split_copies_per_history``. ``splits_capped_at_max_split``:
     ///   splits that needed more than ``max_split`` copies, which leave the
-    ///   copies above their window.
+    ///   copies above their window. ``split_copies_into_void``: split copies
+    ///   that reached a void before their first collision, under surface
+    ///   tracking. Copies of a split start at one point heading one way and
+    ///   part only at their own collisions, so these cross the void together,
+    ///   scoring alike there: the tracking of separate particles for the
+    ///   variance of one. Estimated from the split particle's own next
+    ///   flight.
     /// - ``split_budget``, ``histories_at_split_budget`` and
     ///   ``splits_cut_short``: the per-history budget of split copies, the
     ///   histories that reached it and the copies it refused. Tallies stay
@@ -1869,6 +1875,7 @@ pub(crate) fn weight_window_counts_dict<'py>(
         c.max_split_copies_per_history,
     )?;
     d.set_item("splits_capped_at_max_split", c.splits_capped_at_max_split)?;
+    d.set_item("split_copies_into_void", c.split_copies_into_void)?;
     d.set_item("split_budget", c.split_budget)?;
     d.set_item("histories_at_split_budget", c.histories_at_split_budget)?;
     d.set_item("splits_cut_short", c.splits_cut_short)?;

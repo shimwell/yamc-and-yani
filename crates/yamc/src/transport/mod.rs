@@ -552,6 +552,11 @@ pub(crate) fn transport_particle<T: Tracker>(
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
+    // The history's split copies as of this walk's last collision: copies
+    // split off since then are still where their parent is, heading its way,
+    // and if it reaches a void before colliding, so do they (see
+    // `WeightWindowCounts::split_copies_into_void`).
+    let mut parted = particle_bank.ww_splits();
     while particle.alive {
         let cell_index = match find_or_lose_cell(
             particle,
@@ -699,6 +704,10 @@ pub(crate) fn transport_particle<T: Tracker>(
         // would act, when they do; in a void only to roulette (see
         // `WindowChecks`).
         let in_void = cell_material.is_none();
+        if in_void && particle_bank.ww_splits() > parted {
+            particle_bank.record_split_copies_into_void(particle_bank.ww_splits() - parted);
+            parted = particle_bank.ww_splits();
+        }
         if !in_void {
             check_after_surface_crossing(ctx, particle, cell, rng, particle_bank, tracker);
             // Rouletted away there, it ends here: flown on, it would collide
@@ -889,6 +898,8 @@ pub(crate) fn transport_particle<T: Tracker>(
                 importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
                 let material = cell_material.unwrap().as_ref();
+                // Copies split off before this collision part from it here.
+                parted = particle_bank.ww_splits();
 
                 // Score collision-estimator tallies at the collision site,
                 // before any reaction sampling changes the particle state.

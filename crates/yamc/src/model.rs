@@ -7053,6 +7053,7 @@ fn sum_weight_window_counts(
         c.weight_floor_roulettes,
         c.weight_floor_kills,
         c.crossing_checks,
+        c.split_copies_into_void,
     ];
     let k = local.len();
     let mut out = local;
@@ -7076,6 +7077,7 @@ fn sum_weight_window_counts(
                 weight_floor_roulettes: rank[13],
                 weight_floor_kills: rank[14],
                 crossing_checks: rank[15],
+                split_copies_into_void: rank[16],
                 split_budget: 0,
             });
         }
@@ -7097,6 +7099,7 @@ fn sum_weight_window_counts(
             t.weight_floor_roulettes,
             t.weight_floor_kills,
             t.crossing_checks,
+            t.split_copies_into_void,
         ];
     }
     mpi_ctx.broadcast_u64(&mut out, 0);
@@ -7117,6 +7120,7 @@ fn sum_weight_window_counts(
         weight_floor_roulettes: out[13],
         weight_floor_kills: out[14],
         crossing_checks: out[15],
+        split_copies_into_void: out[16],
         split_budget: counts.split_budget,
     }
 }

@@ -1961,11 +1961,11 @@ def test_a_particle_rouletted_as_it_enters_material_ends_its_step():
     assert s["weight_floor_roulettes"] == 0
 
 
-def _rod_with_a_void_gap(far_tally=False, **ww):
+def _rod_with_a_void_gap(far_tally=False, fill_gap=False, **ww):
     """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
     per 5 cm voxel along it: a neutron crossing the gap has no collision there
     to check its window. ``far_tally`` adds a flux tally ``"far"`` on the rod
-    beyond the gap."""
+    beyond the gap; ``fill_gap`` fills the gap with the rod's aluminium."""
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
     )
@@ -1977,7 +1977,11 @@ def _rod_with_a_void_gap(far_tally=False, **ww):
     z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
     cells = [
         yamc.Cell(region=cyl.below & z0.above & planes[0].below, material=mat, name="near"),
-        yamc.Cell(region=cyl.below & planes[0].above & planes[1].below, name="gap"),
+        yamc.Cell(
+            region=cyl.below & planes[0].above & planes[1].below,
+            material=mat if fill_gap else None,
+            name="gap",
+        ),
         yamc.Cell(region=cyl.below & planes[1].above & z1.below, material=mat, name="far"),
     ]
     src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
@@ -2055,6 +2059,56 @@ def test_crossing_checks_across_a_void_split_beyond_it_and_stay_unbiased():
         b, be = runs[name]["flux"].mean, runs[name]["flux"].standard_deviation
         for i in range(6, 8):
             assert abs(a[i] - b[i]) < 4.0 * math.hypot(ae[i], be[i]), (name, i, a[i], b[i])
+
+
+@requires_data
+def test_split_copies_that_cross_a_void_together_are_counted():
+    """The copies of a split part only where each collides. Split at a
+    collision near the gap and heading into it, they cross the gap together,
+    and the run counts them (from where their parent flies next). With the gap
+    filled there is no void for them to reach, and the count is zero."""
+    gap, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision"])
+    s = gap.simulate_transport(total_particles=4000, seed=3).weight_window_stats
+    assert 0 < s["split_copies_into_void"] < s["split_copies"]
+    solid, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision"], fill_gap=True)
+    s = solid.simulate_transport(total_particles=2000, seed=3).weight_window_stats
+    assert s["split_copies"] > 0
+    assert s["split_copies_into_void"] == 0
+
+
+@requires_data
+def test_copies_split_in_a_thin_foil_before_a_void_are_reported():
+    """Copies split at a collision in an aluminium foil far thinner than a
+    mean free path mostly leave it, together, into the void beyond: the run
+    counts them and diagnose() says so."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
+    )
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=20.0, boundary="vacuum")
+    z = [yamc.Plane(axis="z", offset=v) for v in (10.0, 10.5)]
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(region=cyl.below & z0.above & z[0].below),
+        yamc.Cell(region=cyl.below & z[0].above & z[1].below, material=mat),
+        yamc.Cell(region=cyl.below & z[1].above & z1.below),
+    ]
+    model = yamc.Model(
+        geometry=yamc.Geometry(cells),
+        source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
+        tallies=[yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")],
+        variance_reduction=[
+            yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.05] * 8, ratio=5.0, checks=["collision"])
+        ],
+    )
+    result = model.simulate_transport(total_particles=20000, seed=3)
+    s = result.weight_window_stats
+    assert s["split_copies_into_void"] > 0.5 * s["split_copies"] > 0
+    found = {f["code"]: f for f in result.diagnose()}
+    assert found["split_copies_cross_voids"]["severity"] == "info"
+    assert found["split_copies_cross_voids"]["values"]["share"] > 0.5
 
 
 @requires_data
