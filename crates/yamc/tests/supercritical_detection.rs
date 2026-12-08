@@ -114,6 +114,7 @@ fn windows(r: f64, lower: f64) -> VarianceReduction {
         checks: None,
         crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
         interpolated: false,
+        direction_lobes: None,
     }))
 }
 

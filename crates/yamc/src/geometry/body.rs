@@ -1027,7 +1027,10 @@ pub(crate) fn expand_bodies(
                         member.name.clone(),
                         member.material_idx,
                     );
-                    proxy.volume = member.volume;
+                    // Clipping cuts the member's region by the host's, so
+                    // its own volume would overstate the cell and the
+                    // materials summed from it; leave it to calculate_volume.
+                    proxy.volume = member.volume.filter(|_| !allow_clipping);
                     proxy.body_role = Some(BodyRole::Member {
                         body: body_index,
                         local: local as u32,
