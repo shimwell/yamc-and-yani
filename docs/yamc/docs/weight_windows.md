@@ -943,31 +943,37 @@ fires, its suggestion says whether the worst bin has a lobe: with one, a
 longer generation sharpens it; without, the bin had too few scores.
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md)
-(default windows, three seeds of 30 s on 16 threads, figures of merit per
-CPU second), lobes lost nowhere beyond the noise:
+(default windows, three runs of 30 s on 16 threads, figures of merit per CPU
+second, pooled), the same windows with their lobes and without
+(``direction_lobes = None``), so the two columns differ only in what the
+lobes do in transport:
 
 | Case | Analog | Without lobes | With lobes |
 |---|---|---|---|
-| Coupled offset duct, photon detector | 0.16 | 0.31 to 0.35 | 0.36 to 2.0 |
-| Coupled offset duct, neutron detector | 0.11 | 0.47 | 2.0 to 2.9 |
-| Neutron offset duct | 0.87 | 5.0 to 5.3 | 4.9 to 6.4 |
-| Photon offset duct | 0.42 | 4.0 to 4.2 | 5.7 to 7.6 |
-| Photon dogleg | 0.56 | 37 | 51 |
-| Neutron dogleg | 1.06 | 37 | 38 |
-| Steel and water, coupled | 0.12 | 20 | 32 |
-| Solid shield (neutrons, 10 cm voxels) | 0.14 | 166 | 199 |
+| Photon dogleg | 0.56 | 32 | 43 |
+| Steel and water, coupled | 0.12 | 24 | 29 |
+| Coupled offset duct, neutron detector | 0.11 | 1.7 | 2.0 |
+| Photon slab (concrete) | 0.026 | 45 | 50 |
+| Photons in tungsten | 0.14 | 79 | 87 |
+| Photon offset duct | 0.43 | 6.6 | 6.9 |
+| Water | 0.91 | 339 | 356 |
+| Solid shield (neutrons, 10 cm voxels) | 0.15 | 159 | 166 |
+| Neutron dogleg | 1.1 | 42 | 42 |
+| Straight duct | 47 | 86 | 83 |
+| Neutron offset duct | 0.91 | 6.0 | 5.4 |
+| Coupled offset duct, photon detector | 0.15 | 1.2 | 0.78 |
 
-Without lobes is one generation per case, run twice for the offset ducts;
-with lobes on the offset ducts is three generations, one per figure in the
-range. The means agree with analog: on the coupled duct's photon detector
-1.609e-4 ± 1.9% against 1.606e-4 ± 5.7%.
+Lobes pay where photons born in the shield head every way and only some of
+them are worth keeping, and are within the noise on the neutron cases. The
+means agree with analog within its error.
 
 The coupled duct's photons are made by neutrons all along the duct and its
-walls. Sent into the lobe at birth, the photons heading down the duct are
-many and light. Its photon detector is still the hardest case: in two of the
-three generations a few heavy histories carried the tally, from bins too few
-scores credited to get a lobe (``scores_from_roulette_survivors`` names
-them).
+walls. Its photon detector is still the hardest case, and lobes do not fix it:
+its runs are heavy-tailed (the variance of the variance reaches 0.58), and
+``scores_from_roulette_survivors`` finds most of the second moment coming from
+roulette survivors in a few bins. The three runs above spread from 0.65 to
+1.2 with lobes and 0.94 to 1.5 without; on another generation the two gave
+1.20 and 1.22.
 
 Toward a lobe only the lower bound drops. Lowering both, as the first
 version did, split the particles heading into the lobe, and the copies of a
@@ -993,7 +999,7 @@ Where copies part soon after a split the extra splitting paid: in the
 shields, at their next collision, and on the photon ducts, at the next wall
 as they head for the bend or along the duct. Lowering the upper bound at most
 twofold kept most of that, but still lost a sixth on the straight duct, the
-case where the windows' lead over OpenMC's is narrowest (see
+case where the windows gain least (see
 [the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
 turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
 
