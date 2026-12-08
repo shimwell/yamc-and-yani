@@ -69,10 +69,7 @@ branching ratios and decay energies drawn from their evaluated
 uncertainties, and stops when every standard deviation is known to 5%:
 
 ```python
-cooling = [
-    yani.Cooldown(duration)
-    for duration in [(1, "min"), (59, "min"), (23, "h"), (29, "d"), (335.25, "d"), (9, "a")]
-]
+cooling = yani.cooldown_to([(1, "min"), (1, "h"), (1, "d"), (30, "d"), (1, "a"), (10, "a")])
 labels = ["1 minute", "1 hour", "1 day", "1 month", "1 year", "10 years"]
 schedule = yani.PulseSchedule(
     steps=[yani.Pulse(rate=5e9, duration=(1, "a"), source=magnet_spectrum)] + cooling

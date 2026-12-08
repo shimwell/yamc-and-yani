@@ -58,13 +58,10 @@ def eurofer(name: str) -> yani.Material:
 
 flux, burn, dwell = 5e14, (2, "h"), (10, "min")
 pulses = 332                                  # 30 days of 2 h 10 min cycles
-pulse, pause = yani.Pulse(rate=flux, duration=burn, source=first_wall), yani.Cooldown(dwell)
-steps: list[yani.Pulse | yani.Cooldown] = [pulse, pause] * pulses
-steps.pop()                                   # shut down after the last burn
-
-span = pulses * pulse.duration + (pulses - 1) * pause.duration
-fluence = pulses * pulse.duration * flux
-average = yani.Pulse(rate=fluence / span, duration=span, source=first_wall)
+pulse = yani.Pulse(rate=flux, duration=burn, source=first_wall)
+steps = yani.pulse_train(pulse, dwell, pulses)  # ends on the last burn
+train = yani.PulseSchedule(steps)
+average = yani.Pulse(rate=train.fluence / train.duration, duration=train.duration, source=first_wall)
 
 cooling = yani.cooldown_steps((1, "s"), (1, "a"), 50)
 pulsed, continuous = eurofer("pulsed"), eurofer("continuous")

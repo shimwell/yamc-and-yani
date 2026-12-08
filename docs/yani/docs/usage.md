@@ -57,6 +57,19 @@ default: decay is exponential, so a linear sweep spends its points on the flat
 tail and misses the early fall. `spacing="linear"` is the other one, and
 anything else raises.
 
+For a curve read at chosen times rather than a sweep, `cooldown_to()` takes the
+times after shutdown each step ends at, and a pulsed machine's operation is
+`pulse_train()`: burns with a dwell between each, ending on a burn. A
+`PulseSchedule` gives its `duration` and `fluence`, so the steady pulse with the
+same fluence is one line:
+
+<!-- doctest: skip -->
+```python
+train = yani.PulseSchedule(yani.pulse_train(burn, (10, "min"), 332))
+average = yani.Pulse(rate=train.fluence / train.duration, duration=train.duration, source=spectrum)
+cooling = yani.cooldown_to([(1, "min"), (1, "h"), (1, "d"), (30, "d"), (1, "a"), (10, "a")])
+```
+
 !!! note "What `rate` means depends on the entry point"
     For standalone `Material.transmute()`, `rate` is the **total flux magnitude**
     in n/cm²/s: the spectrum supplies the shape and `rate` supplies the size. For

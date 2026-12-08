@@ -107,6 +107,8 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     m.add_class::<distribution::PyCooldown>()?;
     m.add_class::<distribution::PyPulseSchedule>()?;
     m.add_function(wrap_pyfunction!(distribution::cooldown_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(distribution::cooldown_to, m)?)?;
+    m.add_function(wrap_pyfunction!(distribution::pulse_train, m)?)?;
     m.add_function(wrap_pyfunction!(contributors::largest_contributors, m)?)?;
     // What `PulseSchedule.time_correct_tally` returns, which needs a yamc tally.
     if transport {
