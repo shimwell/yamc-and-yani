@@ -15,7 +15,8 @@ import sys
 
 import numpy as np
 
-BANDS_EV = [(1.0e4, 1.0e5), (1.0e5, 1.0e6), (1.0e6, 2.0e7)]
+# Spectrum bands as fractions k/T of the electron's kinetic energy.
+BANDS = [(0.0, 0.1), (0.1, 0.5), (0.5, 1.01)]
 
 
 def pct(a, b):
@@ -75,14 +76,15 @@ def main():
         print(f"| {element} | " + " | ".join(cells) + " |")
 
     print("\n## Spectrum by band, against Geant4 primary\n")
-    labels = ["10-100 keV", "0.1-1 MeV", "> 1 MeV"]
+    labels = ["k < T/10", "T/10 < k < T/2", "k > T/2"]
     print("| Target | T (MeV) | " + " | ".join(labels) + " |")
     print("|---|---|" + "---|" * len(labels))
     for c in yamc["cases"]:
         p = ref[(c["element"], c["energy_mev"])]["primary"]
+        t = c["energy_mev"] * 1.0e6
         cells = [
-            band_ratio(edges, c["spectrum"], p["spectrum"], lo, hi)
-            for lo, hi in BANDS_EV
+            band_ratio(edges, c["spectrum"], p["spectrum"], lo * t, hi * t)
+            for lo, hi in BANDS
         ]
         print(f"| {c['element']} | {c['energy_mev']:g} | " + " | ".join(cells) + " |")
 

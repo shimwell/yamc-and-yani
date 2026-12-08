@@ -389,7 +389,9 @@ Electrons and positrons are not transported. By default their energy is
 converted to bremsstrahlung photons using thick-target bremsstrahlung (TTB)
 yields from [Seltzer and Berger 1986](#references); the photons start at the
 electron's position and direction and the rest of the energy is deposited
-locally. With `electron_treatment="local"` all of it is deposited locally.
+locally; the [bremsstrahlung benchmark](ttb_benchmark.md) measures the error
+against full electron transport. With `electron_treatment="local"` all of it
+is deposited locally.
 
 Photons below `photon_cutoff_energy` (default 1 keV) are killed.
 
