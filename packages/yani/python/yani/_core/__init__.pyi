@@ -3647,6 +3647,9 @@ class TransmutationResults:
         ``times[i]``, which step ``i`` ends in. Something that belongs to a
         step rather than a state, such as its duration, its source rate or its
         reaction rates, is reported at the state the step ends in.
+        
+        Raises when a batch solved its materials on different timelines;
+        ``get_material_times(material_id)`` gives each one's.
         """
     @property
     def timesteps(self) -> builtins.list[builtins.float]:
@@ -3654,6 +3657,9 @@ class TransmutationResults:
         Duration of each step [s], indexed as ``times``: entry ``i`` is the
         step that ends at ``times[i]``, and entry 0, the initial composition
         that no step led to, is 0.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def collapse_reuse(self) -> typing.Optional[dict]:
@@ -3702,11 +3708,21 @@ class TransmutationResults:
         r"""
         Number of steps; ``times`` and every per-step list hold one more
         entry, for the initial composition.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def material_ids(self) -> builtins.list[builtins.int]:
         r"""
         List of material IDs that were transmuted.
+        """
+    def get_material_times(self, material_id: builtins.int) -> builtins.list[builtins.float]:
+        r"""
+        Cumulative times [s] of ``material_id``'s states, indexed as its
+        per-step lists: ``times`` when every material shares one timeline, and
+        that material's own when a batch solved materials on different ones.
+        Empty if the material is not in the results.
         """
     def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
         r"""
@@ -6645,9 +6661,11 @@ def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | t
             material, or one per material in the same order. Each material's
             schedule carries its own spectra (the pulse sources) and flux
             magnitudes (the pulse rates), which is how each cell of a mesh gets
-            its own flux. They must share one timeline, the same durations and
-            irradiation on the same steps, because the result has one series of
-            times.
+            its own flux. Materials on different timelines (durations, or
+            which steps irradiate) are solved one timeline at a time into the
+            one result, each with its own ``get_material_times(material_id)``; with
+            ``processing``, which solves its materials together, they must
+            share one.
         data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
             applied to every material as ``Material.transmute`` applies it to
             one. The same seed perturbs a given evaluation the same way in every

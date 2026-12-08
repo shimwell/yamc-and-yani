@@ -244,9 +244,13 @@ pub struct TransmuteCase<'a> {
 /// including the reports. [`TransmutationResults::collapse_reuse`] says how
 /// many were shared. The per-material step solves then run in parallel.
 ///
-/// Errors if two materials share an id, since the result could not tell them
-/// apart, or if the timelines differ. A single material with no id answers to
-/// 0, as [`transmute_material`] always has.
+/// Materials on different timelines (step durations, or which steps
+/// irradiate) are solved one timeline at a time and joined in one result,
+/// each keeping its own times ([`TransmutationResults::times_of`]); with
+/// `processing`, which solves its materials together, the timelines must be
+/// one. Errors if two materials share an id, since the result could not tell
+/// them apart. A single material with no id answers to 0, as
+/// [`transmute_material`] always has.
 ///
 /// `damage` asks for each material's displacement damage, damage energy per
 /// atom and NRT dpa (see [`crate::damage`]), in
@@ -297,6 +301,53 @@ pub fn transmute_materials(
                 .into());
             }
         }
+    }
+
+    // Materials on different timelines that nothing links are independent
+    // solves: each timeline's materials are solved together, as one batch,
+    // and the results joined, each material keeping its own times. The
+    // common case, one timeline, goes straight on below unchanged; cross
+    // sections a timeline loads stay on its materials, so the next timeline
+    // finds them in the cache rather than decoding them again.
+    if processing.is_none()
+        && cases
+            .iter()
+            .skip(1)
+            .any(|case| !same_timeline(&cases[0].steps, &case.steps))
+    {
+        let mut groups: Vec<Vec<(usize, TransmuteCase<'_>)>> = Vec::new();
+        for (c, case) in cases.into_iter().enumerate() {
+            match groups
+                .iter_mut()
+                .find(|g| same_timeline(&g[0].1.steps, &case.steps))
+            {
+                Some(group) => group.push((c, case)),
+                None => groups.push(vec![(c, case)]),
+            }
+        }
+        let mut joined: Option<TransmutationResults> = None;
+        for members in groups {
+            let alone = (members.len() == 1).then(|| members[0].0);
+            let group = members.into_iter().map(|(_, case)| case).collect();
+            let results = transmute_materials(
+                group,
+                Arc::clone(&chain),
+                branch,
+                parts,
+                uncertainty,
+                damage,
+                None,
+            )
+            .map_err(|e| match alone {
+                Some(c) => named(c, ids[c], e),
+                None => e,
+            })?;
+            match &mut joined {
+                Some(all) => all.absorb(results),
+                None => joined = Some(results),
+            }
+        }
+        return Ok(joined.expect("at least two timelines"));
     }
 
     for (c, case) in cases.iter().enumerate() {
@@ -929,14 +980,23 @@ fn validate_case(
     Ok(())
 }
 
-/// The result has one series of times, so every material must step through
-/// the same durations and irradiate on the same steps. The rates and spectra
-/// are each material's own.
+/// Whether two schedules step through the same durations and irradiate on the
+/// same steps, so their materials can be solved as one batch.
+fn same_timeline(a: &[TransmuteStep], b: &[TransmuteStep]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.dt == y.dt && x.irradiation.is_some() == y.irradiation.is_some())
+}
+
+/// Materials `processing` solves together step by step must step through the
+/// same durations and irradiate on the same steps. The rates and spectra are
+/// each material's own.
 fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Result<(), String> {
     if first.len() != other.len() {
         return Err(format!(
-            "its schedule has {} steps and the first material's has {}; every material \
-             must share one timeline",
+            "its schedule has {} steps and the first material's has {}; materials \
+             solved with processing must share one timeline",
             other.len(),
             first.len()
         ));
@@ -944,8 +1004,8 @@ fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Resu
     for (i, (a, b)) in first.iter().zip(other).enumerate() {
         if a.dt != b.dt {
             return Err(format!(
-                "step {i} lasts {} s and the first material's lasts {} s; every material \
-                 must share one timeline",
+                "step {i} lasts {} s and the first material's lasts {} s; materials \
+                 solved with processing must share one timeline",
                 b.dt, a.dt
             ));
         }
@@ -958,8 +1018,8 @@ fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Resu
                 }
             };
             return Err(format!(
-                "step {i} is {} and the first material's is {}; every material must \
-                 irradiate on the same steps",
+                "step {i} is {} and the first material's is {}; materials solved with \
+                 processing must irradiate on the same steps",
                 what(b),
                 what(a)
             ));
