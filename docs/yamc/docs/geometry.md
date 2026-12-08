@@ -11,7 +11,7 @@ YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfac
 
 ### Surfaces
 
-All surfaces take an optional ``surface_id`` and ``boundary`` (``"transmission"`` or ``"vacuum"``).
+All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"`` or ``"reflective"``; see [Boundary conditions](#boundary-conditions)).
 
 **Planes** are infinite planar surfaces:
 
@@ -147,6 +147,38 @@ bounds directly. A formula value is not necessarily a signed distance; see the
 ```python
 outer = yamc.Sphere(radius=50.0, boundary="vacuum")
 ```
+
+### Boundary conditions
+
+A surface's ``boundary`` says what happens to a particle that reaches it:
+
+| ``boundary`` | The particle | Used for |
+|---|---|---|
+| ``None`` (default) | crosses into the next cell | every internal surface |
+| ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
+| ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
+
+A mirror lets a symmetric model be cut in half (or in quarters, with two
+mirrors), at a fraction of the cost:
+
+```python
+mirror = yamc.Plane(axis="x", offset=0.0, boundary="reflective")
+world = yamc.Sphere(radius=100.0, boundary="vacuum")
+half = yamc.Cell(region=world.below & mirror.above, material=steel)
+```
+
+Only a model whose geometry, materials and source are all symmetric about
+the mirror can be cut this way. Every source particle of the half model
+starts in the half, so per source particle its tallies are twice the whole
+model's in the same cells (four times with two mirrors): divide by 2 (or
+4) to compare with the whole model, or to normalise to the whole source. A surface tally on a mirror scores each
+particle twice, arriving and leaving, so its net current is zero.
+
+Any CSG surface can reflect. Reflection needs surface tracking (the
+default ``tracking_mode``) on the CPU: Woodcock and hybrid tracking and the
+GPU refuse a model with a reflective surface, as does a mesh geometry with
+a ``boundary:reflective`` surface. A particle that reflects 10,000 times
+without a collision (in a void closed by mirrors) is reported as lost.
 
 ### Halfspaces and regions
 
