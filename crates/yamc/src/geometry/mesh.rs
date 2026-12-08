@@ -275,6 +275,21 @@ impl MeshGeometry {
         materials: &HashMap<String, Arc<Material>>,
         mut implicit_complement_material: Option<Arc<Material>>,
     ) -> Result<Self, String> {
+        // Reflection on a faceted surface is not tracked yet: refuse it
+        // rather than transmit through a surface tagged as a mirror.
+        if mesh
+            .topology
+            .physical_data
+            .surface_bcs
+            .values()
+            .any(|&bc| bc == yamt::BoundaryCondition::Reflective)
+        {
+            return Err(
+                "reflective boundaries on mesh geometry are not supported yet: \
+                 tag the surface boundary:vacuum, or use CSG surfaces"
+                    .to_string(),
+            );
+        }
         let num_volumes = mesh.topology.num_volumes;
         let names: Vec<Option<&str>> = (0..num_volumes).map(|v| mesh.material_name(v)).collect();
         check_material_keys(materials, &names)?;

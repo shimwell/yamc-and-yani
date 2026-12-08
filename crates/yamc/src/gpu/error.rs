@@ -14,6 +14,9 @@ pub enum GpuTranslateError {
     /// A CSG cell hosts a body (a CSG universe or mesh body); the kernel
     /// has no body tracking.
     BodiesUnsupported,
+    /// A surface boundary condition the kernel has no arm for: it only
+    /// transmits or kills (vacuum).
+    BoundaryUnsupported { boundary: &'static str },
     /// A surface kind the kernel has no arm for yet: flux, offset and
     /// implicit surfaces run on the CPU only for now.
     SurfaceKindUnsupported { kind: &'static str },
@@ -61,6 +64,11 @@ impl fmt::Display for GpuTranslateError {
                 f,
                 "bodies (Cell(bodies=...)) are not supported by the GPU \
                  kernel -- run with compute='cpu'"
+            ),
+            Self::BoundaryUnsupported { boundary } => write!(
+                f,
+                "{boundary} boundaries are not supported by the GPU kernel yet -- run with \
+                 compute='cpu'"
             ),
             Self::SurfaceKindUnsupported { kind } => write!(
                 f,

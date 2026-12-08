@@ -5,7 +5,7 @@
 //! Points are drawn in the geometry's box and in each cell's own box, so an
 //! overlap involving a small cell is found about as easily as one between
 //! large cells. When the geometry's envelope (the inner side of its vacuum
-//! surfaces) and every cell have an exact volume, their sums are compared
+//! and reflective surfaces) and every cell have an exact volume, their sums are compared
 //! first, and sampling is needed only to say where a mismatch is.
 
 use crate::geo::{BoundingBox, Region};
@@ -74,8 +74,8 @@ pub struct OverlapReport {
     /// estimated volume they share.
     pub overlaps: Vec<((usize, usize), Estimate)>,
     /// Space inside the envelope that no cell holds. `None` when the
-    /// geometry has no envelope to test against (no vacuum surface, or one
-    /// that cells use from both sides).
+    /// geometry has no envelope to test against (no vacuum or reflective
+    /// surface, or one that cells use from both sides).
     pub gap: Option<Estimate>,
     /// Overlaps or gaps smaller than this (cm³) may have gone unseen: the
     /// 95% bound for no hits, `3 / samples` of the geometry's box. Zero
@@ -106,15 +106,23 @@ impl Tally {
     }
 }
 
-/// The inner side of each vacuum surface, as cells use it, or `None` if
-/// there is no vacuum surface or one is used from both sides.
+/// The inner side of each surface that bounds the problem (vacuum or
+/// reflective), as cells use it, or `None` if there is no such surface or
+/// one is used from both sides.
 fn envelope(geometry: &Geometry) -> Option<Vec<(std::sync::Arc<crate::geo::Surface>, bool)>> {
-    if geometry.vacuum_surfaces.is_empty() {
+    let mut bounding: Vec<&std::sync::Arc<crate::geo::Surface>> = Vec::new();
+    for (s, _) in geometry.cells.iter().flat_map(|c| c.cached_surfaces.iter()) {
+        if s.boundary != crate::geo::BoundaryType::Transmission
+            && !bounding.iter().any(|t| std::sync::Arc::ptr_eq(s, t))
+        {
+            bounding.push(s);
+        }
+    }
+    if bounding.is_empty() {
         return None;
     }
-    geometry
-        .vacuum_surfaces
-        .iter()
+    bounding
+        .into_iter()
         .map(|s| {
             let mut senses = geometry
                 .cells

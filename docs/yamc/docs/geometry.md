@@ -11,7 +11,7 @@ YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfac
 
 ### Surfaces
 
-All surfaces take an optional ``surface_id`` and ``boundary`` (``"transmission"`` or ``"vacuum"``).
+All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"``, ``"reflective"``, ``"periodic"`` or ``"stellarator"``; see [Boundary conditions](#boundary-conditions)).
 
 **Planes** are infinite planar surfaces:
 
@@ -147,6 +147,124 @@ bounds directly. A formula value is not necessarily a signed distance; see the
 ```python
 outer = yamc.Sphere(radius=50.0, boundary="vacuum")
 ```
+
+### Boundary conditions
+
+A surface's ``boundary`` says what happens to a particle that reaches it:
+
+| ``boundary`` | The particle | Used for |
+|---|---|---|
+| ``None`` (default) | crosses into the next cell | every internal surface |
+| ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
+| ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
+| ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice, a sector of a machine |
+| ``"stellarator"`` | comes back in through the same plane, turned over | half a field period of a stellarator |
+
+A mirror lets a symmetric model be cut in half (or in quarters, with two
+mirrors), at a fraction of the cost:
+
+```python
+mirror = yamc.Plane(axis="x", offset=0.0, boundary="reflective")
+world = yamc.Sphere(radius=100.0, boundary="vacuum")
+half = yamc.Cell(region=world.below & mirror.above, material=steel)
+```
+
+Only a model whose geometry, materials and source are all symmetric about
+the mirror can be cut this way. Every source particle of the half model
+starts in the half, so per source particle its tallies are twice the whole
+model's in the same cells (four times with two mirrors): divide by 2 (or
+4) to compare with the whole model, or to normalise to the whole source. A surface tally on a mirror scores each
+particle twice, arriving and leaving, so its net current is zero.
+
+Periodic planes come in pairs, which yamc finds itself: two parallel
+periodic planes facing each other across the model are a pair, and a
+particle leaving through one comes back in through the other at the same
+place along it, in the same direction. One cell of a lattice of identical
+cells, with periodic sides, stands for the whole infinite lattice:
+
+```python
+sides = None
+for axis in "xy":
+    slab = (
+        yamc.Plane(axis=axis, offset=-5.0, boundary="periodic").above
+        & yamc.Plane(axis=axis, offset=5.0, boundary="periodic").below
+    )
+    sides = slab if sides is None else sides & slab
+ends = yamc.Plane(axis="z", offset=-20.0, boundary="vacuum").above & yamc.Plane(
+    axis="z", offset=20.0, boundary="vacuum"
+).below
+pin = yamc.Sphere(radius=3.0)
+lattice_cell = [
+    yamc.Cell(region=pin.below, material=steel),
+    yamc.Cell(region=pin.above & sides & ends, material=water),
+]
+```
+
+Where the cell is symmetric about its faces, mirrors would do as well;
+periodic sides are needed where it is not (an off-centre pin, say).
+
+Two periodic planes that meet, with no parallel partner, are a rotational
+pair instead: a particle leaving the sector between them through one comes
+back in through the other, turned about the line where they meet by the
+sector's angle. One sector of a machine that repeats around an axis, such
+as one of a tokamak's 18 toroidal field coil sectors, stands for the whole
+machine:
+
+```python
+import math
+
+sector = math.radians(20.0)  # 360° / 18
+floor = yamc.Plane(axis="y", offset=0.0, boundary="periodic")
+side = yamc.Plane(
+    axis=(math.sin(sector), -math.cos(sector), 0.0), offset=0.0, boundary="periodic"
+)
+wedge = floor.above & side.above  # the 20° between the two planes
+```
+
+Unlike mirrors on the sector's sides, a rotational pair carries a particle
+on into the next sector the way it was going, which is right for paths
+across the sector (along a gap or a port, say) even where the sector is not
+mirror-symmetric. The sector's angle must divide 360°.
+
+Only planes can be periodic. Each periodic plane pairs with the one
+parallel periodic plane facing it, if there is one; the two periodic planes
+left without one pair as a rotation, so there can be at most one rotational
+pair.
+
+A stellarator repeats around its axis every field period (72° for five
+periods), and each field period is the same as itself turned 180° about a
+line across the axis in the midplane: (R, φ, Z) to (R, -φ, -Z). So half a
+field period, between two ``"stellarator"`` planes through the axis, stands
+for the whole machine. A particle leaving through either plane comes back
+in through the same plane, turned 180° about the line in it along the
+midplane, which carries it into the neighbouring half period as it is seen
+from inside this one:
+
+```python
+import math
+
+half_period = math.radians(36.0)  # 360° / (2 × 5 periods)
+floor = yamc.Plane(axis="y", offset=0.0, boundary="stellarator")
+side = yamc.Plane(
+    axis=(math.sin(half_period), -math.cos(half_period), 0.0),
+    offset=0.0,
+    boundary="stellarator",
+)
+half = floor.above & side.above  # the 36° between the two planes
+```
+
+The two planes must meet on the machine's axis at an angle that is half a
+field period (360° over it an even number), with the midplane through the
+origin: the turn is about the line in each plane that crosses the axis at
+right angles at the axis's point nearest the origin. Mirrors on these
+planes would be wrong, as they keep Z where the machine turns it to -Z.
+
+Any CSG surface can reflect; only planes can be periodic or stellarator
+surfaces. All three need surface tracking (the default ``tracking_mode``)
+on the CPU: Woodcock and hybrid tracking and the GPU refuse a model with
+one, as does a mesh geometry with a ``boundary:reflective`` surface. A
+particle that turns back 10,000 times without a collision (in a void closed
+by mirrors or periodic planes, say) is reported as lost.
 
 ### Halfspaces and regions
 
@@ -301,11 +419,12 @@ and ``Cooldown(layout=...)`` place it by name for
 
 #### Bodies and universes
 
-A CSG body is close to a *universe* in OpenMC or MCNP: cells in their own
+A CSG body is close to a *universe*, as Monte Carlo codes made for fission
+cores use them: cells in their own
 frame, translated and rotated into a cell of the model. The difference is
 what happens to the cell it goes into.
 
-| | OpenMC / MCNP universe | YAMC body |
+| | Universe | YAMC body |
 |---|---|---|
 | The cell it goes into | is *filled*: it holds the universe and no material of its own | *hosts* it: its own material fills the space around the body |
 | Making room | the universe must cover the whole cell, so the space around a component is a cell of the universe too | none: the body overlays the host, no region is cut |

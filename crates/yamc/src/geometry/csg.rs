@@ -53,6 +53,9 @@ pub struct Geometry {
     /// Rebuilt on deserialization via `GeometrySerde`, never
     /// serialized.
     pub(crate) vacuum_surfaces: Vec<Arc<crate::geo::Surface>>,
+    /// Where a particle leaving through each periodic plane re-enters
+    /// (see [`crate::geometry::periodic`]), worked out at `Geometry::new`.
+    pub(crate) wraps: Vec<crate::geometry::periodic::Wrap>,
 }
 
 /// Lossy identity summary of a body for model fingerprinting
@@ -220,7 +223,7 @@ impl Geometry {
             );
         }
         let n_user_materials = materials.len();
-        let (cells, materials, bvh, vacuum_surfaces) =
+        let (cells, materials, bvh, vacuum_surfaces, wraps) =
             Self::validate_and_index(cells, materials, n_user_materials, &[])?;
         Ok(Geometry {
             cells,
@@ -229,6 +232,7 @@ impl Geometry {
             n_configurations: 1,
             bvh,
             vacuum_surfaces,
+            wraps,
         })
     }
 
@@ -257,7 +261,7 @@ impl Geometry {
         }
         let n_user_materials = materials.len();
         let expanded = crate::geometry::body::expand_bodies(&mut cells, &mut materials, bodies)?;
-        let (cells, materials, bvh, vacuum_surfaces) =
+        let (cells, materials, bvh, vacuum_surfaces, wraps) =
             Self::validate_and_index(cells, materials, n_user_materials, &expanded.local_cells)?;
         let mut bodies = expanded.bodies;
         crate::geometry::body::sync_member_ids(&mut bodies, &cells);
@@ -269,6 +273,7 @@ impl Geometry {
             n_configurations: 1,
             bvh,
             vacuum_surfaces,
+            wraps,
         })
     }
 
@@ -347,6 +352,7 @@ impl Geometry {
             Vec<Arc<Material>>,
             Bvh,
             Vec<Arc<crate::geo::Surface>>,
+            Vec<crate::geometry::periodic::Wrap>,
         ),
         String,
     > {
@@ -472,6 +478,14 @@ impl Geometry {
                 ));
             }
         }
+        // Transport finds a reflective surface among its cell's surfaces by
+        // id, to take its normal where a particle meets it.
+        if unique_surfaces
+            .iter()
+            .any(|s| s.boundary == crate::geo::BoundaryType::Reflective && s.surface_id.is_none())
+        {
+            return Err("a reflective surface needs a surface_id".to_string());
+        }
 
         // --- Exact volumes -----------------------------------------------------
         // A cell with no volume given takes its exact one where its region
@@ -515,7 +529,9 @@ impl Geometry {
             .cloned()
             .collect();
 
-        Ok((cells, materials, bvh, vacuum_surfaces))
+        let wraps = crate::geometry::periodic::pair_periodic(&cells)?;
+
+        Ok((cells, materials, bvh, vacuum_surfaces, wraps))
     }
 
     /// True when any cell of this geometry hosts a body. Used by the
