@@ -917,7 +917,10 @@ The keys are ``histories``, ``particles`` and ``max_particles_per_history``;
 (collisions outside the window mesh or energy bins, or in a voxel without a
 window, where the windows do nothing); ``split_events``, ``split_copies``,
 ``max_split_copies_per_history`` and ``splits_capped_at_max_split`` (splits
-that needed more than ``max_split`` copies); ``split_budget``,
+that needed more than ``max_split`` copies); ``split_copies_into_void`` (split
+copies that reached a void before their first collision, under surface
+tracking: copies part only where each collides, so these cross the void
+together, scoring alike); ``split_budget``,
 ``histories_at_split_budget`` and ``splits_cut_short``; ``roulette_kills`` and
 ``roulette_survivals``; ``weight_floor_roulettes`` and ``weight_floor_kills``.
 The run summary prints most of them on one line. ``coverage`` gives, for each
@@ -1034,6 +1037,7 @@ run, come first, then those from what the windows did:
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
 | ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
+| ``split_copies_cross_voids`` (info) | more than a quarter of split copies reached a void before their first collision, and they are more than 5% of the particles transported: they crossed it together, costing the tracking of many particles for the variance of fewer there | nothing if the figure of merit is good; if poor, the windows split at the edge of a void heading into it (a duct wall, a shield facing a detector gap): compare a lower ``max_split`` |
 | ``arrive_too_heavy`` | in these bins particles arrive more than one split's worth too heavy | a finer mesh or smoother windows there; for a streaming path, a lower ``crossing_factor`` or exit checks too |
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
 | ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
