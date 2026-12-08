@@ -61,6 +61,16 @@ pub use transmutation_results::PyTransmutationResults;
 pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
     // The converters stamp what they write with the wheel that wrote it.
     build_identity::set_wheel(package);
+    // Ctrl-C ends a DataUncertainty run at its next block boundary with the
+    // replicas done. Only the thread that imported the module asks: Python
+    // delivers signals there alone, and a worker taking the GIL while that
+    // thread holds it would never get it.
+    static MAIN: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+    MAIN.get_or_init(|| std::thread::current().id());
+    yani_transmute::uncertainty::set_interrupt_check(|| {
+        MAIN.get() == Some(&std::thread::current().id())
+            && Python::attach(|py| py.check_signals().is_err())
+    });
     // Transport-only surface. These are reachable from the shared types
     // (`Nuclide.reactions` -> `Reaction` -> `ReactionProduct` ->
     // `AngleDistribution`), so they must remain *usable* in both wheels, but

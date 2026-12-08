@@ -3823,18 +3823,21 @@ fn run_replicas(
         // driver's decision to make.
         if target.is_some() {
             progress.line(ensemble.replicas(), target, "");
-            continue;
+        } else {
+            let left = ensemble.unconverged_left(chain, request.convergence);
+            let detail = left.map_or(String::new(), |n| {
+                format!(
+                    "{n} sigma(s) above the {}% target",
+                    100.0 * request.convergence
+                )
+            });
+            progress.line(ensemble.replicas(), None, &detail);
+            if left == Some(0) {
+                break;
+            }
         }
-
-        let left = ensemble.unconverged_left(chain, request.convergence);
-        let detail = left.map_or(String::new(), |n| {
-            format!(
-                "{n} sigma(s) above the {}% target",
-                100.0 * request.convergence
-            )
-        });
-        progress.line(ensemble.replicas(), None, &detail);
-        if left == Some(0) {
+        if (replica as usize) < cap && crate::uncertainty::interrupted(ensemble.replicas()) {
+            info.stopped_early = true;
             break;
         }
     }
