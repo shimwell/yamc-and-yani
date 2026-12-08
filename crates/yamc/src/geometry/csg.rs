@@ -472,6 +472,14 @@ impl Geometry {
                 ));
             }
         }
+        // Transport finds a reflective surface among its cell's surfaces by
+        // id, to take its normal where a particle meets it.
+        if unique_surfaces
+            .iter()
+            .any(|s| s.boundary == crate::geo::BoundaryType::Reflective && s.surface_id.is_none())
+        {
+            return Err("a reflective surface needs a surface_id".to_string());
+        }
 
         // --- Exact volumes -----------------------------------------------------
         // A cell with no volume given takes its exact one where its region

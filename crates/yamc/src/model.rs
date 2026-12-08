@@ -4438,6 +4438,18 @@ impl Model {
             ));
         }
 
+        // A reflection happens where a flight meets the surface, which only
+        // surface tracking finds: a delta-tracking flight would fly through
+        // the mirror and out of the geometry.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_reflective_surfaces() {
+            return Err(format!(
+                "tracking_mode='{}' does not support reflective surfaces: delta tracking \
+                 does not stop on surfaces, so it cannot reflect there. Use \
+                 tracking_mode='surface'.",
+                self.tracking_mode
+            ));
+        }
+
         // Surface tallies score at exact surface crossings, which only
         // surface tracking produces: delta tracking flies through surfaces
         // against a majorant and never stops on them.

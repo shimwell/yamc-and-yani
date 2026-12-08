@@ -460,65 +460,106 @@ pub(crate) fn on_surface(particle: &yamc_particle::particle::Particle) -> Option
 }
 
 /// Handle a surface-crossing event: the particle has reached a cell
-/// boundary before its sampled collision distance. If the crossed
-/// surface has a Vacuum boundary the particle leaves the geometry --
-/// record a leak termination and kill the particle. Otherwise it's a
-/// transmission boundary -- record the crossing event, advance the
-/// particle past the surface (with a small `SURFACE_TOLERANCE` nudge
-/// to avoid landing exactly on the surface), and update the
-/// `previous_cell_index` and `current_cell_index` hints so the next
-/// iteration's [`find_or_lose_cell`] starts from the right place.
+/// boundary before its sampled collision distance.
+/// - A vacuum surface: the particle leaves the geometry (a leak).
+/// - A reflective surface: the particle turns back into `cell`, mirrored in
+///   the surface's normal where it meets it, and sits [`SURFACE_TOLERANCE`]
+///   along its new direction, on the surface for its next boundary query.
+/// - A transmission surface: the particle moves `SURFACE_TOLERANCE` past the
+///   surface, and the `previous_cell_index` / `current_cell_index` hints are
+///   set so the next [`find_or_lose_cell`] starts from the right place.
 ///
-/// Called from the inner transport loop. Hot path: fires every time a
-/// particle crosses a surface (typically more often than collision in
-/// low-density geometries). `#[inline(always)]` because plain
-/// `#[inline]` is unreliable because the call site is hot even when
-/// the body isn't.
-///
-/// Many parameters: this is the cost of being self-contained for the
-/// eventual GPU port. The WGSL kernel will see the same conceptual
-/// surface (particle ref, cell hint, boundary hit, end position, etc.).
+/// Returns whether the particle was reflected. Hot path: fires at every
+/// boundary a particle reaches.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_surface_crossing<T: Tracker>(
     particle: &mut yamc_particle::particle::Particle,
     cell_index: usize,
-    cell_id: Option<u32>,
+    cell: &crate::geometry::cell::Cell,
     boundary_hit: &BoundaryHit,
     end_position: [f64; 3],
     tracker: &mut T,
-) {
-    if boundary_hit.boundary == BoundaryType::Vacuum {
-        // Track leak event
-        tracker.record_termination(
-            end_position,
-            particle.direction,
-            particle.energy,
-            particle.weight,
-            cell_id,
-            TrackEventType::Leak,
-        );
-        particle.alive = false;
-    } else {
-        // Track surface crossing
-        tracker.record_surface_crossing(
-            end_position,
-            particle.direction,
-            particle.energy,
-            particle.weight,
-            cell_id,
-        );
-        particle.previous_cell_index = cell_index as u32;
-        particle.last_surface_id =
-            yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
-        particle.move_by(boundary_hit.distance + SURFACE_TOLERANCE);
-        particle.on_surface_id = particle.last_surface_id;
-        // Use topology-based next cell if available (mesh geometry),
-        // otherwise invalidate cache to trigger find_cell_index (CSG).
-        particle.current_cell_index =
-            yamc_particle::particle::cell_index_to_u32(boundary_hit.next_cell_index);
+) -> bool {
+    match boundary_hit.boundary {
+        BoundaryType::Vacuum => {
+            tracker.record_termination(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+                TrackEventType::Leak,
+            );
+            particle.alive = false;
+            false
+        }
+        BoundaryType::Reflective => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.move_by(boundary_hit.distance);
+            // Geometry construction gives every reflective surface an id
+            // and keeps it off bodies, so it is one of this cell's own.
+            let surface = cell
+                .cached_surfaces
+                .iter()
+                .map(|(s, _)| s)
+                .find(|s| s.surface_id == boundary_hit.surface_id)
+                .expect("a reflective surface is one of its cell's surfaces");
+            particle.direction = reflect(particle.direction, surface.normal(particle.position));
+            let surface_id = yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
+            particle.previous_cell_index = cell_index as u32;
+            particle.last_surface_id = surface_id;
+            particle.move_by(SURFACE_TOLERANCE);
+            particle.on_surface_id = surface_id;
+            // The particle stays in its cell, unless the cell holds bodies
+            // (or is one's), where the point is located afresh.
+            particle.current_cell_index = if cell.body_role.is_some() {
+                yamc_particle::particle::NO_CELL
+            } else {
+                cell_index as u32
+            };
+            true
+        }
+        BoundaryType::Transmission => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.previous_cell_index = cell_index as u32;
+            particle.last_surface_id =
+                yamc_particle::particle::surface_id_to_u32(boundary_hit.surface_id);
+            particle.move_by(boundary_hit.distance + SURFACE_TOLERANCE);
+            particle.on_surface_id = particle.last_surface_id;
+            // Use topology-based next cell if available (mesh geometry),
+            // otherwise invalidate cache to trigger find_cell_index (CSG).
+            particle.current_cell_index =
+                yamc_particle::particle::cell_index_to_u32(boundary_hit.next_cell_index);
+            false
+        }
     }
 }
+
+/// `direction` mirrored in a surface with unit `normal`, renormalised so
+/// that round-off does not build up over many reflections.
+#[inline]
+pub(crate) fn reflect(direction: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
+    let dn = direction[0] * normal[0] + direction[1] * normal[1] + direction[2] * normal[2];
+    let r = [0, 1, 2].map(|i| direction[i] - 2.0 * dn * normal[i]);
+    let norm = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    r.map(|x| x / norm)
+}
+
+/// Reflections in a row without a collision after which a particle is taken
+/// as lost: one in a void closed by mirrors would otherwise bounce forever.
+pub(crate) const MAX_REFLECTIONS: u32 = 10_000;
 
 /// Run a single particle through the transport loop until it dies (or
 /// is killed by the cell-finding fallback, vacuum boundary, or photon
@@ -552,6 +593,8 @@ pub(crate) fn transport_particle<T: Tracker>(
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
+    // Reflections since the last collision (see `MAX_REFLECTIONS`).
+    let mut reflections = 0u32;
     while particle.alive {
         let cell_index = match find_or_lose_cell(
             particle,
@@ -800,15 +843,39 @@ pub(crate) fn transport_particle<T: Tracker>(
                         welford_worker,
                     );
                 }
-                handle_surface_crossing(
+                let reflected = handle_surface_crossing(
                     particle,
                     cell_index,
-                    cell.cell_id,
+                    cell,
                     &boundary_hit,
                     end_position,
                     tracker,
                 );
-                if let Some((index, check)) = crossing.filter(|_| crossing_on_surface)
+                if reflected {
+                    // A mirror scores the particle leaving it as well as the
+                    // one arriving, so its net current is zero.
+                    if let Some(surface_scoring) = ctx.surface_scoring {
+                        surface_scoring.score_crossing(
+                            particle,
+                            boundary_hit.surface_id,
+                            end_position,
+                            ctx.tallies,
+                            welford_worker,
+                        );
+                    }
+                    reflections += 1;
+                    if reflections > MAX_REFLECTIONS {
+                        handle_lost_particle(
+                            particle,
+                            ctx.geometry.cells(),
+                            ctx.lost_particle_count,
+                            ctx.lost_particles_collected,
+                            ctx.max_lost,
+                        );
+                    }
+                // A reflected particle stays on this side of a window face on
+                // the surface, so it is not checked as entering the next bin.
+                } else if let Some((index, check)) = crossing.filter(|_| crossing_on_surface)
                     && particle.alive
                 {
                     // Only roulette here: the cell entered may be a void,
@@ -888,6 +955,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 }
                 importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
+                reflections = 0;
                 let material = cell_material.unwrap().as_ref();
 
                 // Score collision-estimator tallies at the collision site,
@@ -1473,10 +1541,11 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                         segment.apply(particle);
                     }
                     importance_flight(ctx, particle, welford_worker, boundary_hit.distance);
+                    // Hybrid tracking refuses reflective surfaces up front.
                     handle_surface_crossing(
                         particle,
                         cell_index,
-                        cell.cell_id,
+                        cell,
                         &boundary_hit,
                         end_position,
                         tracker,
@@ -3178,6 +3247,21 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
 mod tests {
     use super::*;
     use yamc_particle::particle::Particle;
+
+    #[test]
+    fn reflect_mirrors_the_normal_component_and_keeps_a_unit_direction() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        let r = reflect([s, s, s], [-1.0, 0.0, 0.0]);
+        assert_eq!(r, [-s, s, s]);
+        // A sphere's normal at (3, 4, 0): the radial component flips.
+        let n = crate::geo::Surface::new_sphere(0.0, 0.0, 0.0, 5.0, Some(1), None)
+            .normal([3.0, 4.0, 0.0]);
+        let r = reflect([0.6, 0.8, 0.0], n);
+        assert!((r[0] + 0.6).abs() < 1e-9 && (r[1] + 0.8).abs() < 1e-9 && r[2].abs() < 1e-9);
+        let d = [0.3, -0.5, (1.0_f64 - 0.34).sqrt()];
+        let r = reflect(d, [0.0, 0.6, 0.8]);
+        assert!((r.iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-15);
+    }
     use yamc_tallies::welford::WelfordWorkerState;
     use yamc_tallies::{Estimator, FluxScore, Score};
 

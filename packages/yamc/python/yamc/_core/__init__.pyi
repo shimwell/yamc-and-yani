@@ -727,7 +727,7 @@ class ConicalFrustum:
         r2: Radius of the top end, in cm. Equal radii make a cylinder, and
             a zero radius a whole cone with its apex on that end.
         boundary: Boundary condition of all three surfaces - None
-            (default, transmission) or 'vacuum'.
+            (default, transmission), 'vacuum' or 'reflective'.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -6071,7 +6071,8 @@ class Surface:
     @property
     def boundary(self) -> typing.Optional[builtins.str]:
         r"""
-        Boundary condition: None for transmission (default) or 'vacuum'.
+        Boundary condition: None for transmission (default), 'vacuum' or
+        'reflective'.
         """
     @boundary.setter
     def boundary(self, value: typing.Optional[builtins.str]) -> None: ...
@@ -9850,7 +9851,7 @@ def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z
         opening_angle: Half-opening angle in DEGREES (default: 45.0).
         sheet: None (default) for both nappes, '+' or '-' for one.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -9871,7 +9872,7 @@ def Cylinder(axis: typing.Any, x0: typing.Optional[builtins.float] = None, y0: t
             undirected line: its sign and magnitude don't matter.
         radius: Cylinder radius (default: 1.0)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -9894,7 +9895,7 @@ def FluxSurface(shape: sources.StellaratorShape | sources.TokamakShape, rho: bui
         rho: The shape's flux label in (0, 1]; 1 (the default) is the plasma
             boundary
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -9951,7 +9952,7 @@ def ImplicitSurface(formula: builtins.str, *, surface_id: typing.Optional[builti
     Args:
         formula: The formula, in x, y and z (cm)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -10007,7 +10008,7 @@ def OffsetSurface(base: Surface, distance: builtins.float, surface_id: typing.Op
         base: A FluxSurface or OffsetSurface
         distance: Signed distance in cm, positive outwards
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -10027,7 +10028,7 @@ def Plane(axis: typing.Any, offset: builtins.float = 0.0, surface_id: typing.Opt
             With axis='x', offset=5 is the plane x = 5; with axis=(1, 1, 0),
             offset=3 (after normalization) is the plane x + y = 3·√2.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -10043,7 +10044,7 @@ def Quadric(a: builtins.float = 0.0, b: builtins.float = 0.0, c: builtins.float 
     
     Args:
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:
@@ -10060,7 +10061,7 @@ def Sphere(x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.floa
         z0: Z-coordinate of the sphere center (default: 0.0)
         radius: Radius of the sphere (default: 1.0)
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
     
     Returns:
         A Surface object representing the sphere
@@ -10084,7 +10085,7 @@ def Torus(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, 
             (a circular cross-section); set it different from `r_minor` for an
             elliptical cross-section.
         surface_id: Optional surface ID
-        boundary: Boundary condition - None (default, transmission) or 'vacuum'
+        boundary: Boundary condition - None (default, transmission), 'vacuum' or 'reflective'
         name: Optional surface name
     
     Returns:

@@ -211,6 +211,16 @@ impl GeometryKind {
         }
     }
 
+    /// True when any surface of the geometry is reflective. Delta tracking
+    /// and the GPU kernel cannot reflect and reject such models up front.
+    pub fn has_reflective_surfaces(&self) -> bool {
+        self.cells().iter().any(|c| {
+            c.cached_surfaces
+                .iter()
+                .any(|(s, _)| s.boundary == crate::geo::BoundaryType::Reflective)
+        })
+    }
+
     /// Number of configurations (see
     /// [`Geometry::set_configurations`](crate::geometry::Geometry::set_configurations));
     /// 1 for the mesh backend.
