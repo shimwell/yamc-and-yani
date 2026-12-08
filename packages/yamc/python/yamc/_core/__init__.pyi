@@ -270,7 +270,9 @@ class Body:
                 translation.
             allow_clipping: Permit the body to protrude past its host
                 region; the protruding part is clipped by the host's
-                surfaces. Without it, a protruding body is an error.
+                surfaces. Without it, a protruding body is an error. A
+                clipped body's cells, and materials only they hold, have no
+                volume until ``Geometry.calculate_volume`` estimates it.
         """
     def __repr__(self) -> builtins.str: ...
 

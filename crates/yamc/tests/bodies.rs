@@ -344,6 +344,30 @@ fn a_protruding_body_is_refused_unless_clipping_is_allowed() {
 }
 
 #[test]
+fn a_clipped_body_drops_the_volumes_clipping_cuts() {
+    // The inner sphere's volume, as the Python Cell gives it when built.
+    let full = 4.0 / 3.0 * std::f64::consts::PI * 125.0;
+    let spec = |at: f64, allow_clipping: bool| {
+        let mut cells = plug_cells();
+        cells[0].volume = Some(full);
+        BodySpec {
+            geometry: BodyGeometry::Cells(cells),
+            allow_clipping,
+            ..plug("plug", [at, 0.0, 0.0], [0.0; 3])
+        }
+    };
+    let inner_and_steel = |g: &Geometry| {
+        let inner = g.cells.iter().find(|c| c.name.as_deref() == Some("inner"));
+        (inner.unwrap().volume, g.materials[1].volume)
+    };
+    let inside = hall_with(vec![spec(0.0, false)]).unwrap();
+    assert_eq!(inner_and_steel(&inside), (Some(full), Some(full)));
+    // Half the inner sphere is past the hall's face at x = 100.
+    let clipped = hall_with(vec![spec(100.0, true)]).unwrap();
+    assert_eq!(inner_and_steel(&clipped), (None, None));
+}
+
+#[test]
 fn a_configuration_that_breaks_a_rule_is_refused_and_changes_nothing() {
     let mut g = hall_with(vec![
         plug("a", [-40.0, 0.0, 0.0], [0.0; 3]),
