@@ -469,22 +469,28 @@ impl CoupledReplicas {
             }
             if request.samples.is_some() {
                 progress.line(replica as usize, Some(cap), "");
-                continue;
+            } else {
+                // Every material holds the same replica count, so either all
+                // judge or none do.
+                let left: Option<usize> = reports
+                    .values_mut()
+                    .map(|(e, _)| e.unconverged_left(chain, request.convergence))
+                    .sum();
+                let detail = left.map_or(String::new(), |n| {
+                    format!(
+                        "{n} sigma(s) above the {}% target",
+                        100.0 * request.convergence
+                    )
+                });
+                progress.line(replica as usize, None, &detail);
+                if left == Some(0) {
+                    break;
+                }
             }
-            // Every material holds the same replica count, so either all
-            // judge or none do.
-            let left: Option<usize> = reports
-                .values_mut()
-                .map(|(e, _)| e.unconverged_left(chain, request.convergence))
-                .sum();
-            let detail = left.map_or(String::new(), |n| {
-                format!(
-                    "{n} sigma(s) above the {}% target",
-                    100.0 * request.convergence
-                )
-            });
-            progress.line(replica as usize, None, &detail);
-            if left == Some(0) {
+            if (replica as usize) < cap && crate::uncertainty::interrupted(replica as usize) {
+                reports
+                    .values_mut()
+                    .for_each(|(_, info)| info.stopped_early = true);
                 break;
             }
         }

@@ -35,6 +35,13 @@ pub const SLOTS: usize = 2;
 struct Entry {
     /// The flat bin over all the run's windows (see [`ImportanceTally`]).
     bin: u32,
+    /// The unit direction the track headed in from the entry on, on a pass
+    /// that estimates importances by direction; zero otherwise.
+    direction: [f32; 3],
+    /// Whether the entry is one into its bin, which its bin's sums count;
+    /// false for a track that turned within the bin, which only its bin's
+    /// sums by direction count.
+    into_bin: bool,
     /// The entry before this one on the track, or the parent's it inherited.
     previous: u32,
     /// The weight that entered.
@@ -64,6 +71,21 @@ impl HistoryLedger {
     /// which the track carries from here on.
     #[inline]
     pub fn enter(&mut self, previous: u32, bin: u32, weight: f64) -> u32 {
+        self.enter_toward(previous, bin, [0.0; 3], true, weight)
+    }
+
+    /// Record that a track whose latest entry is `previous` entered `bin`
+    /// heading in unit `direction` with `weight` (`into_bin` false: it was
+    /// in `bin` already and turned to `direction`); returns the new entry.
+    #[inline]
+    pub fn enter_toward(
+        &mut self,
+        previous: u32,
+        bin: u32,
+        direction: [f32; 3],
+        into_bin: bool,
+        weight: f64,
+    ) -> u32 {
         let counted = self
             .entries
             .get(previous as usize)
@@ -71,6 +93,8 @@ impl HistoryLedger {
         let id = self.entries.len() as u32;
         self.entries.push(Entry {
             bin,
+            direction,
+            into_bin,
             previous,
             weight,
             score: [0.0; SLOTS],
@@ -89,6 +113,8 @@ impl HistoryLedger {
         let id = self.entries.len() as u32;
         self.entries.push(Entry {
             bin: NO_BIN,
+            direction: [0.0; 3],
+            into_bin: false,
             previous,
             weight: 0.0,
             score: [0.0; SLOTS],
@@ -101,6 +127,14 @@ impl HistoryLedger {
     #[inline]
     pub fn bin_of(&self, entry: u32) -> Option<u32> {
         self.entries.get(entry as usize).map(|e| e.bin)
+    }
+
+    /// The bin and direction of entry `entry`, `None` for [`NO_ENTRY`].
+    #[inline]
+    fn bin_and_direction_of(&self, entry: u32) -> Option<(u32, [f32; 3])> {
+        self.entries
+            .get(entry as usize)
+            .map(|e| (e.bin, e.direction))
     }
 
     /// Credit `score` to slot `slot` of the track whose latest entry is
@@ -119,12 +153,19 @@ impl HistoryLedger {
         for i in (0..self.entries.len()).rev() {
             let Entry {
                 bin,
+                direction,
+                into_bin,
                 previous,
                 weight,
                 score,
                 counted,
             } = self.entries[i];
-            tally.add(bin as usize, weight, score, counted);
+            if into_bin {
+                tally.add(bin as usize, weight, score, counted);
+            }
+            if direction != [0.0; 3] {
+                tally.add_toward(bin as usize, direction, weight, score, counted);
+            }
             if let Some(p) = self.entries.get_mut(previous as usize) {
                 for (a, b) in p.score.iter_mut().zip(score) {
                     *a += b;
@@ -148,6 +189,50 @@ pub struct ImportanceTally {
     /// Entries of each bin that went on to score: an importance credited by
     /// a few scores is mostly noise however many entries it had.
     pub scored: Vec<u64>,
+    /// On a pass estimating importances by direction, each bin's sums by
+    /// direction, over the entries into it and the turns within it.
+    pub by_direction: Option<Box<DirectionTally>>,
+}
+
+/// An [`ImportanceTally`]'s sums by direction, per bin: over the entries
+/// into it and the turns within it, of their score times their direction
+/// and their score, and of their weight times their direction and their
+/// weight. The first say which way the importance-weighted population
+/// heads, the second which way the population itself heads; their ratio is
+/// how the importance depends on direction.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DirectionTally {
+    /// Per bin: score times direction (3), score (summed over the slots),
+    /// weight times direction (3), weight.
+    pub sums: Vec<[f64; 8]>,
+    /// Entries and turns, per bin.
+    pub entries: Vec<u64>,
+    /// Entries and turns that went on to score, per bin.
+    pub scored: Vec<u64>,
+}
+
+impl DirectionTally {
+    fn new(n: usize) -> Self {
+        Self {
+            sums: vec![[0.0; 8]; n],
+            entries: vec![0; n],
+            scored: vec![0; n],
+        }
+    }
+
+    fn merge(&mut self, other: &DirectionTally) {
+        for (a, b) in self.sums.iter_mut().zip(&other.sums) {
+            for (x, y) in a.iter_mut().zip(b) {
+                *x += y;
+            }
+        }
+        for (a, b) in self.entries.iter_mut().zip(&other.entries) {
+            *a += b;
+        }
+        for (a, b) in self.scored.iter_mut().zip(&other.scored) {
+            *a += b;
+        }
+    }
 }
 
 impl ImportanceTally {
@@ -158,6 +243,46 @@ impl ImportanceTally {
             score: std::array::from_fn(|_| vec![0.0; n_bins]),
             entries: vec![0; n_bins],
             scored: vec![0; n_bins],
+            by_direction: None,
+        }
+    }
+
+    /// Also keep the sums by direction (see [`DirectionTally`]).
+    pub fn with_directions(mut self) -> Self {
+        self.by_direction = Some(Box::new(DirectionTally::new(self.weight.len())));
+        self
+    }
+
+    #[inline]
+    fn add_toward(
+        &mut self,
+        bin: usize,
+        direction: [f32; 3],
+        weight: f64,
+        score: [f64; SLOTS],
+        counted: bool,
+    ) {
+        let Some(d) = self.by_direction.as_deref_mut() else {
+            return;
+        };
+        if bin < d.sums.len() {
+            let s: f64 = score.iter().sum();
+            let [x, y, z] = direction.map(f64::from);
+            let e = &mut d.sums[bin];
+            e[0] += s * x;
+            e[1] += s * y;
+            e[2] += s * z;
+            e[3] += s;
+            e[4] += weight * x;
+            e[5] += weight * y;
+            e[6] += weight * z;
+            e[7] += weight;
+            if counted {
+                d.entries[bin] += 1;
+                if s != 0.0 {
+                    d.scored[bin] += 1;
+                }
+            }
         }
     }
 
@@ -192,6 +317,14 @@ impl ImportanceTally {
         }
         for (a, b) in self.scored.iter_mut().zip(&other.scored) {
             *a += b;
+        }
+        match (
+            self.by_direction.as_deref_mut(),
+            other.by_direction.as_deref(),
+        ) {
+            (Some(a), Some(b)) => a.merge(b),
+            (None, Some(b)) => self.by_direction = Some(Box::new(b.clone())),
+            _ => {}
         }
     }
 
@@ -267,6 +400,8 @@ pub struct ImportanceState {
     /// How a classed score is credited instead, on a pass over class-folded
     /// tallies; to slot 0.
     class_credit: Option<std::sync::Arc<ClassCredit>>,
+    /// Whether the pass estimates importances by direction too.
+    directions: bool,
 }
 
 impl ImportanceState {
@@ -279,7 +414,22 @@ impl ImportanceState {
             current: NO_ENTRY,
             credit,
             class_credit: None,
+            directions: false,
         }
+    }
+
+    /// Estimate importances by direction too (see
+    /// [`ImportanceTally::by_direction`]).
+    pub fn with_directions(mut self) -> Self {
+        self.tally = std::mem::take(&mut self.tally).with_directions();
+        self.directions = true;
+        self
+    }
+
+    /// Whether the pass estimates importances by direction.
+    #[inline]
+    pub fn by_direction(&self) -> bool {
+        self.directions
     }
 
     /// Credit the scores made under a class by `credit` (see
@@ -324,6 +474,30 @@ impl ImportanceState {
             latest
         } else {
             self.ledger.enter(latest, bin, weight)
+        };
+        self.current = entry;
+        entry
+    }
+
+    /// The current track, heading in `direction`, is in `bin` with
+    /// `weight`: a new entry when it entered `bin`, or turned to another
+    /// direction within it, on a pass estimating importances by direction
+    /// (otherwise as [`Self::enter`]); returns its latest entry, which
+    /// becomes the current one.
+    #[inline]
+    pub fn enter_toward(&mut self, latest: u32, bin: u32, direction: [f64; 3], weight: f64) -> u32 {
+        if !self.directions {
+            return self.enter(latest, bin, weight);
+        }
+        let direction = direction.map(|c| c as f32);
+        let entry = match self.ledger.bin_and_direction_of(latest) {
+            Some((b, d)) if b == bin && d == direction => latest,
+            Some((b, _)) if b == bin => self
+                .ledger
+                .enter_toward(latest, bin, direction, false, weight),
+            _ => self
+                .ledger
+                .enter_toward(latest, bin, direction, true, weight),
         };
         self.current = entry;
         entry

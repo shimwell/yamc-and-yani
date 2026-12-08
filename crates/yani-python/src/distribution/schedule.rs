@@ -719,7 +719,8 @@ impl PyDoseResult {
     /// sigmas (``decay_photon_spectra_folded``), the replica count, the
     /// ``convergence`` target, whether every time-correction factor's sigma
     /// reached it (``converged``), whether the replica cap stopped the run
-    /// (``hit_cap``), the ones that missed (``unconverged``), and what was
+    /// (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+    /// (``stopped_early``), the ones that missed (``unconverged``), and what was
     /// held at nominal (``not_perturbed``).
     #[getter]
     fn data_uncertainty_info(&self, py: Python<'_>) -> Option<Py<PyAny>> {
@@ -1300,6 +1301,7 @@ impl PyPulseSchedule {
             info.set_item("converged", ensemble.converged)?;
             info.set_item("convergence", ensemble.convergence)?;
             info.set_item("hit_cap", ensemble.hit_cap)?;
+            info.set_item("stopped_early", ensemble.stopped_early)?;
             info.set_item(
                 "unconverged",
                 crate::data_uncertainty::unconverged_to_list(py, &ensemble.unconverged)?,

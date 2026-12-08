@@ -672,7 +672,7 @@ impl DoseSetup<'_> {
     ) {
         let bounds = ww
             .locate(copy.position, copy.energy)
-            .and_then(|b| ww.bounds_near(b, copy.position));
+            .and_then(|b| ww.bounds_toward(b, copy.position, copy.direction));
         let Some((lower, upper)) = bounds else {
             bank.record_ww_no_window();
             bank.add_source_particle(copy, seed);

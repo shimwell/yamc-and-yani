@@ -410,3 +410,41 @@ fn a_folded_spectrum_is_named_and_draws_nothing() {
         .iter()
         .any(|s| s == N1S_LINES_NOT_PERTURBED));
 }
+
+thread_local! {
+    /// Set by a test on its own thread, so the interrupt reaches only its run.
+    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with Ctrl-C pressed during its first block.
+fn interrupted<T>(f: impl FnOnce() -> T) -> T {
+    yani_transmute::uncertainty::set_interrupt_check(|| INTERRUPTED.with(|c| c.get()));
+    INTERRUPTED.with(|c| c.set(true));
+    let out = f();
+    INTERRUPTED.with(|c| c.set(false));
+    out
+}
+
+/// Ctrl-C ends the time-correction ensemble at its first block boundary,
+/// keeping the replicas done.
+#[test]
+fn an_interrupt_keeps_the_tcf_replicas_done() {
+    let chain = chain();
+    let request = DataUncertainty {
+        seed: 3,
+        sources: vec![Source::HalfLife],
+        ..Default::default()
+    };
+    let ensemble = interrupted(|| {
+        time_correction_factor_ensemble(
+            &["Mn56".to_string()],
+            &[48.0 * HOUR, 5.0 * HOUR],
+            &[vec![1.0e10, 0.0]],
+            &chain,
+            &request,
+        )
+    })
+    .unwrap();
+    assert_eq!(ensemble.replicas.len(), 64);
+    assert!(ensemble.stopped_early && !ensemble.hit_cap, "{ensemble:?}");
+}

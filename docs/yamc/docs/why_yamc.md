@@ -63,6 +63,13 @@ YAMC includes its own CAD mesher and mesh transport, so a CadQuery assembly or
 STEP file goes straight into a model, alongside or inside CSG cells. See
 [Geometry](geometry.md).
 
+Components are placed as bodies: CSG cells or a CAD mesh dropped into a hall,
+port or vessel, which keeps its own material around them, and moved between
+the steps of a shutdown dose schedule. For a model made of a few large parts
+in large spaces, as a fusion machine is, this fits better than fission-style
+universes and lattices. See
+[Bodies and universes](geometry.md#bodies-and-universes).
+
 A tokamak plasma source comes from plasma parameters, and tallies cover
 heating, DPA, tritium production and dose. See [Sources](sources.md) and
 [Tallies](tallies.md).
