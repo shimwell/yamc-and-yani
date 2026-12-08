@@ -857,7 +857,9 @@ results = model.simulate_transport(max_runtime=60, weight_window_maps=True)
 for f in results.diagnose():
     if f["code"] == "scores_from_roulette_survivors":
         print(f["message"])  # which tally, what share, and where
-entry = results.weight_window_maps["photon"]
+maps = results.weight_window_maps
+assert maps is not None
+entry = maps["photon"]
 shares = entry["score_origins"]["detector"]  # per tally that scored
 second = np.reshape(shares["second_moment_share"], entry["shape"])
 mean = np.reshape(shares["mean_share"], entry["shape"])
