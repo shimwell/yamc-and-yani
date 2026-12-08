@@ -10,6 +10,7 @@ pub mod flux;
 #[cfg(feature = "mesh")]
 pub mod mesh;
 pub mod neighbor_lists;
+pub mod periodic;
 
 // Preserve the historical `crate::geometry::Geometry` path.
 pub use csg::*;

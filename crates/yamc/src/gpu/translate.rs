@@ -862,10 +862,7 @@ pub(crate) fn translate_surfaces(
         let (kind, params) = encode_surface(&surface.kind)?;
         surface_types.push(kind);
         surface_params.extend_from_slice(&params);
-        surface_boundaries.push(match surface.boundary {
-            BoundaryType::Transmission => 0,
-            BoundaryType::Vacuum => 1,
-        });
+        surface_boundaries.push(encode_boundary(&surface.boundary)?);
     }
 
     Ok((surface_types, surface_params, surface_boundaries))
@@ -952,9 +949,27 @@ pub(crate) fn reject_unsupported_surfaces(cells: &[Cell]) -> Result<(), GpuTrans
     for cell in cells {
         for (surface, _sense) in &cell.cached_surfaces {
             encode_surface(&surface.kind)?;
+            encode_boundary(&surface.boundary)?;
         }
     }
     Ok(())
+}
+
+/// The kernel's code for a boundary condition: 0 transmits, 1 kills.
+fn encode_boundary(boundary: &BoundaryType) -> Result<u32, GpuTranslateError> {
+    match boundary {
+        BoundaryType::Transmission => Ok(0),
+        BoundaryType::Vacuum => Ok(1),
+        BoundaryType::Reflective => Err(GpuTranslateError::BoundaryUnsupported {
+            boundary: "reflective",
+        }),
+        BoundaryType::Periodic => Err(GpuTranslateError::BoundaryUnsupported {
+            boundary: "periodic",
+        }),
+        BoundaryType::Stellarator => Err(GpuTranslateError::BoundaryUnsupported {
+            boundary: "stellarator",
+        }),
+    }
 }
 
 /// Map a yamc-geo `SurfaceKind` to the kernel's `(type, [param; 10])`

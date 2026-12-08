@@ -101,6 +101,10 @@ jobs:
   plan:
     name: Plan what this run builds and publishes
     runs-on: ubuntu-latest
+    # Reading a pull request's changed files, below, needs the API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       # 'true'/'false' as strings, because expressions compare them as strings.
       build_yamc: ${{ steps.plan.outputs.build_yamc }}
@@ -115,6 +119,16 @@ jobs:
       # The projects whose Pyodide wheel this run publishes, as the JSON list
       # ci-pyodide.yml's `projects` input takes. `[]` when it publishes none.
       pyodide_projects: ${{ steps.plan.outputs.pyodide_projects }}
+      # 'true' for a pull request that changes only prose: the docs sites,
+      # Markdown and licences. Its run builds the one Linux wheel of each
+      # project the docs job installs, and builds those sites and checks their
+      # examples; it skips the other wheels, the tests, MPI, CAD, parity and
+      # stubs, which nothing it changes can break.
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+      # The rows of the linux and yani-wheel matrices: all of them, or only
+      # the Linux x86_64 one the docs job installs when docs_only.
+      linux_rows: ${{ steps.plan.outputs.linux_rows }}
+      yani_rows: ${{ steps.plan.outputs.yani_rows }}
     steps:
       # No checkout: this reads the event, not the tree, which is what keeps it
       # a sub-minute job in front of everything else. Python only to put each
@@ -132,6 +146,8 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
           YAMC_OVERRIDE: ${{ inputs.yamc_version }}
           YANI_OVERRIDE: ${{ inputs.yani_version }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Defaults are "nothing", so a case that falls through publishes
@@ -139,6 +155,7 @@ jobs:
           build_yamc=false; build_yani=false
           publish_yamc=false; publish_yani=false
           tagged_yamc=""; tagged_yani=""
+          docs_only=false
 
           case "$GITHUB_EVENT_NAME" in
             release)
@@ -218,9 +235,53 @@ jobs:
               ;;
             *)
               # pull_request: build and test everything, publish
-              # nothing. That is ordinary CI, and this change leaves it alone.
-              build_yamc=true; build_yani=true ;;
+              # nothing. That is ordinary CI.
+              build_yamc=true; build_yani=true
+              # Unless every file the pull request changes is prose. The
+              # Rust, wasm and Pyodide workflows already skip such a change
+              # (their paths-ignore); this one still builds the docs sites
+              # against the wheels it builds. An empty list, or the API
+              # failing, keeps the full run.
+              if [ -n "${PR:-}" ] && files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')" && [ -n "$files" ]; then
+                docs_only=true
+                while IFS= read -r f; do
+                  case "$f" in
+                    docs/*|*.md|LICENSE*) ;;
+                    *) docs_only=false; echo "not prose: $f"; break ;;
+                  esac
+                done <<< "$files"
+              fi
+              ;;
           esac
+
+          # The wheel matrices' rows, kept here so a docs-only run can drop
+          # all but the Linux x86_64 ones. yamc publishes no sdist and yani
+          # none either, so a platform without a row is one where
+          # `pip install` fails outright.
+          #
+          # ARM Linux (aarch64): most cloud ARM machines, Apple silicon
+          # containers and ARM HPC nodes. On GitHub's ARM runner, so the
+          # aarch64 manylinux container runs natively and its wheel is imported
+          # like any other row: cross-compiling from x86_64 cannot work,
+          # because maturin runs the container's interpreter to read its
+          # metadata, and an aarch64 binary on an x86_64 host is an exec format
+          # error before any build starts.
+          #
+          # yani's Linux rows use the manylinux container's own interpreter,
+          # not the runner's.
+          linux_x86='{"target": "x86_64", "runs-on": "ubuntu-latest"}'
+          linux_arm='{"target": "aarch64", "runs-on": "ubuntu-24.04-arm"}'
+          yani_x86='{"name": "linux-x86_64", "runs-on": "ubuntu-latest", "target": "x86_64", "interpreter": "-i /opt/python/cp310-cp310/bin/python", "manylinux": "auto"}'
+          yani_win='{"name": "windows-x64", "runs-on": "windows-latest", "target": "x64", "interpreter": "", "manylinux": "auto"}'
+          yani_mac='{"name": "macos-aarch64", "runs-on": "macos-15", "target": "aarch64-apple-darwin", "interpreter": "", "manylinux": "auto"}'
+          yani_arm='{"name": "linux-aarch64", "runs-on": "ubuntu-24.04-arm", "target": "aarch64", "interpreter": "-i /opt/python/cp310-cp310/bin/python", "manylinux": "auto"}'
+          if [ "$docs_only" = true ]; then
+            linux_rows="[$linux_x86]"
+            yani_rows="[$yani_x86]"
+          else
+            linux_rows="[$linux_x86, $linux_arm]"
+            yani_rows="[$yani_x86, $yani_win, $yani_mac, $yani_arm]"
+          fi
 
           pyodide=()
           if [ "$publish_yamc" = true ]; then pyodide+=('"yamc"'); fi
@@ -257,6 +318,9 @@ jobs:
             echo "yamc_version=$yamc_version"
             echo "yani_version=$yani_version"
             echo "pyodide_projects=[$(IFS=,; echo "${pyodide[*]-}")]"
+            echo "docs_only=$docs_only"
+            echo "linux_rows=$linux_rows"
+            echo "yani_rows=$yani_rows"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The wasm blobs the yamc wheel ships.
@@ -391,16 +455,9 @@ jobs:
       # not cancel the other's build.
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64
-            runs-on: ubuntu-latest
-          # ARM Linux: most cloud ARM machines, Apple silicon containers and
-          # ARM HPC nodes. On GitHub's ARM runner, so the aarch64 manylinux
-          # container runs natively, as yani-wheel's linux-aarch64 row does:
-          # cross-compiling from x86_64 cannot work, because maturin runs the
-          # container's interpreter to read its metadata.
-          - target: aarch64
-            runs-on: ubuntu-24.04-arm
+        # x86_64 and aarch64 (ARM Linux), or x86_64 alone for a docs-only
+        # pull request: see the plan job.
+        include: ${{ fromJSON(needs.plan.outputs.linux_rows) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -490,35 +547,9 @@ jobs:
       # row exists.
       fail-fast: false
       matrix:
-        include:
-          - name: linux-x86_64
-            runs-on: ubuntu-latest
-            target: x86_64
-            # The manylinux container's own interpreter, not the runner's.
-            interpreter: "-i /opt/python/cp310-cp310/bin/python"
-            manylinux: auto
-          - name: windows-x64
-            runs-on: windows-latest
-            target: x64
-            interpreter: ""
-            manylinux: auto
-          - name: macos-aarch64
-            runs-on: macos-15
-            target: aarch64-apple-darwin
-            interpreter: ""
-            manylinux: auto
-          # ARM Linux, which is most of the cloud and every Apple silicon
-          # container. On GitHub's ARM runner, so the aarch64 manylinux
-          # container runs natively and the wheel is imported below like any
-          # other row. Cross-compiling this from x86_64 instead cannot work
-          # here: maturin runs the container's interpreter to read its
-          # metadata, and an aarch64 binary on an x86_64 host is an exec
-          # format error before any build starts.
-          - name: linux-aarch64
-            runs-on: ubuntu-24.04-arm
-            target: aarch64
-            interpreter: "-i /opt/python/cp310-cp310/bin/python"
-            manylinux: auto
+        # linux-x86_64, windows-x64, macos-aarch64 and linux-aarch64, or
+        # linux-x86_64 alone for a docs-only pull request: see the plan job.
+        include: ${{ fromJSON(needs.plan.outputs.yani_rows) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -600,7 +631,9 @@ jobs:
   # Build wheels for Windows
   windows:
     needs: [plan, wasm-blobs]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: windows-latest
     strategy:
       matrix:
@@ -669,7 +702,9 @@ jobs:
   # Build wheels for macOS (Apple Silicon only)
   macos:
     needs: [plan, wasm-blobs]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -759,7 +794,9 @@ jobs:
     # Builds the transport extension from source rather than from the wheel
     # artifacts, so it needs no wheel job. It is still yamc-only work, and a
     # yani release has no use for it.
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -931,7 +968,9 @@ jobs:
     # and a failed wheel build still stops this. The condition only adds the
     # case the cascade cannot express on its own: nothing to test when nothing
     # was built.
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       # GitHub-hosted runners hit "shutdown signal" infra flakes about once
@@ -1045,7 +1084,9 @@ jobs:
   test-cad:
     name: Test the CAD pipeline
     needs: [plan, linux]
-    if: needs.plan.outputs.build_yamc == 'true'
+    if: >-
+      needs.plan.outputs.build_yamc == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1122,7 +1163,8 @@ jobs:
     # and there is no parity to check with one of them.
     if: >-
       needs.plan.outputs.build_yamc == 'true' &&
-      needs.plan.outputs.build_yani == 'true'
+      needs.plan.outputs.build_yani == 'true' &&
+      needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1211,13 +1253,14 @@ jobs:
     name: Stubs + type checking
     # Ordered after yani-wheel so "yani works with no transport stack
     # installed" is established before `maturin develop` below brings yamc in.
-    needs: [yani-wheel]
+    needs: [plan, yani-wheel]
     # `needs` here is ORDERING ONLY, and `!cancelled()` is what makes it so: it
     # opts out of the default success() gating, so no outcome of yani-wheel can
     # take this job with it. Both outcomes would, otherwise. A yamc-only
     # release skips yani-wheel, and a failed yani-wheel is exactly the run whose
-    # repo-wide lint and stub drift you still want reported.
-    if: ${{ !cancelled() }}
+    # repo-wide lint and stub drift you still want reported. A docs-only pull
+    # request changes no code, stub or type, so it skips this.
+    if: ${{ !cancelled() && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
