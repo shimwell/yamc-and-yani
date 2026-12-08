@@ -2756,10 +2756,10 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                     emit_toward_lobe(ctx, photon, rng)
                                 };
                             let redirect: Option<
-                                &mut dyn FnMut(
-                                    &mut yamc_particle::particle::Particle,
-                                    &mut FastRng,
-                                ),
+                                yamc_physics::photon::photon_production::PhotonRedirect<
+                                    '_,
+                                    FastRng,
+                                >,
                             > = if biases_emission(
                                 ctx,
                                 yamc_particle::particle::ParticleType::Photon,

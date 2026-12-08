@@ -105,6 +105,10 @@ pub fn channel_class(mt: i32) -> u32 {
     }
 }
 
+/// Gives a photon emitted evenly over directions another direction, and its
+/// weight divided by the density of that direction over the even one.
+pub type PhotonRedirect<'a, R> = &'a mut dyn FnMut(&mut Particle, &mut R);
+
 /// Sample secondary photons from a neutron collision and bank them.
 ///
 /// # Arguments
@@ -142,7 +146,7 @@ pub fn sample_secondary_photons<R: rand::Rng>(
     bank: &mut ParticleBank,
     rng: &mut R,
     mut on_photon: impl FnMut(&mut Particle, i32),
-    mut redirect: Option<&mut dyn FnMut(&mut Particle, &mut R)>,
+    mut redirect: Option<PhotonRedirect<'_, R>>,
 ) {
     let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
     let (photon_prod_xs, micro_xs_total) = match channels {
