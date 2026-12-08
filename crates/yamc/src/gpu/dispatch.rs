@@ -788,13 +788,9 @@ fn run_on_gpu_dispatch(
     // `neutron_cross_section_data` setting when `read_nuclear_data` was never called:
     // the same step `run_internal` runs before CPU transport. Logged like the
     // CPU's data-load phase when verbose "nuclear_data" is set.
-    if model.verbose.nuclear_data {
-        yamc_nuclide::set_load_logging(true);
-    }
-    let loaded = model.ensure_nuclear_data_loaded(model.has_photons());
-    if model.verbose.nuclear_data {
-        yamc_nuclide::set_load_logging(false);
-    }
+    let loaded = yamc_nuclide::output::with_nuclear_data(model.verbose.nuclear_data, || {
+        model.ensure_nuclear_data_loaded(model.has_photons())
+    });
     loaded.map_err(GpuDispatchError::NeutronDataPrep)?;
     // Photon models need the same photon prep the CPU runs inline in
     // `run_internal` (`init_photon_data` + `init_bremsstrahlung`).

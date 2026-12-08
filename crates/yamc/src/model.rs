@@ -517,6 +517,13 @@ pub struct Model {
     /// windows.
     #[serde(skip)]
     pub last_weight_window_findings: Vec<crate::ww_diagnose::Finding>,
+    /// The model's tallies as the generation of its weight windows estimated
+    /// them (the generation's `tally_estimates`): a run with windows compares
+    /// its own tallies with them (`tally_disagrees_with_generation`, see
+    /// [`crate::ww_diagnose::check_generation_agreement`]). Empty for windows
+    /// not generated from importances.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generation_tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
     #[serde(skip)]
     pub lost_particles: Vec<crate::util::lost_particle::LostParticle>,
     /// Precision-based stopping criteria. When non-empty, the transport loop
@@ -778,6 +785,7 @@ impl Model {
             last_importance: None,
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -817,6 +825,7 @@ impl Model {
             last_importance: None,
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         }
@@ -987,7 +996,12 @@ impl Model {
             let mut rng = FastRng::new(0x5EED_3636);
             (0..1000).map(|_| self.sample_source(&mut rng)).collect()
         };
-        crate::ww_diagnose::check_windows(&windows, &births)
+        let mut out = crate::ww_diagnose::check_windows(&windows, &births);
+        out.extend(crate::ww_diagnose::particles_without_windows(
+            &windows,
+            &self.default_window_particles(),
+        ));
+        out
     }
 
     /// `windows` for a generation pass to run under: scaled to the source
@@ -1369,6 +1383,9 @@ impl Model {
     /// reduced-density passes.
     fn scaled_density_copy(&self, factor: f64) -> Result<Model, String> {
         let mut scaled = self.clone();
+        // A generation's passes run other tallies, or other windows: they
+        // are not compared with a previous generation's estimates.
+        scaled.generation_tally_estimates = Vec::new();
         for mat_arc in scaled.geometry.materials_mut() {
             let mut mat = (**mat_arc).clone();
             match mat.density {
@@ -1550,6 +1567,8 @@ impl Model {
             s
         };
         let mut credited = Vec::new();
+        // The model's tallies as every sub-pass that ran them estimated them.
+        let mut estimates: Vec<crate::ww_diagnose::TallyEstimate> = Vec::new();
         // The indices of the credited tallies, as `credited` names them.
         let mut credited_tallies: Vec<usize> = Vec::new();
         let mut unreached = Vec::new();
@@ -1575,6 +1594,7 @@ impl Model {
             first.convergence_targets = Vec::new();
             first.variance_reduction = pass.variance_reduction.clone();
             first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
+            Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
             credit = first
                 .tallies
                 .iter()
@@ -1680,6 +1700,9 @@ impl Model {
         let (report, tally) = if plan.guide.is_none() && plan.explore.is_none() {
             pass.importance_estimation = Some(request);
             pass.simulate_transport(&pass_settings)?;
+            if !credited.is_empty() {
+                Self::pool_estimates(&mut estimates, Self::tally_estimates(&pass.tallies));
+            }
             let report = DeGVRPass::of(&pass)?;
             let tally = pass
                 .last_importance
@@ -1711,6 +1734,9 @@ impl Model {
                     .map(|n| ((n as f64 * share).ceil() as usize).max(1));
                 pass.importance_estimation = Some(request.clone());
                 pass.simulate_transport(&s)?;
+                if !credited.is_empty() {
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&pass.tallies));
+                }
                 let a_report = DeGVRPass::of(&pass)?;
                 let a = pass
                     .last_importance
@@ -1758,6 +1784,9 @@ impl Model {
                     .unwrap_or_else(|| pass.variance_reduction.clone());
                 stage.importance_estimation = Some(request.clone());
                 stage.simulate_transport(&s)?;
+                if !credited.is_empty() {
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&stage.tallies));
+                }
                 let b_report = DeGVRPass::of(&stage)?;
                 let b = stage
                     .last_importance
@@ -1800,6 +1829,7 @@ impl Model {
                 troughs_raised: vec![0; particles.len()],
                 unresolved_raised: vec![0; particles.len()],
                 credit: Vec::new(),
+                estimates,
             }),
             Some(p) => Ok(ImportanceWindows {
                 windows: p.windows,
@@ -1812,6 +1842,7 @@ impl Model {
                 troughs_raised: p.troughs_raised,
                 unresolved_raised: p.unresolved_raised,
                 credit: p.credit,
+                estimates,
             }),
         }
     }
@@ -2033,6 +2064,51 @@ impl Model {
 
     /// Fresh copies of this model's tallies, unscored, for a generation pass
     /// to score; `None` without tallies or when one cannot be copied.
+    /// A tally's name in findings and reports: its name, `"id N"`, or
+    /// `"tally N"` by position.
+    fn tally_label(i: usize, t: &yamc_tallies::Tally) -> String {
+        match (&t.name, t.tally_id) {
+            (Some(name), _) => name.clone(),
+            (None, Some(id)) => format!("id {id}"),
+            (None, None) => format!("tally {i}"),
+        }
+    }
+
+    /// The tallies of a run that has finished, as estimates, leaving out
+    /// those with more than [`crate::ww_diagnose::MAX_ESTIMATE_BINS`] bins.
+    fn tally_estimates(
+        tallies: &[Arc<yamc_tallies::Tally>],
+    ) -> Vec<crate::ww_diagnose::TallyEstimate> {
+        tallies
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.num_bins() <= crate::ww_diagnose::MAX_ESTIMATE_BINS)
+            .map(|(i, t)| crate::ww_diagnose::TallyEstimate {
+                tally: Self::tally_label(i, t),
+                mean: t.get_mean(),
+                std_dev: t.get_std_dev(),
+                n_histories: t.get_n_histories(),
+            })
+            .collect()
+    }
+
+    /// `more` pooled into `into`, tally by tally.
+    fn pool_estimates(
+        into: &mut Vec<crate::ww_diagnose::TallyEstimate>,
+        more: Vec<crate::ww_diagnose::TallyEstimate>,
+    ) {
+        for m in more {
+            match into.iter_mut().find(|e| e.tally == m.tally) {
+                Some(e) => {
+                    if let Some(p) = crate::ww_diagnose::TallyEstimate::pooled(e, &m) {
+                        *e = p;
+                    }
+                }
+                None => into.push(m),
+            }
+        }
+    }
+
     fn fresh_tallies(&self) -> Option<Vec<Arc<yamc_tallies::Tally>>> {
         if self.tallies.is_empty() {
             return None;
@@ -2890,6 +2966,7 @@ impl Model {
                 troughs_raised,
                 unresolved_raised,
                 credit,
+                estimates,
             } = self.importance_windows(
                 generator, settings, &targets, &single, &grouped, &births, cap, plan,
             )?;
@@ -2910,6 +2987,7 @@ impl Model {
                 asymptotic: none,
                 importance: Some(pass),
                 importance_tallies: credited,
+                tally_estimates: estimates,
                 importance_unreached: unreached,
                 importance_known_share: known_share,
                 importance_peaks_lowered: peaks_lowered,
@@ -3095,6 +3173,7 @@ impl Model {
         }
         let mut importance_pass = None;
         let mut importance_tallies = Vec::new();
+        let mut tally_estimates = Vec::new();
         let mut importance_unreached = Vec::new();
         let mut importance_known_share = Vec::new();
         let mut importance_peaks_lowered = Vec::new();
@@ -3120,6 +3199,7 @@ impl Model {
                 troughs_raised,
                 unresolved_raised,
                 credit,
+                estimates,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -3134,6 +3214,7 @@ impl Model {
             // their errors and source scale.
             let fell_back = known_share.iter().all(|&s| s == 0.0);
             importance_tallies = credited;
+            tally_estimates = estimates;
             importance_unreached = unreached;
             importance_known_share = known_share;
             importance_peaks_lowered = peaks_lowered;
@@ -3158,6 +3239,7 @@ impl Model {
             asymptotic: asymptotic_pass,
             importance: importance_pass,
             importance_tallies,
+            tally_estimates,
             importance_unreached,
             importance_known_share,
             importance_peaks_lowered,
@@ -3406,6 +3488,7 @@ impl Model {
             fine_energy_bins: Vec::new(),
             importance: None,
             importance_tallies: Vec::new(),
+            tally_estimates: Vec::new(),
             importance_unreached: Vec::new(),
             importance_known_share: Vec::new(),
             importance_peaks_lowered: Vec::new(),
@@ -3603,6 +3686,7 @@ impl Model {
             fine_energy_bins: Vec::new(),
             importance: None,
             importance_tallies: Vec::new(),
+            tally_estimates: Vec::new(),
             importance_unreached: Vec::new(),
             importance_known_share: Vec::new(),
             importance_peaks_lowered: Vec::new(),
@@ -4529,15 +4613,11 @@ impl Model {
         let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());
 
         // Log each nuclear-data file as it loads when verbose "nuclear_data" is
-        // set. Scoped to the data-load phase; reset even if loading errors so
-        // the process-global toggle never leaks past this run.
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(true);
-        }
-        let prepared = self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug);
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(false);
-        }
+        // set, for the data-load phase only: the module setting is put back
+        // afterwards, even if loading errors.
+        let prepared = yamc_nuclide::output::with_nuclear_data(self.verbose.nuclear_data, || {
+            self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug)
+        });
         let data_load_secs = prepared?;
 
         // The draws, tabulated per material for the transport loop.
@@ -6378,11 +6458,7 @@ impl Model {
                 .tallies
                 .iter()
                 .enumerate()
-                .map(|(i, t)| match (&t.name, t.tally_id) {
-                    (Some(name), _) => name.clone(),
-                    (None, Some(id)) => format!("id {id}"),
-                    (None, None) => format!("tally {i}"),
-                })
+                .map(|(i, t)| Self::tally_label(i, t))
                 .collect();
             run_findings.extend(crate::ww_diagnose::check_score_origins(
                 origins,
@@ -6398,6 +6474,30 @@ impl Model {
             }
         }
         self.last_score_origins = score_origins;
+        // The tallies against the windows' generation's estimates of them.
+        if windowed && dose_options.is_none() && !self.generation_tally_estimates.is_empty() {
+            let run: Vec<crate::ww_diagnose::TallyEstimate> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Self::tally_label(i, t), t))
+                .filter(|(label, _)| {
+                    self.generation_tally_estimates
+                        .iter()
+                        .any(|g| &g.tally == label)
+                })
+                .map(|(label, t)| crate::ww_diagnose::TallyEstimate {
+                    tally: label,
+                    mean: t.get_mean(),
+                    std_dev: t.get_std_dev(),
+                    n_histories: t.get_n_histories(),
+                })
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_generation_agreement(
+                &run,
+                &self.generation_tally_estimates,
+            ));
+        }
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
@@ -7082,6 +7182,15 @@ pub struct DeGVRReport {
     /// scored).
     #[serde(default)]
     pub importance_tallies: Vec<String>,
+    /// The model's tallies as the importance pass estimated them, pooled
+    /// over its sub-passes (an unbiased estimate under other windows than
+    /// the ones returned), for a run to compare its own with
+    /// ([`crate::ww_diagnose::check_generation_agreement`]). Tallies of more
+    /// than [`crate::ww_diagnose::MAX_ESTIMATE_BINS`] bins are left out.
+    /// Empty without an importance pass, or when it ran none of the model's
+    /// tallies.
+    #[serde(default)]
+    pub tally_estimates: Vec<crate::ww_diagnose::TallyEstimate>,
     /// The model's tallies the importance pass never scored, by name: their
     /// scores were never credited, so the windows do not aim at them.
     #[serde(default)]
@@ -7453,6 +7562,9 @@ struct ImportanceWindows {
     /// Per particle, what the pass credited to each window bin. Empty when
     /// no importance was resolved.
     credit: Vec<BinCredit>,
+    /// The model's tallies as the pass estimated them, pooled over its
+    /// sub-passes; empty when it ran none of them.
+    estimates: Vec<crate::ww_diagnose::TallyEstimate>,
 }
 
 /// The windows `Model::windows_from_importance` builds from an importance

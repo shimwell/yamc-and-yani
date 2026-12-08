@@ -1016,6 +1016,7 @@ run, come first, then those from what the windows did:
 | ``steep_neighbours`` | neighbouring voxels whose windows differ by more than ``max_split`` (info: generated windows nearly always have such steps, and smoothing them did not make runs more efficient) | nothing, unless the run reports ``splits_capped``, ``arrive_too_heavy`` or ``tally_undersampled`` there: then a finer window mesh there |
 | ``steep_groups`` | neighbouring energy groups whose windows differ by more than ``max_split`` in a voxel | expected deep in a shield; fewer groups if the maps show heavy splitting there |
 | ``missing_windows``, ``no_window_collisions``, ``windows_never_acted`` | bins, or collisions, with no window | a longer generation, or a mesh and energy bins over where particles go |
+| ``particles_without_windows`` | the model transports a particle its tallies score, and no window is for it, so it runs analog (a coupled model given neutron windows only) | windows for every particle the tallies need: ``generate_weight_windows()`` makes them |
 | ``mesh_short_of_geometry`` | the window mesh stops short of the geometry | extend the mesh, unless that part needs no windows |
 | ``split_budget`` | more than 5% of histories reached the split budget | regenerate the windows, or a coarser window mesh |
 | ``splits_capped`` | more than 20% of splits needed more than ``max_split`` copies | a finer window mesh where the windows fall steeply |
@@ -1025,6 +1026,7 @@ run, come first, then those from what the windows did:
 | ``tally_unscored`` | a tally scored nothing in a run with windows | check the windows on the way to it against the source weight, and the generation report; compare a short run without windows |
 | ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where its large scores came from and where particles arrive heavy (above and below); do not trust those bins until the checks pass |
 | ``scores_from_roulette_survivors`` | much of a tally's second moment came from particles that roulette last raised in a few window bins, though they made little of its mean: the tally is a lottery drawn there | a finer window mesh or more energy groups there, if the particles that go on to score differ by where they are or their energy; if only by where they head (a duct mouth), run longer and do not trust the error |
+| ``tally_disagrees_with_generation`` | a tally differs from the windows' generation's estimate of it by more than five standard errors in some bins: the model changed since the windows were made, or one of the two missed contributions the other made (a heavy tail) | if the model is unchanged, run longer, find where the large scores came from, and compare windows from another generation; if it changed, generate windows for it |
 
 ``arrive_too_heavy``, ``arrive_too_light``, ``unchecked_heavy_crossings`` and
 ``scores_from_roulette_survivors`` come only from a run with
@@ -1053,13 +1055,24 @@ Windows change only the variance and the cost, never the mean. A run with window
 | ``particles`` per history far above analog with no gain at depth | windows splitting where the tally does not need it | windows built for this tally's region |
 | ``coverage`` fraction below 1 | the window mesh stops short of the geometry, so particles outside it run analog | a window mesh over the whole geometry |
 
-**What none of this sees.** Every diagnostic counts what particles did. A
+**What one run cannot see.** Every diagnostic counts what particles did. A
 path no particle took in the run, a duct the windows rouletted everything away
 from, leaves nothing to count: the maps are empty there, the tally's
 statistical checks pass on the contributions that were sampled, and the answer
-reads low with a small error. When the answer matters, compare runs with
-different windows (another mesh, another generation, or analog on a smaller
-version of the problem): windows that agree are evidence, one run's clean
+reads low with a small error. Only another estimate shows it, so windows from
+importances carry one: the generation's importance pass runs the model's
+tallies under windows of its own, and keeps what they gave
+(``generation["importance"]["tally_estimates"]``, for tallies of up to
+100,000 bins). A run with those windows compares each tally bin the
+generation resolved to 20% with it, and names the tally
+(``tally_disagrees_with_generation``) when a bin differs by more than five
+standard errors, the two errors combined. Two unbiased estimates of the same
+model differ that much by chance in about one tally of 100,000 bins in
+twenty. When they do differ, the lower one usually missed contributions the
+other made, and neither error can be trusted. The comparison only sees what
+the generation sampled: when the answer matters, compare runs with different
+windows too (another mesh, another generation, or analog on a smaller
+version of the problem). Windows that agree are evidence; one run's clean
 diagnostics are not.
 
 **Is it worth it?** ``results.time_to_error(tally, 0.05, bins=...)`` projects

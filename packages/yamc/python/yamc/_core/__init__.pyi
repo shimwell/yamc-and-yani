@@ -112,6 +112,7 @@ __all__ = [
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
     "largest_contributors",
@@ -136,6 +137,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "simulate_shutdown_dose",
     "solid_contact_samples",
     "solid_open_edges",
@@ -2359,6 +2361,28 @@ class Material:
         Returns:
             Dict[str, float]: nuclide -> atoms / b-cm
         """
+    def amount(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'g') -> typing.Any:
+        r"""
+        How much of the material, or of each nuclide, there is.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total.
+            units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+                (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+                Alone it is a total, which needs ``volume``. Per volume, such as
+                ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+                ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+                needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: The amount in ``units``. Masses are
+            AME2020 atomic masses.
+        
+        Examples:
+            >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+            >>> steel.amount(units="kg")
+        """
     def activity(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Bq') -> typing.Any:
         r"""
         Calculate the radioactive activity of the current material inventory.
@@ -3899,7 +3923,9 @@ class Model:
         (``weight_floor_above_windows``), neighbouring voxels whose windows
         differ by more than ``max_split`` (``steep_neighbours``), the same
         between neighbouring energy groups (``steep_groups``), and bins without
-        a window (``missing_windows``). A run prints the ``"warning"`` ones.
+        a window (``missing_windows``). From the model: particles it transports
+        and its tallies score that no window is for, which run analog
+        (``particles_without_windows``). A run prints the ``"warning"`` ones.
         An empty list when there is nothing to say.
         
         Raises:
@@ -7277,6 +7303,9 @@ class TransmutationResults:
         ``times[i]``, which step ``i`` ends in. Something that belongs to a
         step rather than a state, such as its duration, its source rate or its
         reaction rates, is reported at the state the step ends in.
+        
+        Raises when a batch solved its materials on different timelines;
+        ``get_material_times(material_id)`` gives each one's.
         """
     @property
     def timesteps(self) -> builtins.list[builtins.float]:
@@ -7284,6 +7313,9 @@ class TransmutationResults:
         Duration of each step [s], indexed as ``times``: entry ``i`` is the
         step that ends at ``times[i]``, and entry 0, the initial composition
         that no step led to, is 0.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def collapse_reuse(self) -> typing.Optional[dict]:
@@ -7332,11 +7364,21 @@ class TransmutationResults:
         r"""
         Number of steps; ``times`` and every per-step list hold one more
         entry, for the initial composition.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def material_ids(self) -> builtins.list[builtins.int]:
         r"""
         List of material IDs that were transmuted.
+        """
+    def get_material_times(self, material_id: builtins.int) -> builtins.list[builtins.float]:
+        r"""
+        Cumulative times [s] of ``material_id``'s states, indexed as its
+        per-step lists: ``times`` when every material shares one timeline, and
+        that material's own when a batch solved materials on different ones.
+        Empty if the material is not in the results.
         """
     def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
         r"""
@@ -9193,7 +9235,11 @@ class TransportResults:
         and ``unchecked_heavy_crossings``, which say where, and
         ``scores_from_roulette_survivors`` for each tally much of whose second
         moment came from particles that roulette raised in a few window bins
-        though they made little of its mean (a lottery drawn there). Last,
+        though they made little of its mean (a lottery drawn there), and
+        ``tally_disagrees_with_generation`` for each tally that differs from
+        the windows' generation's estimate of it by more than five standard
+        errors in some bins (the model changed since, or one of the two
+        missed contributions: a heavy tail no single run shows). Last,
         ``tally_unscored`` for each tally a run with windows never scored
         (windows that roulette particles away on the way to it), and
         ``tally_undersampled`` for each tally whose scored bins show signs of
@@ -9458,8 +9504,13 @@ class WeightWindowBounds:
           of its windows sat more than ``max_split`` above the median of their
           neighbours and were lowered to that, and ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
-          that (the windows the source particles start in are never moved);
-          ``None`` otherwise.
+          that (the windows the source particles start in are never moved),
+          and ``tally_estimates``, the model's tallies as the pass estimated
+          them under its own windows: a dict by tally name of ``mean`` and
+          ``std_dev`` per bin and ``n_histories`` (tallies of more than
+          100,000 bins left out). A run with these windows compares its
+          tallies with them (``tally_disagrees_with_generation``); ``None``
+          otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
@@ -10875,6 +10926,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     is unset.
     """
 
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+    """
+
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -11330,6 +11386,19 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     rather than being solved as though the reaction produced nothing.
     """
 
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
+    r"""
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
+    """
+
 def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None) -> builtins.dict[builtins.str, DoseResult]:
     r"""
     Simulate the shutdown dose rate of a machine over its irradiation and
@@ -11608,9 +11677,11 @@ def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | t
             material, or one per material in the same order. Each material's
             schedule carries its own spectra (the pulse sources) and flux
             magnitudes (the pulse rates), which is how each cell of a mesh gets
-            its own flux. They must share one timeline, the same durations and
-            irradiation on the same steps, because the result has one series of
-            times.
+            its own flux. Materials on different timelines (durations, or
+            which steps irradiate) are solved one timeline at a time into the
+            one result, each with its own ``get_material_times(material_id)``; with
+            ``processing``, which solves its materials together, they must
+            share one.
         data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
             applied to every material as ``Material.transmute`` applies it to
             one. The same seed perturbs a given evaluation the same way in every
