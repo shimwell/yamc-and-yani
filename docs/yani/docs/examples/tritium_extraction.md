@@ -20,10 +20,8 @@ pip install yani matplotlib
 
 ## The data
 
-TENDL-2025's lithium has no (n,t) channel below 30 MeV, so it breeds no
-tritium at fusion energies ([TENDL-2025's lithium breeds no
-tritium](../libraries.md#tendl-2025s-lithium-breeds-no-tritium)). A breeder
-takes both its cross sections and its reaction network from ENDF/B-VIII.1:
+The breeder takes both its cross sections and its reaction network from
+ENDF/B-VIII.1:
 
 ```python
 import yani

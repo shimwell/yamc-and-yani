@@ -360,6 +360,7 @@ pub fn transmute_materials(
     let mut case_memos: Vec<Vec<CollapseMemo>> = Vec::with_capacity(cases.len());
     for (c, case) in cases.iter_mut().enumerate() {
         check_chain_drives(case.material, &case.steps, &chain).map_err(|e| named(c, ids[c], e))?;
+        warn_lithium_breeds_nothing(case.material, &case.steps, &chain);
         check_cross_sections_found(case.material, &case.steps, &chain)
             .map_err(|e| named(c, ids[c], e))?;
         let (screening, memos) = screen_case(
@@ -959,6 +960,44 @@ fn check_same_timeline(first: &[TransmuteStep], other: &[TransmuteStep]) -> Resu
         }
     }
     Ok(())
+}
+
+/// Warn, once per process, when an irradiated material holds Li6 and the
+/// reaction network gives Li6 no triton channel, so the lithium breeds no
+/// tritium whatever the cross sections say. TENDL-2025's network is the known
+/// case. Read off the network rather than its name, so a library with the same
+/// gap is caught too; Li6 rather than Li7, whose tritium even ENDF/B-VIII.1's
+/// network carries only as a light product.
+fn warn_lithium_breeds_nothing(
+    material: &Material,
+    steps: &[TransmuteStep],
+    chain: &HashMap<String, ChainNuclide>,
+) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if lithium_breeds_nothing(material, steps, chain) {
+        WARNED.call_once(|| {
+            eprintln!(
+                "warning: the transmutation_reactions network gives Li6 no triton channel, so \
+                 the lithium in this run breeds no tritium (tendl-2025's has none below \
+                 30 MeV). For a breeder, blanket or lithium-bearing shield, set \
+                 transmutation_reactions to another library, e.g. \"endf-b8.1\"."
+            )
+        });
+    }
+}
+
+fn lithium_breeds_nothing(
+    material: &Material,
+    steps: &[TransmuteStep],
+    chain: &HashMap<String, ChainNuclide>,
+) -> bool {
+    steps.iter().any(|st| st.irradiation.is_some())
+        && material.nuclides.get("Li6").is_some_and(|&n| n > 0.0)
+        && chain.get("Li6").is_none_or(|li6| {
+            !li6.reactions
+                .iter()
+                .any(|r| r.kind.starts_with("(n,") && r.kind.ends_with("t)"))
+        })
 }
 
 /// A chain that can drive none of this material's nuclides.
@@ -5633,6 +5672,51 @@ mod tests {
             level_index: None,
             decay_energy_components: Default::default(),
         }
+    }
+
+    /// Lithium warns only when it is irradiated and the network gives Li6 no
+    /// triton channel: ENDF/B-VIII.1's `(n,t)` keeps quiet, TENDL-2025's
+    /// TALYS lithium (capture and (n,p) only) and a missing Li6 do not.
+    #[test]
+    fn lithium_without_a_triton_channel_is_caught() {
+        let lithium = Material::new(
+            HashMap::from([("Li6".to_string(), 1e-3), ("Li7".to_string(), 1e-2)]),
+            "atom",
+            "sum",
+            None,
+        )
+        .unwrap();
+        let irradiated = [TransmuteStep {
+            dt: 1.0,
+            irradiation: Some((0, 1e14)),
+        }];
+        let cooled = [TransmuteStep {
+            dt: 1.0,
+            irradiation: None,
+        }];
+        let chain =
+            |reactions| HashMap::from([("Li6".to_string(), nuclide_entry("Li6", reactions))]);
+        let endf = chain(vec![
+            edge("(n,t)", "He4", 1.0),
+            edge("(n,gamma)", "Li7", 1.0),
+        ]);
+        let tendl = chain(vec![
+            edge("(n,p)", "He6", 1.0),
+            edge("(n,gamma)", "Li7", 1.0),
+        ]);
+        assert!(!lithium_breeds_nothing(&lithium, &irradiated, &endf));
+        assert!(lithium_breeds_nothing(&lithium, &irradiated, &tendl));
+        assert!(lithium_breeds_nothing(
+            &lithium,
+            &irradiated,
+            &HashMap::new()
+        ));
+        assert!(!lithium_breeds_nothing(&lithium, &cooled, &tendl));
+        assert!(!lithium_breeds_nothing(
+            &dummy_material(),
+            &irradiated,
+            &tendl
+        ));
     }
 
     fn edge(kind: &str, target: &str, branching: f64) -> ChainReaction {
