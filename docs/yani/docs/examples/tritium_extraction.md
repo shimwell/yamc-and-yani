@@ -90,9 +90,11 @@ print(results.material_ids)
 
 def tritium_grams(material: yani.Material, step: int) -> float:
     """The tritium in `material` at the end of `step`, in grams."""
-    density = results.get_nuclide_density(material.id, "H3", step) or 0.0   # atoms/b-cm
-    assert material.volume is not None
-    return density * 1e24 * material.volume * 3.016 / 6.02214076e23
+    inventory = results.get_material(material.id, step)
+    assert inventory is not None
+    grams = inventory.amount(units="g", by_nuclide=True)
+    assert isinstance(grams, dict)
+    return grams.get("H3", 0.0)
 
 elapsed = [t / 86400 for t in results.times]
 for step in [1, 2, 10, 30, 31, 40]:

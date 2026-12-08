@@ -2361,6 +2361,28 @@ class Material:
         Returns:
             Dict[str, float]: nuclide -> atoms / b-cm
         """
+    def amount(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'g') -> typing.Any:
+        r"""
+        How much of the material, or of each nuclide, there is.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total.
+            units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+                (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+                Alone it is a total, which needs ``volume``. Per volume, such as
+                ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+                ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+                needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: The amount in ``units``. Masses are
+            AME2020 atomic masses.
+        
+        Examples:
+            >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+            >>> steel.amount(units="kg")
+        """
     def activity(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Bq') -> typing.Any:
         r"""
         Calculate the radioactive activity of the current material inventory.
