@@ -13,15 +13,18 @@ reads an unset one is refused (see [Nuclear data settings](#nuclear-data-setting
 
 An irradiation history is one `PulseSchedule` built from `Pulse` (irradiation) and
 `Cooldown` (decay only) steps, in order. Every step carries a duration, either
-seconds as a plain number or a `(value, unit)` tuple:
+seconds as a plain number or a `(value, unit)` tuple. Each unit has one symbol,
+the same as everywhere else in yani and yamc:
 
-| unit | accepted spellings |
+| unit | symbol |
 | --- | --- |
-| seconds | `s`, `sec`, `second`, `seconds` |
-| minutes | `min`, `minute`, `minutes` |
-| hours | `h`, `hr`, `hour`, `hours` |
-| days | `d`, `day`, `days` |
-| years | `a`, `y`, `yr`, `year`, `years` (365.25 days) |
+| seconds | `s` (and `ms`, `us`, `ns`) |
+| minutes | `min` |
+| hours | `h` |
+| days | `d` |
+| years | `a` (a Julian year of 365.25 days) |
+
+Any other spelling, such as `"hours"` or `"yr"`, raises and names the symbol.
 
 <!-- doctest: skip -->
 ```python
@@ -237,6 +240,23 @@ final.get_atoms_per_barn_cm()        # dict[str, float], the solver's own units
 
 Stable nuclides contribute nothing to activity or decay heat and are omitted from
 the by-nuclide dictionaries.
+
+A breakdown over many steps has far more nuclides than a plot can show.
+`largest_contributors()` keeps the dominant ones, those with the largest share
+of the total at any step, and sums the rest into `"other"`, so the series still
+add up to the total at every step. Ranking by share rather than by value keeps
+a long-lived nuclide that carries the tail of a cooling curve, however far
+below the starting total that tail is. The unit picks what they are ranked by: activity
+(`"Bq"`, `"Ci"`, `"Bq/kg"`), decay heat (`"W"`, `"MeV/s"`) or contact dose rate
+(`"Gy/h"`, `"uSv/h"`):
+
+<!-- doctest: skip -->
+```python
+series = yani.largest_contributors(steps, units="Bq", count=5)  # dict[str, list[float]]
+for name, values in series.items():   # largest share first, then "other"
+    print(name, values)
+yani.largest_contributors(steps, units="Sv/h")  # ranked by effective contact dose
+```
 
 `units=` gives the result in the unit you report in. The default is the total,
 in Bq or W, which needs `volume`. A per-volume unit needs neither `volume` nor
@@ -775,6 +795,10 @@ chain.reactions["W186"]   # [('(n,2n)', 'W185', 1.0), ..., ('(n,a)', 'Hf183', 1.
 chain.decays["Hf183"]     # [('beta-', 'Ta183', 1.0)]
 chain.decays["W185_m1"]   # [('IT', 'W185', 1.0)]
 ```
+
+`from_arrow` needs a chain with a `decay` subsection, so it cannot open a TENDL
+or FENDL chain, which have none; a solve takes those through the settings
+instead.
 
 Stable nuclides have no decay modes and are absent from `decays`, as they are
 from `half_lives`. A `target` of `None` means the channel names no single
@@ -1621,7 +1645,8 @@ yani.convert_photon("photoat-026_Fe_000.endf", "out/photon",
 
 `convert_photonuclear` keeps a photonuclear evaluation (TENDL's gamma
 sublibrary) as evaluated, its MF=3 cross sections on their own grids and every
-original section, without NJOY.
+original section, without NJOY. It is for yamc; see
+[TENDL photonuclear data](https://fusion-neutronics.github.io/yamc-and-yani/yamc/nuclear_data_libraries/#tendl-photonuclear-data) in the yamc docs.
 
 NJOY is needed for the ENDF route and nothing avoids it: an ENDF evaluation
 describes the resonance region with resonance parameters rather than pointwise
@@ -2079,8 +2104,11 @@ if activity_estimate is not None:
 The evolution includes the initial state, matching `get_nuclide_evolution()`.
 Unknown IDs or unavailable uncertainty results return `None`; they do not
 establish zero uncertainty. The noise tuple holds the replica spread and the
-Monte Carlo noise removed from it. `std_dev_range` describes how well the
-estimated sigma is settled, not a confidence interval on the physical value.
+Monte Carlo noise removed from it. `std_dev_range` is `(std_dev,
+std_dev_correlated)`: the spread with a nuclide's decay photon intensities
+taken as independent and as fully correlated, which differ only for a quantity
+those intensities enter. How well the sigma itself is settled is
+`std_dev_standard_error`.
 
 ## Limits worth knowing
 

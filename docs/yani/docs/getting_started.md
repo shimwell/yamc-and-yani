@@ -69,10 +69,7 @@ yani.transmutation_fission_yields = "endf-b8.1"
 ```
 
 The split above is not arbitrary. TENDL has no decay or fission-yield
-sublibrary, so those two come from a library that does. Its gamma evaluations
-are photonuclear data, separate from the neutron data used for activation;
-see [TENDL photonuclear data](libraries.md#tendl-photonuclear-data).
-It is still what you want for `reactions`, because it covers far more parent
+sublibrary, so those two come from a library that does. It is still what you want for `reactions`, because it covers far more parent
 nuclides, and that is what decides whether an activation product appears in your
 inventory at all.
 
@@ -147,10 +144,12 @@ problem appears: which product dominates depends entirely on how long you wait.
 
 `Ag106_m1` carries the activity for the first couple of months, then `Ag110_m1`
 takes over for a few hundred days, so what dominates depends on when you look.
-`Ag106` and `Pd109` are gone within days. Past a few years `Ag110_m1` has
-decayed too and `Ag108_m1` is what is left: it never peaks high enough to make
-the five largest, so the grey "other" line is the one still carrying the
-activity at the right-hand edge.
+`Ag106` is gone within hours. Past a few years `Ag110_m1` has decayed too and
+`Ag108_m1` is what is left, with its daughter `Ag108` beside it. `Ag108_m1` is
+never large, three decades below the peak, but it carries nearly all the
+activity at the right-hand edge, and `largest_contributors` ranks a nuclide by
+its share of the total at any step, so it is kept. `Ag109_m1` and `Pd109`,
+about 2% each at shutdown and gone within days, are in the grey "other".
 
 <details>
 <summary>Plotting code</summary>
@@ -159,33 +158,29 @@ activity at the right-hand edge.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.activity(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by share of the activity, the rest summed into "other".
+series = yani.largest_contributors(cooled, units="Bq", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 ax.set_xscale("log"); ax.set_yscale("log")
 # Show six decades. Anything below that has decayed away, and letting it set
 # the y limits squashes the rest of the plot.
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]"); ax.set_ylabel("activity [Bq]")
 ax.legend()
 ```
 
 </details>
 
-Decay heat is the same call with a different observable, and tells a different
-story: `Ag110_m1` climbs from fifth place to third and `Ag109_m1` leaves the
-five altogether, replaced by `Rh106_m1`. What heats the material is energy per
-decay, not decays per second, and an isomeric transition is a cheap decay.
+Decay heat is the same call with a different unit, and picks the same five,
+but the grey "other" line is much smaller: 1% of the heat at shutdown against
+7% of the activity. That line is mostly `Ag109_m1` and `Pd109`, and what heats
+the material is energy per decay, not decays per second: an isomeric transition
+and a soft beta are cheap decays.
 
 ![Decay heat of the foil, by nuclide, against cooling time](images/decay_heat.png)
 
@@ -196,23 +191,18 @@ decay, not decays per second, and an isomeric transition is a cheap decay.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.decay_heat(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by share of the decay heat, the rest summed into "other".
+series = yani.largest_contributors(cooled, units="W", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 ax.set_xscale("log"); ax.set_yscale("log")
 # Show six decades. Anything below that has decayed away, and letting it set
 # the y limits squashes the rest of the plot.
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]"); ax.set_ylabel("decay heat [W]")
 ax.legend()
 ```
@@ -229,9 +219,8 @@ by side.
 
 ![Contact dose rate of the foil, by nuclide, against cooling time](images/contact_dose.png)
 
-Here that costs `Ag109_m1` and `Pd109` their places: third and fourth in the
-activity, neither makes the five largest by dose, and `Rh106_m1` and `Ag108_m1`
-take their seats. Nine of the seventy-one nuclides carrying activity are simply
+Here `Ag108` drops out, since its decays give almost no photons, and
+`Rh106_m1` takes its place. Nine of the seventy-one nuclides carrying activity are simply
 absent: six emit no photons at all, `H3`, `Ru106` and `Pd107` among them, and
 three, `Ag104_m1`, `Rh100_m1` and `Rh108_m1`, are short-lived isomers whose decay
 records carry a gamma energy but no photon lines for the dose to use.
@@ -241,8 +230,8 @@ The dose itself is `Ag106_m1`'s out to twenty days, 96 to 99% of it, and
 have no equivalent of, is the flat line the total settles onto: `Ag108_m1` has a
 438 year half-life, so across the whole ten years it neither grows nor decays,
 and at the right-hand edge it is the entire dose. Three and a half decades below
-the peak and last in the five for most of the plot, it is nonetheless what
-decides whether the foil can be handled once the rest has gone.
+the peak, it is nonetheless what decides whether the foil can be handled once
+the rest has gone, which is why it heads the ranking.
 
 <details>
 <summary>Plotting code</summary>
@@ -251,25 +240,20 @@ decides whether the foil can be handled once the rest has gone.
 import matplotlib.pyplot as plt
 
 cooled = steps[2:]                         # after the initial state and the irradiation
-per_step = [m.contact_dose(by_nuclide=True) for m in cooled]
-
-# The five largest by peak value, everything else summed into "other".
-keys = {k for d in per_step for k in d}
-peak = {k: max(d.get(k, 0.0) for d in per_step) for k in keys}
-top = [k for k, _ in sorted(peak.items(), key=lambda kv: -kv[1])[:5]]
+# The five dominant nuclides by share of the contact dose, the rest summed into "other".
+series = yani.largest_contributors(cooled, units="Gy/h", count=5)
+peak = max(map(max, series.values()))
 
 fig, ax = plt.subplots()
-for name in top:
-    ax.plot(days, [d.get(name, 0.0) for d in per_step], marker="o", label=name)
-ax.plot(days, [sum(v for k, v in d.items() if k not in top) for d in per_step],
-        marker="o", color="grey", label="other")
+for name, values in series.items():
+    ax.plot(days, values, marker="o", label=name, color="grey" if name == "other" else None)
 
 # The total is a line of its own here, since "can this be handled" is a question
 # about the sum rather than about which nuclide is responsible for it.
 ax.plot(days, [m.contact_dose() for m in cooled], color="black", label="total")
 
 ax.set_xscale("log"); ax.set_yscale("log")
-ax.set_ylim(max(peak.values()) / 1e6, max(peak.values()) * 4)
+ax.set_ylim(peak / 1e6, peak * 4)
 ax.set_xlabel("time after shutdown [days]")
 ax.set_ylabel("contact dose rate [Gy/h]")
 ax.legend()

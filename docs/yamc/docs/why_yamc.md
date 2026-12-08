@@ -30,7 +30,9 @@ a colleague without Python or a demo in a course. See
 ## Accurate
 
 Cross sections are used on the evaluation's own energy grid, with no multigroup
-collapse. See [Method](method.md).
+collapse, and bound nuclides such as H in water or C in graphite scatter by
+their thermal scattering tables, on the CPU and the GPU alike. See
+[Method](method.md) and [Thermal scattering](materials.md#thermal-scattering).
 
 Statistics are kept per history, with no batches to choose, and each tally
 result carries automatic reliability checks on its error, variance of variance

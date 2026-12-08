@@ -74,12 +74,12 @@ information, summarised.
 
 ## What each library publishes
 
-A calculation needs cross sections and four transmutation subsections, and each
+A calculation needs neutron cross sections and four transmutation subsections, and each
 is set on its own, so a network can take each part from wherever publishes it.
 Hover a column heading for what it holds; the list under the table says the same.
 
 !!! note "Cross sections or reactions?"
-    There is one set of cross sections, and it is the first column. The
+    There is one set of cross sections, the neutron cross sections in the first column. The
     `reactions` subsection is not a second set: it holds no cross sections, only
     the network of which reaction on which nuclide makes which product. The
     cross sections decide **how fast** each reaction runs and the network decides
@@ -87,30 +87,33 @@ Hover a column heading for what it holds; the list under the table says the same
     two can come from different libraries. More in
     [The two that both say reactions](usage.md#the-two-that-both-say-reactions).
 
-| library | <abbr title="neutron_cross_section_data: cross sections sigma(E) for each nuclide, folded with the spectrum into reaction rates. Decides how fast each reaction runs. The only cross sections a calculation uses.">cross sections</abbr> | <abbr title="transmutation_decay_data: half-lives, decay modes, decay energies and decay photon lines. Decides how the inventory decays and what it emits.">`decay`</abbr> | <abbr title="transmutation_reactions: the network of which reaction on which nuclide makes which product, with its Q. Holds no cross sections. Decides which products can be made at all.">`reactions`</abbr> | <abbr title="transmutation_fission_yields: which fission products a fission makes, and how many. Only read when something fissions.">`fission_yields`</abbr> | <abbr title="transmutation_branch_ratios: how a reaction's product splits between ground and metastable states, against incident energy.">`branching`</abbr> |
+| library | <abbr title="cross sections sigma(E) for each nuclide, folded with the spectrum into reaction rates. Decides how fast each reaction runs. The only cross sections a calculation uses.">`neutron_cross_section_data`</abbr> | <abbr title="half-lives, decay modes, decay energies and decay photon lines. Decides how the inventory decays and what it emits.">`transmutation_decay_data`</abbr> | <abbr title="the network of which reaction on which nuclide makes which product, with its Q. Holds no cross sections. Decides which products can be made at all.">`transmutation_reactions`</abbr> | <abbr title="which fission products a fission makes, and how many. Only read when something fissions.">`transmutation_fission_yields`</abbr> | <abbr title="how a reaction's product splits between ground and metastable states, against incident energy.">`transmutation_branch_ratios`</abbr> |
 | --- | --- | :---: | :---: | :---: | :---: |
-| [`endf-b8.1`][cite-endf-b8.1] | neutron + photoatomic | yes | yes | yes | yes |
-| [`jeff-4.0`][cite-jeff-4.0] | neutron | yes | yes | yes | yes |
-| [`jendl-5.0`][cite-jendl-5.0] | neutron + photoatomic | yes | yes | yes | yes |
-| [`fendl-3.2d`][cite-fendl-3.2d] | neutron + photoatomic | -- | yes | -- | yes |
-| [`tendl-2025`][cite-tendl-2025] | neutron + photonuclear (data only) | -- | yes | -- | yes |
-| [`tendl-2017`][cite-tendl-2017] | neutron + photonuclear (data only) | -- | yes | -- | yes |
+| [`endf-b8.1`][cite-endf-b8.1] | yes | yes | yes | yes | yes |
+| [`jeff-4.0`][cite-jeff-4.0] | yes | yes | yes | yes | yes |
+| [`jendl-5.0`][cite-jendl-5.0] | yes | yes | yes | yes | yes |
+| [`fendl-3.2d`][cite-fendl-3.2d] | yes | -- | yes | -- | yes |
+| [`tendl-2025`][cite-tendl-2025] | yes | -- | yes | -- | yes |
+| [`tendl-2017`][cite-tendl-2017] | yes | -- | yes | -- | yes |
 
-- **cross sections**, set by `neutron_cross_section_data`: cross sections
-  against energy for each nuclide, folded with the spectrum into reaction rates.
-  They decide how fast each reaction runs.
-- **`decay`**, set by `transmutation_decay_data`: half-lives, decay modes, decay
+- **`neutron_cross_section_data`**: cross sections against energy for each
+  nuclide, folded with the spectrum into reaction rates. They decide how fast
+  each reaction runs.
+- **`transmutation_decay_data`**, the `decay` subsection: half-lives, decay modes, decay
   energies and decay photon lines. They decide how the inventory decays and what
   it emits.
-- **`reactions`**, set by `transmutation_reactions`: which reaction on which
+- **`transmutation_reactions`**, the `reactions` subsection: which reaction on which
   nuclide makes which product, and its Q. It decides which products can be made
   at all, and holds no cross sections.
-- **`fission_yields`**, set by `transmutation_fission_yields`: which fission
+- **`transmutation_fission_yields`**, the `fission_yields` subsection: which fission
   products a fission makes, and how many.
-- **`branching`**, set by `transmutation_branch_ratios`: how a reaction's
+- **`transmutation_branch_ratios`**, the `branching` subsection: how a reaction's
   product splits between its ground and metastable states.
 
-[TENDL][cite-tendl] has neutron and photonuclear evaluations, but no decay or fission-yield
+Photon data is not listed: no YANI calculation reads it. The photon
+attenuation behind `contact_dose()` is a built-in tabulation.
+
+[TENDL][cite-tendl] has neutron evaluations, but no decay or fission-yield
 sublibrary, so those two must come from one of the three that do. It is still
 what you want for `reactions`, because it covers far more parent nuclides, and
 that is what decides whether an activation product appears in your inventory at
@@ -126,12 +129,6 @@ covariances.
 Pointing a subsection at a library that does not publish it fails immediately,
 naming what that library does have, rather than solving to an inventory that is
 quietly missing a route.
-
-The `cross sections` column lists different kinds of evaluated data. YANI's
-activation rates use neutron cross sections. Photoatomic data matters when a
-decay photon spectrum is transported in yamc; it is not the photonuclear data
-in TENDL. JEFF's photonuclear sublibrary is not processed as photoatomic data,
-and FENDL's photoatomic data carries no atomic relaxation.
 
 ### UKAEA decay data and UKFY fission yields
 
@@ -172,60 +169,23 @@ about 0.5 GB, against 2.8 MB for ENDF/B-VIII.1's, because every parent is
 evaluated at 37 energies. The first run that reads it downloads it, and later
 runs read it from the cache.
 
-### TENDL photonuclear data
-
-[TENDL-2025][cite-tendl-2025] and [TENDL-2017][cite-tendl-2017] publish the gamma evaluations of `TENDL-g.tgz`
-beside the neutron data: 2,850 targets in TENDL-2025's release `2026-11-14`
-and 2,809 in TENDL-2017's `2026-11-15`. These describe photonuclear reactions
-on nuclides, not photoatomic interactions on elements.
-
-Output lives under `photonuclear/{Nuclide}.arrow/`:
-
-- `photonuclear.arrow` holds MF=3 cross sections on their original energy grids,
-  Q values and ENDF interpolation, in eV and barns.
-- `photonuclear_sections.arrow` preserves every original ENDF section,
-  including outgoing-particle distributions.
-- `version.json` identifies `particle="photonuclear"` and `scope="evaluated"`.
-
-The particle index and release manifest list the available evaluations and
-files. These are evaluated data, not transport-ready secondary distributions.
-`Material.transmute()` remains neutron-flux driven and does not consume these
-tables, and yamc does not yet sample photonuclear collisions. In particular,
-TENDL gamma data cannot replace a photoatomic `photon/` library.
-
-For a local evaluation, the converter and readback are available on this wheel:
-
-<!-- doctest: skip -->
-```python
-folder = yani.convert_photonuclear(
-    input_path="g-Fe056.tendl", output_dir="out/photonuclear",
-    library="tendl-2025",
-)
-summary = yani.read_photonuclear_from_arrow(folder)
-print(summary["name"], summary["mts"])
-```
-
-The readback checks the Arrow cross sections against the preserved MF=3 source.
-Neither neutron NJOY processing nor auxiliary atomic tabulations are needed.
-
 ## How big each library is
 
-The neutron, photoatomic and photonuclear counts are from each library's
-current release (`2026-11-13`, and `2026-11-14` for TENDL-2025 and
-`2026-11-15` for TENDL-2017); the other columns were counted from release
-`2026-10-12.1`. `--` means the release does not publish the category, rather
-than publishing an empty one.
+The neutron counts are from each library's current release (`2026-11-13`,
+and `2026-11-14` for TENDL-2025 and `2026-11-15` for TENDL-2017); the other
+columns were counted from release `2026-10-12.1`. `--` means the release does
+not publish the category, rather than publishing an empty one.
 
-| library | neutron | photoatomic elements | photonuclear targets | reaction edges | branching channels | decay nuclides | covariance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [`endf-b8.1`][cite-endf-b8.1] | 557 | 100 | -- | 12,444 | 917 | 3,820 | 48% |
-| [`jeff-4.0`][cite-jeff-4.0] | 593 | -- | -- | 81,045 | 8,362 | 3,851 | 99% |
-| [`jendl-5.0`][cite-jendl-5.0] | 795 | 100 | -- | 145,117 | 5,397 | 4,070 | 13% |
-| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 61 | -- | 27,814 | 652 | -- | 35% |
-| [`tendl-2025`][cite-tendl-2025] | 2,848 | -- | 2,850 | 415,154 | 40,934 | -- | 100% |
-| [`tendl-2017`][cite-tendl-2017] | 2,801 | -- | 2,809 | 417,434 | 41,185 | -- | 100% |
+| library | neutron | reaction edges | branching channels | decay nuclides | covariance |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`endf-b8.1`][cite-endf-b8.1] | 557 | 12,444 | 917 | 3,820 | 48% |
+| [`jeff-4.0`][cite-jeff-4.0] | 593 | 81,045 | 8,362 | 3,851 | 99% |
+| [`jendl-5.0`][cite-jendl-5.0] | 795 | 145,117 | 5,397 | 4,070 | 13% |
+| [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,814 | 652 | -- | 35% |
+| [`tendl-2025`][cite-tendl-2025] | 2,848 | 415,154 | 40,934 | -- | 100% |
+| [`tendl-2017`][cite-tendl-2017] | 2,801 | 417,434 | 41,185 | -- | 100% |
 
-`neutron` and `photoatomic elements` are evaluations, one per nuclide and one per element.
+`neutron` is the number of evaluations, one per nuclide.
 `reaction edges` is how many `(parent, reaction, product)` triples the network
 holds, which is the number that decides whether a product is reachable at all;
 the isomeric overlay adds more at solve time, 12,817 rather than 12,444 on
@@ -444,16 +404,3 @@ only an uncertainty run reads. The chains are not small: 88 MB for a TENDL
 network against 67 MB for JENDL-5's complete one, most of it the `(n,X)`
 residual production in `reactions`.
 
-### TENDL chains are not standalone
-
-`TransmutationChain` cannot open a TENDL or FENDL chain on its own, because it
-has no `decay` subsection and the loader wants a complete one. Set the subsections
-individually instead, which is the arrangement the tables above describe:
-
-<!-- doctest: skip -->
-```python
-yani.transmutation_reactions = "tendl-2025"
-yani.transmutation_branch_ratios = "tendl-2025"
-yani.transmutation_decay_data = "endf-b8.1"
-yani.transmutation_fission_yields = "endf-b8.1"
-```

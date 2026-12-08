@@ -234,6 +234,19 @@ sampling: neither ``PhotonSource`` nor coupled photon transport consumes these
 tables yet. A new ``photonuclear/`` folder does not supply a photoatomic
 ``photon/`` folder.
 
+A local evaluation converts with ``convert_photonuclear``, and
+``read_photonuclear_from_arrow`` reads it back, checking the Arrow cross sections
+against the preserved MF=3 source; neither needs NJOY:
+
+<!-- doctest: skip -->
+```python
+folder = yamc.convert_photonuclear(
+    input_path="g-Fe056.tendl", output_dir="out/photonuclear", library="tendl-2025"
+)
+summary = yamc.read_photonuclear_from_arrow(folder)
+print(summary["name"], summary["mts"])
+```
+
 ## How big each library is
 
 The neutron, photoatomic and photonuclear counts are from each library's

@@ -281,8 +281,30 @@ E' = E\,\frac{A^2 + 2A\mu + 1}{(A+1)^2}, \qquad
 \mu_\text{lab} = \frac{1 + A\mu}{\sqrt{A^2 + 2A\mu + 1}}.
 $$
 
-Thermal scattering laws ($S(\alpha,\beta)$) and resonance-corrected elastic
-kernels (DBRC, RVS) are not used.
+Resonance-corrected elastic kernels (DBRC, RVS) are not used.
+
+### Thermal scattering
+
+A nuclide bound by one of its material's thermal scattering tables
+($S(\alpha,\beta)$, set with `s_alpha_beta`) scatters by the table below the
+table's upper energy. There the nuclide's elastic cross section is replaced
+before any collision is sampled, so the flight length, the choice of reaction
+and the kinematics all see the bound data:
+
+$$
+\sigma_\text{el} \leftarrow f\,(\sigma_\text{el,b} + \sigma_\text{inel,b}) + (1-f)\,\sigma_\text{el,free},
+$$
+
+where $f$ is the bound fraction (1 unless the material gives a smaller one). At
+a scatter the bound or free share is chosen in proportion to its cross section;
+a free scatter follows the free gas treatment above. A bound scatter chooses
+elastic or inelastic in proportion to their cross sections, coherent elastic
+from the Bragg edges, incoherent elastic from the Debye-Waller factor, and
+incoherent inelastic from the tabulated outgoing energy and angle
+distributions. Between two table temperatures the bound cross sections are
+blended linearly in $T$ with the same weight as the neutron data, and each
+scatter samples its distributions from one of the two temperatures with that
+weight as its probability. The CPU and GPU share the sampler.
 
 ### Unresolved resonances
 
@@ -781,8 +803,8 @@ stays nominal. Secondary distributions, $\bar\nu$ and fission spectra are not
 perturbed, and photon data carries no covariance: a photon inherits its
 neutron's ratios times the change to the cross section of the reaction that
 made it. The ratios are carried through every tracking mode, survival biasing,
-weight windows and MPI. GPU runs, and overlay, mesh and per-nuclide tallies,
-are refused.
+weight windows and MPI. GPU runs, overlay, mesh, per-nuclide and surface
+tallies, and per-tet density factors are refused.
 
 A transmutation with the "independent" method takes its uncertainty from its
 one transport: the replica weights above give each replica's rates, the

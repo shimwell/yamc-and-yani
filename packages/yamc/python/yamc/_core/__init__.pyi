@@ -114,6 +114,7 @@ __all__ = [
     "get_transmutation_reactions",
     "group_structure",
     "group_structure_names",
+    "largest_contributors",
     "lookup_neutron_cross_section_data",
     "lookup_photon_cross_section_data",
     "mesh_face",
@@ -2624,9 +2625,9 @@ class Material:
             float: The decay time, zero if the limit holds from the start.
         
         Examples:
-            >>> shutdown = results.step_materials(material_id=tile.id)[0]
+            >>> shutdown = results.step_materials(material_id=tile.id)[1]
             >>> shutdown.time_below(10, "uSv/h", time_units="a")
-            2.7...e+05
+            1.1...e+05
         """
     def time_to_clear(self, limit_set: builtins.str, *, metal: builtins.bool = False, apply_default_limit: builtins.bool = True, exclude_daughters: builtins.bool = True, time_units: builtins.str = 's') -> builtins.float:
         r"""
@@ -10834,6 +10835,41 @@ def group_structure_names() -> builtins.list[builtins.str]:
         True
         >>> {n: len(yamc.group_structure(n)) - 1 for n in names[:2]}
         {'XMAS-172': 172, 'VITAMIN-J-175': 175}
+    """
+
+def largest_contributors(materials: typing.Sequence[Material], units: builtins.str, count: builtins.int = 5) -> dict:
+    r"""
+    The dominant nuclides over a series of steps, and the rest summed.
+    
+    The dominant nuclides are the ``count`` with the largest share of the total,
+    at any of the steps, of the quantity ``units`` measures: activity for a unit
+    such as ``"Bq"``, ``"TBq"``, ``"Ci"`` or ``"Bq/kg"``, decay heat for ``"W"``,
+    ``"MeV/s"`` or ``"W/kg"``, and contact dose rate for ``"Gy/h"`` (absorbed
+    dose in air) or ``"Sv/h"`` (effective dose), with any SI prefix. Ranking by
+    share rather than by value keeps a long-lived nuclide that carries the late
+    tail of a cooling curve, however far below the starting total that tail is.
+    The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
+    in those units (contact dose with their default ``build_up``). Every other
+    nuclide is summed into ``"other"``, so at every step the values add up to
+    the total.
+    
+    Args:
+        materials: One ``Material`` per step, such as
+            ``results.step_materials(material_id=...)`` or a slice of it.
+        units: The unit to rank and report in, which also picks the quantity.
+            A total (``"Bq"``, ``"W"``) needs the material's ``volume``; per
+            volume or per mass does not.
+        count: How many nuclides to keep. Defaults to 5.
+    
+    Returns:
+        dict[str, list[float]]: Nuclide to its value in ``units`` at every
+        step, in descending order of largest share (ties by name), followed by
+        ``"other"``, the sum of every nuclide not kept, at every step.
+    
+    Examples:
+        >>> steps = results.step_materials(material_id=foil.id)
+        >>> series = yani.largest_contributors(steps, units="Bq")
+        >>> list(series)   # the five dominant nuclides, then "other"
     """
 
 def lookup_neutron_cross_section_data(nuclide: builtins.str) -> typing.Optional[builtins.str]:
