@@ -192,7 +192,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
 
     // One line per element, with the "nuclear_data" verbosity, as the neutron
     // files are logged.
-    if yamc_nuclide::load_logging_enabled() {
+    if yamc_nuclide::output::verbose().nuclear_data() {
         println!(
             "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
             z,

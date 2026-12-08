@@ -1123,6 +1123,37 @@ irradiated schedule whose material has no drivable nuclide is therefore refused
 up front, naming both what the material holds and what the network has reactions
 for. A decay-only schedule is exempt, since driving nothing is correct for it.
 
+## Output
+
+`yani.verbose` lists what yani prints, as independent flags named as yamc's
+`Model(verbose=...)` names them. It is one setting with `yamc.verbose`.
+
+- `"progress"`: library downloads, and the replicas a `DataUncertainty` run has
+  done, with how many sigmas are still above its convergence target.
+- `"eta"`: elapsed time on those lines, and the time left when the replica count
+  is fixed. Implies `"progress"`.
+- `"summary"`: one line per material at the end of a `DataUncertainty` run
+  (replicas, how the sigmas ended against the target, the sources perturbed and
+  the share of the reaction rate with covariance data), covariance repairs
+  counted in one line, and notices about the data a run reads (a newer release,
+  an offline fallback).
+- `"nuclear_data"`: one line per nuclear-data file as it loads.
+- `"data_gaps"`: every data gap in full, however small, and each covariance
+  repair with its library and reactions.
+
+The default is `["progress", "eta", "summary"]`. An empty list prints nothing
+but warnings: a data gap that holds 0.1% or more of a rate warns whatever the
+setting, since it can change an answer. Everything printed is also in the
+results (`get_data_uncertainty_info()`, the data-gap accessors), so a silent run
+loses nothing.
+
+<!-- doctest: skip -->
+```python
+yani.verbose = []                          # silent, for scripts
+yani.verbose = ["summary", "data_gaps"]    # no progress, every gap in full
+print(yani.verbose)                        # ['summary', 'data_gaps']
+```
+
 ## Where the data comes from
 
 A keyword is resolved on first use, once per process, to the library's current

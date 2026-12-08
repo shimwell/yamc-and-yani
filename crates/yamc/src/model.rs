@@ -4529,15 +4529,11 @@ impl Model {
         let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());
 
         // Log each nuclear-data file as it loads when verbose "nuclear_data" is
-        // set. Scoped to the data-load phase; reset even if loading errors so
-        // the process-global toggle never leaks past this run.
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(true);
-        }
-        let prepared = self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug);
-        if self.verbose.nuclear_data {
-            yamc_nuclide::set_load_logging(false);
-        }
+        // set, for the data-load phase only: the module setting is put back
+        // afterwards, even if loading errors.
+        let prepared = yamc_nuclide::output::with_nuclear_data(self.verbose.nuclear_data, || {
+            self.prepare_transport_data(&mt_filter, has_nuclide_tallies, debug)
+        });
         let data_load_secs = prepared?;
 
         // The draws, tabulated per material for the transport loop.

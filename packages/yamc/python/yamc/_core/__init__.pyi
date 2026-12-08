@@ -112,6 +112,7 @@ __all__ = [
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
     "largest_contributors",
@@ -136,6 +137,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "simulate_shutdown_dose",
     "solid_contact_samples",
     "solid_open_edges",
@@ -10869,6 +10871,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     is unset.
     """
 
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+    """
+
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -11322,6 +11329,19 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     a material with no reaction rates. A rate that then needs it is refused
     when the burnup matrix is built, naming the nuclide and the reaction,
     rather than being solved as though the reaction produced nothing.
+    """
+
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
+    r"""
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
     """
 
 def simulate_shutdown_dose(model: Model, schedule: PulseSchedule, tallies: typing.Sequence[Tally], total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, method: builtins.str = 'n1s', mesh: RegularRectangularMesh | RegularCylindricalMesh | MeshGeometry | None = None, max_runtime: float | tuple[float, str] | None = None, weight_windows: typing.Optional[ShutdownDoseWeightWindows] = None) -> builtins.dict[builtins.str, DoseResult]:

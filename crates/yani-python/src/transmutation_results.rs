@@ -2713,10 +2713,13 @@ impl PyTransmutationResults {
     }
 
     /// Wrap a finished solve, warning once (a ``UserWarning``) when its
-    /// answer rests on data the libraries do not give. Every transmutation
-    /// entry point of both packages returns through this, so they warn alike.
+    /// answer rests on data the libraries do not give: on every gap with
+    /// ``verbose`` ``"data_gaps"``, else on those large enough to matter.
+    /// Every transmutation entry point of both packages returns through this,
+    /// so they warn alike.
     pub fn from_run(py: Python<'_>, inner: TransmutationResults) -> PyResult<Self> {
-        if let Some(summary) = inner.data_gaps_summary() {
+        let all = yamc_nuclide::output::verbose().data_gaps();
+        if let Some(summary) = inner.data_gaps_summary(all) {
             let message = std::ffi::CString::new(summary)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
             PyErr::warn(
