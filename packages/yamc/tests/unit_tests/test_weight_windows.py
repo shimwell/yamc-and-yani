@@ -1439,6 +1439,11 @@ def test_decay_photon_weight_window_reduces_deep_variance():
             seed=1,
         )
         assert wwb.particle == "photon"
+        # Its windows aim at every emitter before time correction, and say so.
+        assert wwb.generation["decay_photons"] is True
+        noted = [f for f in wwb.diagnose() if f["code"] == "decay_photons_not_time_corrected"]
+        assert len(noted) == 1 and noted[0]["severity"] == "info"
+        assert "generate_shutdown_dose_weight_windows" in noted[0]["suggest"]
 
         n = 800_000
         res_a = model().simulate_transport(total_particles=n, seed=7)["decay"]

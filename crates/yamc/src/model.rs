@@ -2903,6 +2903,7 @@ impl Model {
             };
             let windows = if fell_back { grouped } else { imp_windows };
             let report = DeGVRReport {
+                decay_photons: self.use_decay_photons,
                 density_reduction: n,
                 optical_depth,
                 fiducial: none.clone(),
@@ -3150,6 +3151,7 @@ impl Model {
             importance_pass = Some(pass);
         }
         let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
             density_reduction: n,
             optical_depth,
             fiducial: fiducial_pass,
@@ -3396,6 +3398,7 @@ impl Model {
             .map(|(_, p)| p.clone())
             .ok_or("the local ramp ran no pass")?;
         let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
             density_reduction: n,
             optical_depth,
             fiducial: forward_pass,
@@ -3592,6 +3595,7 @@ impl Model {
         let mut local = carried.local;
         local.importance = Some(report);
         let report = DeGVRReport {
+            decay_photons: self.use_decay_photons,
             density_reduction: carried.density_reduction,
             optical_depth: carried.optical_depth,
             fiducial: carried.forward,
@@ -7105,6 +7109,11 @@ pub struct DeGVRReport {
     /// the generator was given.
     #[serde(default)]
     pub mesh: Option<WindowMeshAdaptation>,
+    /// Whether the model's photons were its decay photons
+    /// (`use_decay_photons`): their windows aim at the dose of every emitter
+    /// as the run scores it, before any time correction.
+    #[serde(default)]
+    pub decay_photons: bool,
 }
 
 /// How [`Model::generate_weight_windows_on_adapted_mesh`] chose the window

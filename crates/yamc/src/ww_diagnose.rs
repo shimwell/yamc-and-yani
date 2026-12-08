@@ -559,6 +559,27 @@ pub fn check_generation(
             );
         }
     }
+    if report.decay_photons && p == ParticleType::Photon {
+        out.push(
+            Finding::new("decay_photons_not_time_corrected", Severity::Info, Some(p))
+                .message(
+                    "these are windows for decay photons (use_decay_photons=True). The \
+                     generation aimed them at the dose of every emitter as the run scores it, \
+                     before time correction, since it does not know the irradiation schedule, \
+                     and its importance pass followed one decay photon per collision. Windows \
+                     made for the schedule weigh each emitter by its time correction and follow \
+                     several copies of each decay photon: on a steel slab at shutdown, windows \
+                     from this generation ran at 0.004x analog and windows made for the \
+                     schedule at 21x.",
+                )
+                .suggest(
+                    "For a dose over a schedule, run yamc.simulate_shutdown_dose with windows from \
+                     yamc.generate_shutdown_dose_weight_windows. With these windows, compare a short run \
+                     against one with the neutron windows alone \
+                     (variance_reduction=[w for w in windows if w.particle == \"neutron\"]).",
+                ),
+        );
+    }
     let Some(errors) = report
         .window_relative_error
         .get(field)
