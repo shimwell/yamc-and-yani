@@ -3895,7 +3895,9 @@ class Model:
         (``weight_floor_above_windows``), neighbouring voxels whose windows
         differ by more than ``max_split`` (``steep_neighbours``), the same
         between neighbouring energy groups (``steep_groups``), and bins without
-        a window (``missing_windows``). A run prints the ``"warning"`` ones.
+        a window (``missing_windows``). From the model: particles it transports
+        and its tallies score that no window is for, which run analog
+        (``particles_without_windows``). A run prints the ``"warning"`` ones.
         An empty list when there is nothing to say.
         
         Raises:
@@ -9187,7 +9189,11 @@ class TransportResults:
         and ``unchecked_heavy_crossings``, which say where, and
         ``scores_from_roulette_survivors`` for each tally much of whose second
         moment came from particles that roulette raised in a few window bins
-        though they made little of its mean (a lottery drawn there). Last,
+        though they made little of its mean (a lottery drawn there), and
+        ``tally_disagrees_with_generation`` for each tally that differs from
+        the windows' generation's estimate of it by more than five standard
+        errors in some bins (the model changed since, or one of the two
+        missed contributions: a heavy tail no single run shows). Last,
         ``tally_unscored`` for each tally a run with windows never scored
         (windows that roulette particles away on the way to it), and
         ``tally_undersampled`` for each tally whose scored bins show signs of
@@ -9452,8 +9458,13 @@ class WeightWindowBounds:
           of its windows sat more than ``max_split`` above the median of their
           neighbours and were lowered to that, and ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
-          that (the windows the source particles start in are never moved);
-          ``None`` otherwise.
+          that (the windows the source particles start in are never moved),
+          and ``tally_estimates``, the model's tallies as the pass estimated
+          them under its own windows: a dict by tally name of ``mean`` and
+          ``std_dev`` per bin and ``n_histories`` (tallies of more than
+          100,000 bins left out). A run with these windows compares its
+          tallies with them (``tally_disagrees_with_generation``); ``None``
+          otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
