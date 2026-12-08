@@ -302,6 +302,8 @@ impl PyModel {
         // Parse + validate the variance-reduction list (entry types,
         // multiplicity, weight parameters) so a misconfigured model fails
         // at construction rather than at simulate_transport.
+        let generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(variance_reduction.as_ref());
         let variance_reduction =
             crate::variance_reduction::parse_variance_reduction(variance_reduction.as_ref())?;
 
@@ -398,6 +400,7 @@ impl PyModel {
             last_importance: None,
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: generation_tally_estimates.clone(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -896,6 +899,8 @@ impl PyModel {
     ) -> PyResult<()> {
         self.inner.variance_reduction =
             crate::variance_reduction::parse_variance_reduction(value.as_ref())?;
+        self.inner.generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(value.as_ref());
         Ok(())
     }
 
@@ -1086,7 +1091,9 @@ impl PyModel {
     /// (``weight_floor_above_windows``), neighbouring voxels whose windows
     /// differ by more than ``max_split`` (``steep_neighbours``), the same
     /// between neighbouring energy groups (``steep_groups``), and bins without
-    /// a window (``missing_windows``). A run prints the ``"warning"`` ones.
+    /// a window (``missing_windows``). From the model: particles it transports
+    /// and its tallies score that no window is for, which run analog
+    /// (``particles_without_windows``). A run prints the ``"warning"`` ones.
     /// An empty list when there is nothing to say.
     ///
     /// Raises:
