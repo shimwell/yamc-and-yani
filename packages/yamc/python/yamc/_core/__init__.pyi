@@ -101,6 +101,7 @@ __all__ = [
     "convert_photonuclear",
     "convert_transmutation",
     "cooldown_steps",
+    "cooldown_to",
     "create_test_reaction_product",
     "download_library",
     "enriched",
@@ -123,6 +124,7 @@ __all__ = [
     "mesh_faces_scene_resolved",
     "mesh_to_arrow",
     "mesh_volume_rs",
+    "pulse_train",
     "radionuclide_production",
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
@@ -5367,6 +5369,19 @@ class PulseSchedule:
         order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
         mapping each of these to its transport run's tally result.
         """
+    @property
+    def duration(self) -> builtins.float:
+        r"""
+        The whole timeline in seconds, pulses and cooldowns.
+        """
+    @property
+    def fluence(self) -> builtins.float:
+        r"""
+        Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+        are flux magnitudes (``Material.transmute``), n when they are source
+        strengths (``Model.simulate_transmutation``). ``fluence / duration``
+        is the rate of the pulse that averages the schedule.
+        """
     def __new__(cls, steps: typing.Any) -> PulseSchedule:
         r"""
         Build a schedule from a list of `Pulse` / `Cooldown` steps.
@@ -10609,6 +10624,20 @@ def cooldown_steps(start: typing.Any, stop: typing.Any, n: builtins.int, spacing
     evenly spaced PLOTTED points means log-spaced times.
     """
 
+def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
+    r"""
+    Cooling steps that end at the given times after shutdown, so a decay
+    curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+    (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+    
+    Args:
+        times (list[float | tuple]): Times after shutdown, increasing, each in
+            seconds or as ``(value, unit)``.
+    
+    Returns:
+        list[Cooldown]: One step per time.
+    """
+
 def create_test_reaction_product() -> ReactionProduct:
     r"""
     Test function to create a simple reaction product for testing
@@ -11087,6 +11116,27 @@ def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.f
     to positive volume - so no winding swap or face remapping is needed. The
     work runs on ``threads`` threads, or on rayon's global pool when
     ``threads`` is ``None`` (the default).
+    """
+
+def pulse_train(pulse: Pulse, dwell: typing.Any, count: builtins.int) -> list[Pulse | Cooldown]:
+    r"""
+    ``count`` pulses with a dwell between each, ending on a burn: the steps of
+    a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+    
+    Args:
+        pulse (Pulse): One burn, repeated (the same object, so its source is
+            shared by every burn).
+        dwell (float | tuple): The time between burns, in seconds or as
+            ``(value, unit)``.
+        count (int): How many burns.
+    
+    Returns:
+        list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+        of them gives the train's ``duration`` and ``fluence``.
+    
+    Examples:
+        >>> train = yani.pulse_train(burn, (10, "min"), 332)
+        >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
     """
 
 def radionuclide_production(neutron_files: typing.Sequence[builtins.str]) -> list:

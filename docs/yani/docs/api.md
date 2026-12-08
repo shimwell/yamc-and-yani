@@ -23,6 +23,8 @@ listed below under the names used in examples, such as
 ::: yani.Pulse
 ::: yani.Cooldown
 ::: yani.cooldown_steps
+::: yani.cooldown_to
+::: yani.pulse_train
 ::: yani.PulseSchedule
 ::: yani.NeutronSource
 

@@ -191,7 +191,7 @@ pub use processing::{Member, Processing, ProcessingRun, Rate};
 pub use results::{
     CollapseInputs, CollapseReuse, RateSpectrum, TransmutationResults, UncertaintyBreakdown,
 };
-pub use schedule::{duration_to_seconds, Schedule, ScheduleStep};
+pub use schedule::{cooldown_durations, duration_to_seconds, Schedule, ScheduleStep};
 pub use screening::{ProductScreening, DEFAULT_PRODUCT_THRESHOLD};
 pub use self_shielding::{Shape, Shielding, ShieldingInfo};
 pub use step_estimate::{estimate_step, RateNoise, StepErrorEstimate};
