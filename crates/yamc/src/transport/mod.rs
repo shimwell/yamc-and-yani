@@ -552,6 +552,11 @@ pub(crate) fn transport_particle<T: Tracker>(
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
+    // The history's split copies as of this walk's last collision: copies
+    // split off since then are still where their parent is, heading its way,
+    // and if it reaches a void before colliding, so do they (see
+    // `WeightWindowCounts::split_copies_into_void`).
+    let mut parted = particle_bank.ww_splits();
     while particle.alive {
         let cell_index = match find_or_lose_cell(
             particle,
@@ -699,6 +704,10 @@ pub(crate) fn transport_particle<T: Tracker>(
         // would act, when they do; in a void only to roulette (see
         // `WindowChecks`).
         let in_void = cell_material.is_none();
+        if in_void && particle_bank.ww_splits() > parted {
+            particle_bank.record_split_copies_into_void(particle_bank.ww_splits() - parted);
+            parted = particle_bank.ww_splits();
+        }
         if !in_void {
             check_after_surface_crossing(ctx, particle, cell, rng, particle_bank, tracker);
             // Rouletted away there, it ends here: flown on, it would collide
@@ -889,6 +898,8 @@ pub(crate) fn transport_particle<T: Tracker>(
                 importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
                 let material = cell_material.unwrap().as_ref();
+                // Copies split off before this collision part from it here.
+                parted = particle_bank.ww_splits();
 
                 // Score collision-estimator tallies at the collision site,
                 // before any reaction sampling changes the particle state.
@@ -1998,6 +2009,47 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
 /// drains -- it only limits how many extra copies deep penetration spawns.
 pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 
+/// Whether `particle`s emitted evenly over directions (prompt photons of a
+/// product emitted isotropically) are sent into their window bin's
+/// direction lobe more often: when that particle's windows have lobes. A
+/// source's particles are not: sent into the lobe of their birth bin, they
+/// lost 4x on the photon offset duct of the benchmark suite and gained
+/// nowhere.
+#[inline]
+fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
+    ctx.weight_windows
+        .iter()
+        .any(|w| w.particle == particle && w.direction_lobes.is_some())
+}
+
+/// Send a particle emitted evenly over directions into its window bin's
+/// direction lobe more often: a direction drawn in proportion to the lobe's
+/// importance, the weight divided by it. Unchanged where the bin has no
+/// lobe.
+#[inline]
+fn emit_toward_lobe(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) {
+    let Some(ww) = ctx
+        .weight_windows
+        .iter()
+        .find(|w| w.particle == particle.particle_type)
+    else {
+        return;
+    };
+    let Some(lobe) = ww
+        .locate(particle.position, particle.energy)
+        .and_then(|bin| ww.lobe(bin))
+    else {
+        return;
+    };
+    let direction = lobe.sample(rng);
+    particle.weight /= lobe.importance(direction);
+    particle.direction = direction;
+}
+
 /// Forward importance: enter `particle` into the importance bin it is in
 /// now, at the start of each step (its birth, after a collision changed its
 /// energy, after a window check stopped its flight at a face), and make its
@@ -2022,9 +2074,10 @@ pub(crate) fn importance_here(
     };
     state.current = particle.importance_entry;
     if let Some(bin) = bins.locate_ahead(particle) {
-        particle.importance_entry = state.enter(
+        particle.importance_entry = state.enter_toward(
             particle.importance_entry,
             bin,
+            particle.direction,
             particle.weight * ctx.window_factor,
         );
     }
@@ -2048,8 +2101,9 @@ pub(crate) fn importance_flight(
     // The weight as the windows count it: a decay-photon copy's ledger holds
     // what its weight is worth to the dose.
     let weight = particle.weight * ctx.window_factor;
+    let direction = particle.direction;
     bins.walk(particle, distance, |bin| {
-        entry = state.enter(entry, bin, weight);
+        entry = state.enter_toward(entry, bin, direction, weight);
     });
     particle.importance_entry = entry;
 }
@@ -2194,6 +2248,7 @@ fn check_after_surface_crossing<T: Tracker>(
         ww.crossing_acts(
             b,
             particle.position,
+            particle.direction,
             particle.weight * ctx.window_factor,
             true,
         )
@@ -2258,7 +2313,7 @@ pub(crate) fn count_unchecked_crossings(
                 [0, 1, 2].map(|i| particle.position[i] + particle.direction[i] * face.distance);
             if let Some(bin) = face.entered
                 && ww
-                    .bounds_near(bin, at)
+                    .bounds_toward(bin, at, particle.direction)
                     .is_some_and(|(_, upper)| w > upper * limit)
             {
                 map.add(crate::ww_maps::MapField::UncheckedHeavyCrossings, bin, 1);
@@ -2295,6 +2350,7 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
             || !ww.crossing_acts(
                 bin,
                 particle.position,
+                particle.direction,
                 particle.weight * ctx.window_factor,
                 split,
             )
@@ -2337,7 +2393,9 @@ pub(crate) fn apply_window_at<T: Tracker>(
     tracker: &mut T,
 ) {
     use crate::ww_maps::{log_distance_outside, MapField, Side};
-    let Some((lower, upper)) = bin.and_then(|b| ww.bounds_near(b, particle.position)) else {
+    let Some((lower, upper)) =
+        bin.and_then(|b| ww.bounds_toward(b, particle.position, particle.direction))
+    else {
         particle_bank.record_ww_no_window();
         if let (Some(map), Some(bin)) = (map, bin) {
             map.add(MapField::NoWindow, bin, 1);
@@ -2706,6 +2764,26 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         let photon_prod_xs = fast_grid.lookup_photon_prod(i_grid, f);
                         if photon_prod_xs > 0.0 {
                             let (total_xs, _, _, _) = fast_grid.lookup(incoming_energy);
+                            // Photons emitted evenly are sent into their
+                            // window bin's direction lobe more often.
+                            let mut toward_lobe =
+                                |photon: &mut yamc_particle::particle::Particle,
+                                 rng: &mut FastRng| {
+                                    emit_toward_lobe(ctx, photon, rng)
+                                };
+                            let redirect: Option<
+                                yamc_physics::photon::photon_production::PhotonRedirect<
+                                    '_,
+                                    FastRng,
+                                >,
+                            > = if biases_emission(
+                                ctx,
+                                yamc_particle::particle::ParticleType::Photon,
+                            ) {
+                                Some(&mut toward_lobe)
+                            } else {
+                                None
+                            };
                             yamc_physics::photon::photon_production::sample_secondary_photons(
                                 particle,
                                 incoming_energy,
@@ -2720,6 +2798,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 particle_bank,
                                 rng,
                                 inherit,
+                                redirect,
                             );
                         }
                     }
@@ -3904,6 +3983,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            direction_lobes: None,
         };
         let windows = [&ww];
         let cell = make_cell(1);

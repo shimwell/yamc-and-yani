@@ -86,50 +86,45 @@ references.
 ## Results
 
 The default windows, `model.generate_weight_windows()` given only a seed and a
-15 minute `max_runtime`, against analog transport, on the main branch of 5
-December 2026 (with the window mesh fitted to the importance, see
-[Weight windows](weight_windows.md)): figures of merit per CPU second from runs
-of 20 s on 16 threads, three or six run seeds on each of two to four
-generations. The ranges are over the generations.
+15 minute `max_runtime`, against analog transport, on commit `7bede9c`:
+figures of merit per CPU second from three runs of 30 s on 16 threads on
+each of two generations, pooled per generation. The ranges are over the
+generations, and generation is in CPU seconds.
 
-| Case | Analog | Default windows | Speed-up |
-|---|---|---|---|
-| `g_solid` | 0.020 | 44 to 53 | 2200x to 2600x |
-| `g_tungsten` | 0.13 | 94 to 111 | 720x to 840x |
-| `n_water` | 0.60 | 246 to 256 | 410x to 430x |
-| `c_steel_water` | 0.077 | 5.1 to 14 | 66x to 190x |
-| `g_dogleg` | 0.41 | 21 to 29 | 51x to 70x |
-| `n_dogleg` | 0.74 | 21 to 29 | 28x to 39x |
-| `d_steel` | 0.025 | 0.69 to 0.86 | 27x to 34x |
-| `g_offset` | 0.32 | 1.5 to 6.7 | 4.6x to 21x |
-| `n_offset` | 0.61 | 1.4 to 4.4 | 2.3x to 7x |
-| `n_straight` | 32 | 51 to 74 | 1.6x to 2.3x |
-| `c_offset` | 0.12 | 0.002 to 0.37 | 0.02x to 3x |
-| `n_labyrinth` | no score | 4.1 to 4.4 | |
+| Case | Analog | Default windows | Speed-up | Generation, CPU s |
+|---|---|---|---|---|
+| `g_solid` | 0.026 | 38 to 49 | 1500x to 1900x | 481 to 560 |
+| `g_tungsten` | 0.14 | 87 to 94 | 640x to 690x | 827 to 1090 |
+| `n_solid_v10` | 0.15 | 166 to 179 | 1100x to 1200x | 249 to 276 |
+| `n_water` | 0.91 | 336 to 356 | 370x to 390x | 422 to 434 |
+| `c_steel_water` | 0.12 | 27 to 29 | 230x to 240x | 2344 to 3028 |
+| `g_dogleg` | 0.56 | 35 to 43 | 62x to 76x | 519 to 1245 |
+| `n_dogleg` | 1.1 | 37 to 42 | 34x to 38x | 341 to 812 |
+| `g_offset` | 0.43 | 6.7 to 6.9 | 16x | 1211 to 1392 |
+| `n_offset` | 0.91 | 5.4 to 5.6 | 6x | 741 to 982 |
+| `n_straight` | 47 | 75 to 83 | 1.6x to 1.8x | 583 to 596 |
+| `c_offset`, photon detector | 0.15 | 0.78 to 1.2 | 5x to 8x | 4825 to 6053 |
+| `c_offset`, neutron detector | 0.11 | 1.7 to 2.0 | 15x to 18x | (the same generations) |
+| `n_labyrinth` | no score | 6.6 to 6.8 | | 7494 to 8395 |
 
-Generation took most of the time allowed on the hardest cases and a few
-minutes on the rest: about 2 minutes for the neutron ducts, 3 for the water
-and the photon slab, 4 to 10 for the photon ducts and the coupled cases, 10
-for the tungsten shield and the shutdown dose, and 11 to 15 for the labyrinth.
-Some generations shared the machine, so these are upper bounds.
+The means agree with analog within its error, every case within 1.2
+standard deviations. The shutdown dose case, `d_steel`, is not in this run.
 
 A straight duct is the case analog transport already does well: the particles
-that matter fly straight down it. The offset ducts are still the weakest
-cases. A few of their runs are dominated by single heavy histories, and the
-windows' gain swings by three to five times between generations: on
-`n_offset` a typical run gives 3 to 5, but one generation's runs include one
-at 0.7 with a variance of the variance (VOV) of 0.55.
+that matter fly straight down it. There a 1% answer takes analog about 210 CPU
+seconds, less than generating windows does.
 
-The coupled offset duct is the weak point:
-- Most of its runs have a VOV of 0.2 to 0.9, the sign of heavy tails.
-- In one generation's runs, one is dominated by a single history: its mean is
-  eight times high, but its relative error (0.88) and VOV (1.0) flag it.
-- A typical run gives about 0.3 to 0.5, below the mean-free-path cubes the
-  window mesh used to be, which gave about 0.7.
+The coupled offset duct's photon detector is still the weak point. Its runs
+are heavy-tailed (a variance of the variance up to 0.58 over three runs), and
+`results.diagnose()` finds most of its second moment coming from roulette
+survivors in a few window bins (`scores_from_roulette_survivors`). Its
+figures of merit say little beyond the order of magnitude.
 
 In the labyrinth analog transport scored nothing in 16 CPU minutes. Both
-generations of windows score, and they agree. Narrowing the spread between
-generations is much of what the suite is now used for.
+generations of windows score, and they agree (1.509e-6 and 1.505e-6, each
+±1.0%). Its generation takes 8 to 9 of the 15 minutes allowed, and its global mesh
+tally still has bins deep in the labyrinth whose variance of the variance is
+above 0.1 (`tally_undersampled`).
 
 ## Add your geometry
 

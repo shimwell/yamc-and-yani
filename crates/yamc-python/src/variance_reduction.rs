@@ -311,6 +311,7 @@ impl PyWeightWindowBounds {
             checks: window_checks(checks.as_deref())?,
             crossing_factor,
             interpolated,
+            direction_lobes: None,
         };
         inner
             .validate()
@@ -357,15 +358,20 @@ impl PyWeightWindowBounds {
     ///   many of those flux-based windows were raised to the lowest window an
     ///   importance set in their energy group, ``peaks_lowered``, how many
     ///   of its windows sat more than ``max_split`` above the median of their
-    ///   neighbours and were lowered to that, and ``troughs_raised``, how
+    ///   neighbours and were lowered to that, ``troughs_raised``, how
     ///   many sat more than ``max_split`` cubed below it and were raised to
     ///   that (the windows the source particles start in are never moved),
-    ///   and ``tally_estimates``, the model's tallies as the pass estimated
-    ///   them under its own windows: a dict by tally name of ``mean`` and
-    ///   ``std_dev`` per bin and ``n_histories`` (tallies of more than
-    ///   100,000 bins left out). A run with these windows compares its
-    ///   tallies with them (``tally_disagrees_with_generation``); ``None``
-    ///   otherwise.
+    ///   ``lobes``, for windows that depend on direction, a dict with
+    ///   ``bins``, how many window bins have a direction lobe,
+    ///   ``median_concentration`` and ``max_concentration`` (a lobe of
+    ///   concentration k falls by e at about ``sqrt(2 / k)`` radians from its
+    ///   peak), or ``None`` for windows without lobes (see
+    ///   ``direction_lobes``), and ``tally_estimates``, the model's tallies
+    ///   as the pass estimated them under its own windows: a dict by tally
+    ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+    ///   (tallies of more than 100,000 bins left out). A run with these
+    ///   windows compares its tallies with them
+    ///   (``tally_disagrees_with_generation``); ``None`` otherwise.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
     ///   passes scored this particle in (two per decade), or with
     ///   ``importance=True`` the groups its importance was estimated in (one
@@ -491,6 +497,25 @@ impl PyWeightWindowBounds {
                     "unresolved_raised",
                     g.report.importance_unresolved_raised.get(g.field).copied(),
                 )?;
+                let lobes = self
+                    .inner
+                    .direction_lobes
+                    .as_ref()
+                    .map(|lobes| -> PyResult<_> {
+                        let mut k: Vec<f64> =
+                            lobes.iter().flatten().map(|l| l.concentration).collect();
+                        k.sort_by(f64::total_cmp);
+                        let ld = PyDict::new(py);
+                        ld.set_item("bins", k.len())?;
+                        ld.set_item(
+                            "median_concentration",
+                            (!k.is_empty()).then(|| k[k.len() / 2]),
+                        )?;
+                        ld.set_item("max_concentration", k.last().copied())?;
+                        Ok(ld)
+                    })
+                    .transpose()?;
+                pd.set_item("lobes", lobes)?;
                 let estimates = PyDict::new(py);
                 for e in &g.report.tally_estimates {
                     let ed = PyDict::new(py);
@@ -574,7 +599,7 @@ impl PyWeightWindowBounds {
     }
 
     /// A SHA-256 hex digest of everything that decides what these windows do:
-    /// the mesh, particle, energy bins, bounds and settings. A run records
+    /// the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
     /// the fingerprint of each particle's windows in ``results.runs`` (its
     /// ``weight_windows``), so results can be traced to the windows behind
     /// them; ``to_arrow`` and ``from_arrow`` keep it.
@@ -664,6 +689,67 @@ impl PyWeightWindowBounds {
     #[setter]
     pub fn set_interpolated(&mut self, interpolated: bool) {
         self.inner.interpolated = interpolated;
+    }
+
+    /// Windows that depend on where a particle heads: per bin (``group *
+    /// num_voxels + voxel``), ``None`` or the lobe of its importance over
+    /// directions as ``(mean, concentration, scale)``. ``mean`` is the unit
+    /// direction the importance peaks in, ``concentration`` how narrow the lobe
+    /// is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
+    /// importance averaged over the directions particles enter the bin with,
+    /// over its average over all directions. The importance toward ``u`` is
+    /// ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
+    /// to an even one. ``scale`` over it, at most 2 (off the directions
+    /// particles entered with, the model is an extrapolation), is the factor
+    /// on the window there. A particle heading into the lobe is worth more than
+    /// the average there and meets a lower bound lowered by it, so it is not
+    /// rouletted up to a weight far above what its path is worth; its upper
+    /// bound stays, as copies split from it would head the same way and, along
+    /// a duct, reach the tally together. One heading away meets both bounds
+    /// raised. A prompt
+    /// photon emitted evenly over directions in a bin with a lobe is sent into
+    /// it more often, its weight divided by the importance toward the direction
+    /// drawn, so tallies stay unbiased (a source's particles are not). Windows
+    /// generated from importances get a lobe in each bin enough scores credit.
+    /// ``None`` for one window in every direction. Settable, to a list of
+    /// ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
+    #[getter]
+    #[allow(clippy::type_complexity)]
+    pub fn direction_lobes(&self) -> Option<Vec<Option<([f64; 3], f64, f64)>>> {
+        self.inner.direction_lobes.as_ref().map(|lobes| {
+            lobes
+                .iter()
+                .map(|l| l.map(|l| (l.mean, l.concentration, l.scale)))
+                .collect()
+        })
+    }
+
+    #[setter]
+    #[allow(clippy::type_complexity)]
+    pub fn set_direction_lobes(
+        &mut self,
+        lobes: Option<Vec<Option<([f64; 3], f64, f64)>>>,
+    ) -> PyResult<()> {
+        let lobes = lobes.map(|lobes| {
+            lobes
+                .into_iter()
+                .map(|l| {
+                    l.map(
+                        |(mean, concentration, scale)| yamc::variance_reduction::DirectionLobe {
+                            mean,
+                            concentration,
+                            scale,
+                        },
+                    )
+                })
+                .collect()
+        });
+        let old = std::mem::replace(&mut self.inner.direction_lobes, lobes);
+        if let Err(e) = self.inner.validate() {
+            self.inner.direction_lobes = old;
+            return Err(pyo3::exceptions::PyValueError::new_err(e));
+        }
+        Ok(())
     }
 
     /// The mesh the windows are defined on.

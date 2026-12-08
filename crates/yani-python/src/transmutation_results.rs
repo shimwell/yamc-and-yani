@@ -1609,10 +1609,11 @@ impl PyTransmutationResults {
     ///   perturbed cross section on a transport run, and the per-branch decay
     ///   emission of a parent whose branching was drawn.
     /// - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-    ///   ``unconverged``: how many replicas ran; whether every tracked sigma
-    ///   reached the target, ``convergence``, for the standard error of a
-    ///   sigma relative to it; whether the 1024-replica cap stopped the run
-    ///   first; and, worst first, every sigma that missed, as dicts of
+    ///   ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+    ///   every tracked sigma reached the target, ``convergence``, for the
+    ///   standard error of a sigma relative to it; whether the 1024-replica
+    ///   cap stopped the run first; whether Ctrl-C stopped it at a block
+    ///   boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
     ///   ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
     ///   ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
     ///   ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -1928,15 +1929,20 @@ impl PyTransmutationResults {
     ///
     /// Raises:
     ///     ValueError: If ``element`` has no dpa: it is not in the material
-    ///         on an irradiated step, or it is a transmutation product with no
-    ///         displacement threshold energy.
+    ///         on an irradiated step, or it has no displacement threshold
+    ///         energy. With ``element`` omitted, if an element the material
+    ///         starts with has none, naming it and its atom fraction: each
+    ///         other element's dpa is still given.
     #[pyo3(signature = (material_id, element = None))]
     fn get_dpa(&self, material_id: u32, element: Option<&str>) -> PyResult<Option<Vec<f64>>> {
         let Some(damage) = self.inner.get_displacement_damage(material_id) else {
             return Ok(None);
         };
         match element {
-            None => Ok(Some(damage.dpa.clone())),
+            None => damage
+                .total_dpa()
+                .map(|dpa| Some(dpa.to_vec()))
+                .map_err(PyValueError::new_err),
             Some(el) => damage
                 .element_dpa
                 .get(el)

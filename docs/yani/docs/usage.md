@@ -187,6 +187,35 @@ concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=
 list(yani.materials.pnnl)          # every name in the compendium
 ```
 
+`yani.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yani.enriched` and the density you want, or pass `density=` to `material()`.
+
+<!-- doctest: skip -->
+```python
+wall = yani.materials.fusion.material(key="Eurofer97", volume=1000.0)
+yani.materials.fusion.entry("Eurofer97")["source"]
+```
+
 Pass `volume` at construction for either route: it is what turns the solver's
 atom densities into the atom counts that activity and decay heat need.
 
@@ -483,8 +512,11 @@ at each step's composition; cooldowns add nothing. An element's dpa is
 `0.8 * E_damage / (2 * E_d)` (the NRT model, ASTM E521), with the displacement
 threshold energy `E_d` from ASTM E521, or from the OECD-NEA 2015 report
 "Primary Radiation Damage in Materials" for an element E521 does not cover.
-`displacement_energies={"Fe": 40.0}` replaces them, and an element in neither
-must be given there. The material total weights the elements by atom fraction.
+`displacement_energies={"Fe": 40.0}` replaces them. The material total weights
+the elements by atom fraction, so it needs an `E_d` for every element the
+material starts with: without one, `get_dpa(material_id)` raises, naming the
+element and its atom fraction, while `get_dpa(material_id, element=...)` still
+gives every other element's dpa.
 `get_displacement_damage_info` names the `E_d` used for each element and its
 source, the transmutation products whose data has no MT=444
 (`without_damage_energy`) and the product elements with no `E_d`, hydrogen and
@@ -1752,6 +1784,11 @@ fixes its count before the transport, 256 at the default target. The photon
 spectrum line by line and the contact dose are not judged, since their dose
 quantity and build-up are chosen when they are read; every `Estimate` carries
 its own `std_dev_standard_error`.
+
+Ctrl-C does not lose the replicas solved so far: the run stops at the end of
+the 64 it is solving and returns results built from those done, with
+`stopped_early` set in `get_data_uncertainty_info` and `unconverged` saying how
+far each sigma got.
 
 Nine sources can be perturbed, and `DataUncertainty.available_sources()` names
 them:

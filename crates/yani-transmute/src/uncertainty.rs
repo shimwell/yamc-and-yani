@@ -353,6 +353,25 @@ pub fn check_convergence(convergence: f64) -> Result<(), String> {
 
 /// Replicas are added in blocks, and convergence is judged between blocks.
 pub(crate) const BLOCK: usize = 64;
+
+/// How a front end tells a replica loop the user interrupted it.
+static INTERRUPT: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Install the check a replica loop calls at each block boundary. When it
+/// returns true the run stops there, with the replicas done, and its info
+/// records `stopped_early`. Python installs one that consumes a Ctrl-C.
+pub fn set_interrupt_check(check: fn() -> bool) {
+    let _ = INTERRUPT.set(check);
+}
+
+/// Whether the user asked the run to stop; says so on stderr when they did.
+pub(crate) fn interrupted(replicas: usize) -> bool {
+    let stop = INTERRUPT.get().is_some_and(|check| check());
+    if stop {
+        eprintln!("interrupted: stopping with the {replicas} replicas done");
+    }
+    stop
+}
 /// Below this the run does not stop whatever the target says. The standard
 /// error rests on a sample kurtosis, which is itself noisy on a few dozen
 /// replicas and reads low on a heavy tail that has not shown yet, so a loose
@@ -509,11 +528,15 @@ pub struct Info {
     /// Whether the run stopped on `MAX_SAMPLES` with some tracked sigma
     /// still short of the target, or with replica weights, on the replicas
     /// its transport carried ([`transport_replicas_for`]). Never set on a
-    /// fixed sample count.
+    /// fixed sample count or an interrupted run.
     pub hit_cap: bool,
     /// Every tracked sigma, by output and step, that did not reach the
     /// target, with the `SE(sigma) / sigma` it did reach, worst first.
     pub unconverged: Vec<Unconverged>,
+    /// Whether the run was interrupted and stopped at a block boundary, with
+    /// the `samples` done then; `unconverged` says how far the sigmas got.
+    #[serde(default)]
+    pub stopped_early: bool,
     /// Whether the Monte Carlo noise in the replicas' spread was measured
     /// and removed from every sigma reported: with transport replica weights,
     /// each replica solved a second time from the even half of the
@@ -1126,6 +1149,9 @@ impl Info {
                 }
             }
         }
+        if self.stopped_early {
+            line += ", stopped early by an interrupt";
+        }
         if !self.sources.is_empty() {
             line += &format!("; perturbed {}", self.sources.join(", "));
         }
@@ -1153,7 +1179,7 @@ impl Info {
         self.converged = self.unconverged.is_empty();
         self.noise_removed = ensemble.noise_scale().is_some();
         self.noisy = ensemble.noisy();
-        self.hit_cap = request.samples.is_none() && !self.converged;
+        self.hit_cap = request.samples.is_none() && !self.converged && !self.stopped_early;
     }
 
     pub(crate) fn add_flux_coverage(&mut self, c: &crate::flux_uncertainty::FluxCoverage) {

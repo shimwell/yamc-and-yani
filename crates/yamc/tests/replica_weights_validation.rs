@@ -296,6 +296,7 @@ fn weight_windows(radius: f64) -> WeightWindowBounds {
         checks: None,
         crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
         interpolated: false,
+        direction_lobes: None,
     }
 }
 

@@ -782,7 +782,8 @@ class DoseResult:
         sigmas (``decay_photon_spectra_folded``), the replica count, the
         ``convergence`` target, whether every time-correction factor's sigma
         reached it (``converged``), whether the replica cap stopped the run
-        (``hit_cap``), the ones that missed (``unconverged``), and what was
+        (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+        (``stopped_early``), the ones that missed (``unconverged``), and what was
         held at nominal (``not_perturbed``).
         """
     @property
@@ -4600,10 +4601,11 @@ class TransmutationResults:
           perturbed cross section on a transport run, and the per-branch decay
           emission of a parent whose branching was drawn.
         - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-          ``unconverged``: how many replicas ran; whether every tracked sigma
-          reached the target, ``convergence``, for the standard error of a
-          sigma relative to it; whether the 1024-replica cap stopped the run
-          first; and, worst first, every sigma that missed, as dicts of
+          ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+          every tracked sigma reached the target, ``convergence``, for the
+          standard error of a sigma relative to it; whether the 1024-replica
+          cap stopped the run first; whether Ctrl-C stopped it at a block
+          boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
           ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
           ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
           ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -4822,8 +4824,10 @@ class TransmutationResults:
         
         Raises:
             ValueError: If ``element`` has no dpa: it is not in the material
-                on an irradiated step, or it is a transmutation product with no
-                displacement threshold energy.
+                on an irradiated step, or it has no displacement threshold
+                energy. With ``element`` omitted, if an element the material
+                starts with has none, naming it and its atom fraction: each
+                other element's dpa is still given.
         """
     def get_damage_energy(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
