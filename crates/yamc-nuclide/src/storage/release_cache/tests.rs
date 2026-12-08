@@ -2248,3 +2248,17 @@ fn a_release_file_is_placed_with_its_folder() {
     assert_eq!(readable_size(1_250_000), "1.2 MB");
     assert_eq!(readable_size(9_800_000_000), "9.8 GB");
 }
+
+#[test]
+fn a_missing_subsection_names_the_libraries_that_publish_it() {
+    let decay = subsection_publishers("transmutation/decay.arrow").unwrap();
+    assert!(
+        decay.starts_with("Libraries that publish decay data: endf-b8.1"),
+        "{decay}"
+    );
+    assert!(!decay.contains("tendl"), "{decay}");
+    assert!(subsection_publishers("transmutation/fission_yields.arrow")
+        .unwrap()
+        .contains("ukfy-4.2"));
+    assert_eq!(subsection_publishers("neutron/Fe56.arrow"), None);
+}

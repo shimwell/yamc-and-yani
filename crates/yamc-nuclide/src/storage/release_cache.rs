@@ -1540,10 +1540,21 @@ fn not_in_release_error(
     } else {
         format!("Available under {parent}/:\n{}", available.join(", "))
     };
+    let publishers = subsection_publishers(dir)
+        .map(|p| format!("\n\n{p}"))
+        .unwrap_or_default();
     format!(
-        "{what} is not available in '{keyword}' (release {}).\n\n{listing}",
+        "{what} is not available in '{keyword}' (release {}).\n\n{listing}{publishers}",
         release.id()
     )
+}
+
+/// For a transmutation subsection directory (`transmutation/decay.arrow`),
+/// the libraries that publish it, so a refusal says where to find it.
+fn subsection_publishers(dir: &str) -> Option<String> {
+    let subsection = dir.strip_prefix("transmutation/")?.strip_suffix(".arrow")?;
+    (!super::url_cache::libraries_with_subsection(subsection).is_empty())
+        .then(|| super::url_cache::publishers_of(subsection))
 }
 
 #[allow(clippy::too_many_arguments)]
