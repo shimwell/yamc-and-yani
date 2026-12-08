@@ -13,7 +13,9 @@ rouletted (killed or promoted); a particle inside the band is left alone.
 Weight is conserved in expectation, so the tally means are unchanged and only
 the variance is reduced.
 
-Weight windows are applied at collisions and run on the CPU only
+Weight windows are checked at collisions and, under surface tracking, as
+particles enter window voxels (see [where windows are
+checked](#where-windows-are-checked)). They run on the CPU only
 (``compute='gpu'`` refuses a model carrying them). They compose with the rest
 of the ``variance_reduction`` list; see [Models](models.md) for that list and
 for survival biasing.
