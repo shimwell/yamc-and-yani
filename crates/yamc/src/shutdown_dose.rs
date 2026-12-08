@@ -265,8 +265,10 @@ pub(crate) struct DoseRunOptions<'a> {
     /// Only the first counts towards a window bin's entries, so a bin is
     /// judged by the decay photons that entered it.
     pub photon_copies: u32,
-    /// A pass of a generation: what `windows` did is neither counted nor
-    /// checked (they are the generation's stand-ins, not its result).
+    /// A pass of a generation: what `windows` did is counted
+    /// ([`Model::last_weight_window_counts`], for the generation's report)
+    /// but not checked (they are the generation's stand-ins, not its
+    /// result).
     pub generation: bool,
 }
 

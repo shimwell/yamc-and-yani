@@ -324,6 +324,38 @@ fn pass_seed(seed: u64, pass: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A generation pass's report entry with what its windows did added: the
+/// particles it transported (sources, decay photons, their copies and split
+/// copies), per history and the most in one, the split copies, and the
+/// histories the split budget cut short. These say what a pass's history
+/// costs against a run's.
+fn with_counts(
+    mut entry: serde_json::Value,
+    counts: Option<&yamc_physics::util::bank::WeightWindowCounts>,
+) -> serde_json::Value {
+    if let (Some(c), Some(map)) = (counts, entry.as_object_mut()) {
+        let per = |n: u64| {
+            if c.histories > 0 {
+                n as f64 / c.histories as f64
+            } else {
+                0.0
+            }
+        };
+        map.insert("particles".into(), c.particles.into());
+        map.insert("particles_per_history".into(), per(c.particles).into());
+        map.insert(
+            "max_particles_per_history".into(),
+            c.max_particles_per_history.into(),
+        );
+        map.insert("split_copies".into(), c.split_copies.into());
+        map.insert(
+            "histories_at_split_budget".into(),
+            c.histories_at_split_budget.into(),
+        );
+    }
+    entry
+}
+
 /// Generate weight windows for a shutdown dose run over `steps` (see the
 /// module docs), the machine being `model` put in `configurations` and
 /// irradiated by `sources` (or its own), the dose scored in `tallies`.
@@ -464,6 +496,7 @@ pub fn generate_shutdown_dose_weight_windows(
     )?;
     let pilot = out.ok_or("the pilot run returned no statistics")?;
     let pilot_secs = pilot_model.last_transport_secs.unwrap_or(0.0);
+    let pilot_counts = pilot_model.last_weight_window_counts;
     let pilot_histories = pilot.per_tally.first().map_or(0, |t| t.n_histories);
     let n_steps = steps.len();
     let means: Vec<Vec<f64>> = pilot.per_tally.iter().map(|t| t.mean.clone()).collect();
@@ -560,8 +593,11 @@ pub fn generate_shutdown_dose_weight_windows(
             "fiducial_histories": flux_report.fiducial.n_histories,
             "asymptotic_histories": flux_report.asymptotic.n_histories,
         },
-        "pilot": {"histories": pilot_histories, "transport_time": pilot_secs},
-        "importance": {
+        "pilot": with_counts(
+            serde_json::json!({"histories": pilot_histories, "transport_time": pilot_secs}),
+            pilot_counts.as_ref(),
+        ),
+        "importance": with_counts(serde_json::json!({
             "histories": out
                 .as_ref()
                 .and_then(|o| o.per_tally.first())
@@ -570,7 +606,7 @@ pub fn generate_shutdown_dose_weight_windows(
             "photon_copies": IMPORTANCE_PHOTON_COPIES,
             "known_share": known_share,
             "resolved_score_share": score_share,
-        },
+        }), pass.last_weight_window_counts.as_ref()),
         "fields": fields
             .iter()
             .map(|f| serde_json::json!({

@@ -1209,8 +1209,9 @@ What comes back:
 <!-- doctest: skip -->
 ```python
 windows.generation            # how they were made: mesh_shape, the flux pass,
-                              # pilot and importance histories and times, the
-                              # share of each window resting on an importance
+                              # pilot and importance histories, times and
+                              # particles per history, the share of each
+                              # window resting on an importance
 windows.diagnose()            # windows resting on an importance along under
                               # half of the dose's paths
 windows.step_weights          # u_s per step
