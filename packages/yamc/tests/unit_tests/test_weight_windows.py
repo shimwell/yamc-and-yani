@@ -454,6 +454,37 @@ def test_weight_window_maps_add_up_to_the_run_totals(tmp_path):
 
 
 @requires_data
+def test_a_run_records_which_windows_it_used(tmp_path):
+    """A run's provenance holds the fingerprint of each particle's windows, as
+    the windows report it, through saving and loading and combining; windows
+    of the same shape from another generation are refused beside its maps."""
+    model, windows, _ = _rod_with_falling_windows()
+    assert len(windows.fingerprint) == 64
+    loaded = yamc.WeightWindowBounds.from_arrow(windows.to_arrow())
+    assert loaded.fingerprint == windows.fingerprint
+
+    results = model.simulate_transport(total_particles=50, seed=1, weight_window_maps=True)
+    assert results.runs[0]["weight_windows"] == {"neutron": windows.fingerprint}
+    other = model.simulate_transport(total_particles=50, seed=2)
+    combined = yamc.combine_results(results, other)
+    assert [r["weight_windows"] for r in combined.runs] == [{"neutron": windows.fingerprint}] * 2
+
+    # Another set of the same shape, a bound apart, is other windows.
+    bounds = list(windows.lower_bounds)
+    bounds[3] *= 2.0
+    regenerated = yamc.WeightWindowBounds(mesh=windows.mesh, lower_bounds=bounds, ratio=5.0)
+    assert regenerated.fingerprint != windows.fingerprint
+    pytest.importorskip("h5py")
+    windows.to_vtkhdf(str(tmp_path / "used.vtkhdf"), results=results)
+    with pytest.raises(ValueError, match="not the ones the run used"):
+        regenerated.to_vtkhdf(str(tmp_path / "other.vtkhdf"), results=results)
+
+    # A run without windows records none.
+    bare = yamc.Model(geometry=model.geometry, source=model.source, tallies=model.tallies)
+    assert bare.simulate_transport(total_particles=10, seed=1).runs[0]["weight_windows"] == {}
+
+
+@requires_data
 def test_maps_say_where_each_tallys_scores_came_from(tmp_path):
     """Windows rising threefold per voxel roulette particles on the way into
     the rod. The maps credit each tally's scores to the bins where roulette

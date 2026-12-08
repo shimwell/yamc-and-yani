@@ -72,6 +72,13 @@ pub struct RunProvenance {
     /// recorded.
     #[serde(default)]
     pub cell_slots: BTreeMap<u32, u32>,
+    /// The weight windows each particle ran under, by particle name
+    /// (`"neutron"`, `"photon"`): their fingerprint (a SHA-256 hex digest of
+    /// the mesh, energy bins, bounds and settings), which loaded windows can
+    /// be checked against. Empty for a run without windows, and when reading
+    /// results written before it was recorded.
+    #[serde(default)]
+    pub weight_windows: BTreeMap<String, String>,
     /// Compute path that produced the run: `"cpu"` or `"gpu"`. GPU runs
     /// carry no Welford merge state and are refused by `combine_results`.
     pub compute: String,

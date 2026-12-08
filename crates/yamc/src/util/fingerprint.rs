@@ -137,6 +137,22 @@ impl Model {
         slots
     }
 
+    /// The fingerprint of the weight windows each particle runs under, by
+    /// particle name. A particle with several sets of windows runs under the
+    /// first.
+    pub fn weight_window_fingerprints(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for w in self.weight_windows() {
+            let name = match w.particle {
+                yamc_particle::ParticleType::Neutron => "neutron",
+                yamc_particle::ParticleType::Photon => "photon",
+            };
+            out.entry(name.to_string())
+                .or_insert_with(|| w.fingerprint());
+        }
+        out
+    }
+
     /// The model's tallies as the last transport left them, finalized with
     /// that run's provenance, so they combine like any `simulate_transport`
     /// result. `n_histories` is what the run actually ran.
@@ -157,6 +173,7 @@ impl Model {
             data_releases: self.data_releases(),
             material_slots: self.material_slots(),
             cell_slots: self.cell_slots(),
+            weight_windows: self.weight_window_fingerprints(),
             compute: compute.to_string(),
             yamc_version,
             mpi_size: crate::mpi_context::mpi_size(),

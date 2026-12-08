@@ -984,6 +984,20 @@ that reach them:
   deeper voxels. Large values mean particles split on the way in only to be
   rouletted on the way back.
 
+Every run, with maps or without, records which windows each particle ran
+under: ``results.runs[0]["weight_windows"]`` maps the particle to the
+windows' ``fingerprint``, a hash of their mesh, energy bins, bounds and
+settings that saving and loading them keeps. ``to_vtkhdf(path,
+results=...)`` refuses windows whose fingerprint is not the run's, so a map
+cannot be written beside the bounds of another generation on the same mesh,
+and when comparing runs the record says which windows each used:
+
+<!-- doctest: skip -->
+```python
+used = results.runs[0]["weight_windows"]  # {"neutron": "3f9a...", ...}
+assert used["neutron"] == windows.fingerprint
+```
+
 Maps hold about 120 bytes per bin (energy group times voxel), 120 MB for a million
 bins, and on a 3,300-voxel concrete shield they slowed transport by about
 12%, so they are off by default. They cost no extra particles, and the means

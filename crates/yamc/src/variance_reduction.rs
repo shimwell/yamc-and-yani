@@ -330,6 +330,36 @@ impl WeightWindowBounds {
         self.checks.is_none_or(|c| c.collision)
     }
 
+    /// A SHA-256 hex digest of everything that decides what the windows do:
+    /// the mesh, particle, energy bins, bounds and settings. A run records
+    /// the fingerprint of each particle's windows in its provenance, so its
+    /// results can be traced to the windows behind them; saving the windows
+    /// to Arrow and loading them back keeps it.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        // Streams the JSON into the hash: the bounds of a large mesh would
+        // make a string of tens of megabytes.
+        struct Hashing(Sha256);
+        impl std::io::Write for Hashing {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.update(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut hashing = Hashing(Sha256::new());
+        serde_json::to_writer(&mut hashing, self)
+            .expect("weight windows are plain data and serialize to JSON");
+        hashing
+            .0
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     /// Whether a crossing check of `bin`'s window at `position` (see
     /// [`Self::bounds_near`]) would act on `weight`: the weight is more than
     /// [`Self::crossing_factor`] outside the window, or below the weight
@@ -1886,6 +1916,24 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+        }
+    }
+
+    #[test]
+    fn a_fingerprint_changes_with_anything_that_changes_what_the_windows_do() {
+        let base = wwb(vec![0.1; 4], vec![0.5; 4], None);
+        let fp = base.fingerprint();
+        assert_eq!(fp.len(), 64);
+        assert_eq!(base.clone().fingerprint(), fp);
+        let mut bound = base.clone();
+        bound.lower_bounds[2] = 0.2;
+        let mut setting = base.clone();
+        setting.max_split = 5;
+        let mut particle = base.clone();
+        particle.particle = ParticleType::Photon;
+        let grouped = wwb(vec![0.1; 8], vec![0.5; 8], Some(vec![1e-5, 1e5, 2e7]));
+        for other in [bound, setting, particle, grouped] {
+            assert_ne!(other.fingerprint(), fp);
         }
     }
 
