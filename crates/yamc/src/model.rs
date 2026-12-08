@@ -1666,6 +1666,7 @@ impl Model {
         let request = ImportanceRequest {
             bins: bins.clone(),
             credit,
+            by_direction: true,
         };
         // The credited tallies' convergence, which a refining stage stops on:
         // one target over every tally when all are credited, else one per
@@ -1981,6 +1982,11 @@ impl Model {
             });
             let mut lower = vec![-1.0; merged.len() * nv];
             let mut resolved = vec![false; merged.len() * nv];
+            // With importances by direction, each resolved bin's lobe, where
+            // its sums by direction rest on enough scores.
+            let by_direction = tally.by_direction.as_deref();
+            let mut lobes: Option<Vec<Option<crate::variance_reduction::DirectionLobe>>> =
+                by_direction.map(|_| vec![None; merged.len() * nv]);
             let mut credit_through = vec![0.0; merged.len() * nv];
             let mut scored_through = vec![0u64; merged.len() * nv];
             let (mut from_importance, mut windowed) = (0usize, 0usize);
@@ -2001,6 +2007,27 @@ impl Model {
                         }
                     }
                     lower[m * nv + v] = l;
+                    if let (Some(l), Some(dt)) = (lobes.as_mut(), by_direction)
+                        && resolved[m * nv + v]
+                    {
+                        let mut sums = [0.0; 8];
+                        let (mut e, mut n) = (0u64, 0u64);
+                        for &b in &fine {
+                            for (a, x) in sums.iter_mut().zip(&dt.sums[b]) {
+                                *a += x;
+                            }
+                            e += dt.entries[b];
+                            n += dt.scored[b];
+                        }
+                        if e >= IMPORTANCE_MIN_ENTRIES && n >= IMPORTANCE_LOBE_MIN_SCORED {
+                            l[m * nv + v] = crate::variance_reduction::DirectionLobe::fit(
+                                [sums[0], sums[1], sums[2]],
+                                sums[3],
+                                [sums[4], sums[5], sums[6]],
+                                sums[7],
+                            );
+                        }
+                    }
                 }
             }
             unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
@@ -2022,6 +2049,8 @@ impl Model {
                 lower_bounds: lower,
                 upper_bounds: upper,
                 particle,
+                // Windows none of whose bins got a lobe ignore direction.
+                direction_lobes: lobes.filter(|l| l.iter().any(Option::is_some)),
                 ..single[i].clone()
             });
         }
@@ -3569,6 +3598,7 @@ impl Model {
         pass.importance_estimation = Some(ImportanceRequest {
             bins: ImportanceBins::new(vec![neutron.clone(), photon.clone()])?,
             credit: vec![Some((0, vec![1.0; n_cells])), Some((1, vec![1.0; n_cells]))],
+            by_direction: false,
         });
         pass.simulate_transport(settings)?;
         let report = DeGVRPass::of(&pass)?;
@@ -4887,6 +4917,11 @@ impl Model {
                                 request.bins.n_bins(),
                                 request.credit.clone(),
                             );
+                            let importance = if request.by_direction {
+                                importance.with_directions()
+                            } else {
+                                importance
+                            };
                             // A shutdown dose pass credits its copies' scores
                             // by what they add to the time-corrected rows.
                             let importance =
@@ -7378,6 +7413,11 @@ pub(crate) const IMPORTANCE_MIN_ENTRIES: u64 = 20;
 /// See [`IMPORTANCE_MIN_ENTRIES`].
 pub(crate) const IMPORTANCE_MIN_SCORED: u64 = 10;
 
+/// Bins whose entries and turns went on to score fewer times than this get
+/// no direction lobe: the direction of a mean resultant from a few scores
+/// is mostly noise, and a lobe from it would turn windows the wrong way.
+pub(crate) const IMPORTANCE_LOBE_MIN_SCORED: u64 = 30;
+
 /// Fine bins whose entries went on to score fewer times than this take no
 /// part in merging automatic groups of windows from importances: at about
 /// 1/sqrt(30) their importances are good to 20%, inside the window ratio.
@@ -7929,6 +7969,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            direction_lobes: None,
         }
     }
 
