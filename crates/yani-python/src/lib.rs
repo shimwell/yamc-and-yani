@@ -167,6 +167,8 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         config::lookup_photon_cross_section_data,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(config::get_verbose, m)?)?;
+    m.add_function(wrap_pyfunction!(config::set_verbose, m)?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::set_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_reactions, m)?)?;

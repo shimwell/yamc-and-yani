@@ -326,7 +326,9 @@ impl Registry {
         let previous = cached_releases(keyword, &library_dir)
             .into_iter()
             .find(|cached| cached.id() != pointer.release);
-        if let (true, Some(previous)) = (first_use, previous) {
+        if let (true, Some(previous), true) =
+            (first_use, previous, crate::output::verbose().summary())
+        {
             println!(
                 "yamc: updated {keyword} from {} to {}: every {keyword} file this run reads \
                  comes from {}, downloaded and verified where the cache does not hold it yet.",
@@ -535,13 +537,15 @@ impl Registry {
                             &self.root()?,
                         ));
                     };
-                    println!(
+                    if crate::output::verbose().summary() {
+                        println!(
                         "yamc: could not reach the nuclear-data origin for {keyword} ({reason}); \
                          using cached release {} (manifest sha256 {}), verified when it was \
                          downloaded.",
                         pick.id(),
                         pick.release.manifest_sha256
                     );
+                    }
                     self.record_use(keyword, pick.record(true));
                     *chosen = Some(Arc::clone(pick));
                 }
@@ -651,7 +655,7 @@ impl Registry {
             }
             drop_superseded(&local, &fetched.staged);
             // A prefetch counts nuclides instead.
-            if !super::url_cache::batch::quiet() {
+            if crate::output::verbose().progress() && !super::url_cache::batch::quiet() {
                 if fetched.is_whole() {
                     println!(
                         "{what}: {keyword} release {}, the origin answered a range request for \
@@ -700,7 +704,7 @@ impl Registry {
         let names: Vec<String> = files.iter().map(|f| section_name(f).to_string()).collect();
         drop_superseded(local, &names);
         // A prefetch counts nuclides instead.
-        if !super::url_cache::batch::quiet() {
+        if crate::output::verbose().progress() && !super::url_cache::batch::quiet() {
             println!(
                 "{what}: {keyword} release {}, downloaded and verified {} file(s), {} bytes -> {}",
                 release.id(),
@@ -897,7 +901,7 @@ impl Registry {
             already_present: selected.len() - needed.len(),
         };
         if needed.is_empty() {
-            println!(
+            crate::progress_line!(
                 "{keyword} release {id}: all {} file(s) of {} are already in {}, verified",
                 selected.len(),
                 parts.join(", "),
@@ -913,7 +917,7 @@ impl Registry {
                 format!("copying {copied} file(s) from the cache and downloading {fetched}")
             }
         };
-        println!(
+        crate::progress_line!(
             "{keyword} release {id}: {how} ({}) of {} into {}, each verified against the \
              release manifest{}",
             readable_size(needed_bytes),
@@ -1012,7 +1016,7 @@ impl Registry {
         if report.already_present > 0 {
             done.push(format!("{} already there", report.already_present));
         }
-        println!(
+        crate::progress_line!(
             "{keyword} release {id}: {} -> {}",
             done.join("; "),
             into.display()
@@ -1103,7 +1107,7 @@ impl LibraryProgress {
         let done = p.downloaded + p.copied + p.already;
         if done < self.files && self.printed.elapsed() >= Self::EVERY {
             let bytes = p.downloaded_bytes + p.copied_bytes;
-            println!(
+            crate::progress_line!(
                 "{}: {done} of {} file(s), {} of {}",
                 self.label,
                 self.files,
@@ -1162,7 +1166,7 @@ fn fetch_into(
                     placed.copied_bytes += file.bytes;
                     continue;
                 }
-                Some(source) => println!(
+                Some(source) => crate::progress_line!(
                     "yamc: {} does not match the release manifest; downloading {} instead of \
                      copying it",
                     source.display(),
@@ -1304,7 +1308,7 @@ fn unverified<'a>(selected: &[&'a ManifestFile], dest: &Path) -> Vec<&'a Manifes
         .copied()
         .partition(|f| dest.join(&f.path).is_file());
     if !present.is_empty() {
-        println!(
+        crate::progress_line!(
             "yamc: checking the {} file(s) already in {} against the release manifest",
             present.len(),
             dest.display()
@@ -1629,7 +1633,7 @@ fn cached_releases(keyword: &str, library_dir: &Path) -> Vec<CachedRelease> {
 }
 
 fn log_from_cache(keyword: &str, release: &str, what: &str, local: &Path) {
-    if crate::load_logging_enabled() {
+    if crate::output::verbose().nuclear_data() {
         println!(
             "{what}: {keyword} release {release}, from cache {}",
             local.display()

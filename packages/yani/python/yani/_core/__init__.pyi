@@ -48,6 +48,7 @@ __all__ = [
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
     "largest_contributors",
@@ -64,6 +65,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "transmute",
     "verify_library",
 ]
@@ -5963,6 +5965,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     is unset.
     """
 
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+    """
+
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -6331,6 +6338,19 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     a material with no reaction rates. A rate that then needs it is refused
     when the burnup matrix is built, naming the nuclide and the reaction,
     rather than being solved as though the reaction produced nothing.
+    """
+
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
+    r"""
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
     """
 
 def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:

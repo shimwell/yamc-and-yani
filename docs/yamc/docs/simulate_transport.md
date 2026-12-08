@@ -143,6 +143,13 @@ print(model.verbose)                       # ['eta', 'tally', 'summary']
 model.verbose = ["progress", "summary"]
 ```
 
+What the nuclear-data and transmutation side prints outside a transport run
+(library downloads, `DataUncertainty` replicas and summaries, data gaps) is the
+module setting `yamc.verbose`, the same flags plus `"data_gaps"` for every data
+gap and covariance repair in full. It defaults to
+`["progress", "eta", "summary"]`; `yamc.verbose = []` silences it. A `Model`
+asking for `"nuclear_data"` logs its own data loads whatever `yamc.verbose` is.
+
 ### Threading
 
 By default all available CPU cores are used. Specify a thread count explicitly:

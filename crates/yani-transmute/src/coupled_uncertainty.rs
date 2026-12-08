@@ -437,6 +437,7 @@ impl CoupledReplicas {
         }
         let cap = request.samples.unwrap_or(MAX_SAMPLES);
         let mut replica: u64 = 0;
+        let progress = yamc_nuclide::output::Progress::start("DataUncertainty replicas");
         while (replica as usize) < cap {
             let end = (replica as usize + BLOCK).min(cap) as u64;
             while replica < end {
@@ -466,11 +467,24 @@ impl CoupledReplicas {
                 }
                 replica += 1;
             }
-            if request.samples.is_none()
-                && reports
-                    .values_mut()
-                    .all(|(e, _)| e.may_stop(chain, request.convergence))
-            {
+            if request.samples.is_some() {
+                progress.line(replica as usize, Some(cap), "");
+                continue;
+            }
+            // Every material holds the same replica count, so either all
+            // judge or none do.
+            let left: Option<usize> = reports
+                .values_mut()
+                .map(|(e, _)| e.unconverged_left(chain, request.convergence))
+                .sum();
+            let detail = left.map_or(String::new(), |n| {
+                format!(
+                    "{n} sigma(s) above the {}% target",
+                    100.0 * request.convergence
+                )
+            });
+            progress.line(replica as usize, None, &detail);
+            if left == Some(0) {
                 break;
             }
         }

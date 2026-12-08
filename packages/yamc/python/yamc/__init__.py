@@ -48,6 +48,7 @@ from yamc._core import (  # noqa: F811
     Tracks as Tracks,
     WeightWindowBounds as WeightWindowBounds,
     get_transmutation_decay_data as _get_transmutation_decay_data,
+    get_verbose as _get_verbose,
     get_transmutation_reactions as _get_transmutation_reactions,
     get_transmutation_fission_yields as _get_transmutation_fission_yields,
     get_transmutation_branch_ratios as _get_transmutation_branch_ratios,
@@ -57,6 +58,7 @@ from yamc._core import (  # noqa: F811
     lookup_photon_cross_section_data as lookup_photon_cross_section_data,  # noqa: F401
     lookup_neutron_cross_section_data as lookup_neutron_cross_section_data,  # noqa: F401  (public helper)
     set_transmutation_decay_data as _set_transmutation_decay_data,
+    set_verbose as _set_verbose,
     set_transmutation_reactions as _set_transmutation_reactions,
     set_transmutation_fission_yields as _set_transmutation_fission_yields,
     set_transmutation_branch_ratios as _set_transmutation_branch_ratios,
@@ -109,6 +111,14 @@ class _YamcModule(types.ModuleType):
     @transmutation_decay_data.setter
     def transmutation_decay_data(self, value):
         _set_transmutation_decay_data(value)
+
+    @property
+    def verbose(self):
+        return _get_verbose()
+
+    @verbose.setter
+    def verbose(self, value):
+        _set_verbose(value)
 
     @property
     def transmutation_reactions(self):

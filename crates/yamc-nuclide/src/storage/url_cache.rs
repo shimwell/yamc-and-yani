@@ -1980,7 +1980,7 @@ fn download_sections(
     // A prefetch counts nuclides instead, which reads better than a line
     // each when there are hundreds.
     if !batch::quiet() {
-        println!(
+        crate::progress_line!(
             "Downloading {} section(s) to cache: {} -> {:?}",
             wanted.len(),
             base_url,

@@ -2154,53 +2154,47 @@ impl PyModel {
 
         // With verbose "nuclear_data", log the chain file and each nuclide file
         // as they load (resolve_chain loads the chain; transmute loads the
-        // per-nuclide cross sections). Process-global toggle, reset on every
-        // path so it never leaks past this call.
+        // per-nuclide cross sections), then put the module setting back.
         let log_loads = self.inner.verbose.nuclear_data;
-        if log_loads {
-            yamc_nuclide::set_load_logging(true);
-        }
-        // A step with a source rate runs transport and irradiates, so it reads
-        // every subsection; a schedule that only cools reads the decay data.
-        let materials = self.inner.geometry.materials();
-        let chain_use = yamc_nuclide::config::ChainUse::transmutation(
-            core_schedule.steps().iter().any(|step| step.rate > 0.0),
-            materials
-                .iter()
-                .flat_map(|m| m.nuclides.keys().map(String::as_str)),
-        );
-        let outcome = crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
-            let chain = loaded.chain;
-            let branch = loaded.branch;
-            let parts = loaded.parts;
-            // Release GIL during long-running transport computation
-            let uncertainty = data_uncertainty.map(|u| u.inner);
-            let result = py.detach(|| {
-                self.inner
-                    .transmute_with_tallies(
-                        &method,
-                        &core_schedule,
-                        chain,
-                        branch,
-                        parts,
-                        &settings,
-                        uncertainty.as_ref(),
-                        product_threshold,
-                        processing,
-                    )
-                    .map_err(|e| e.to_string())
-            });
-            match result {
-                Ok((results, tallies)) => {
-                    crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+        yamc_nuclide::output::with_nuclear_data(log_loads, || {
+            // A step with a source rate runs transport and irradiates, so it reads
+            // every subsection; a schedule that only cools reads the decay data.
+            let materials = self.inner.geometry.materials();
+            let chain_use = yamc_nuclide::config::ChainUse::transmutation(
+                core_schedule.steps().iter().any(|step| step.rate > 0.0),
+                materials
+                    .iter()
+                    .flat_map(|m| m.nuclides.keys().map(String::as_str)),
+            );
+            crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
+                let chain = loaded.chain;
+                let branch = loaded.branch;
+                let parts = loaded.parts;
+                // Release GIL during long-running transport computation
+                let uncertainty = data_uncertainty.map(|u| u.inner);
+                let result = py.detach(|| {
+                    self.inner
+                        .transmute_with_tallies(
+                            &method,
+                            &core_schedule,
+                            chain,
+                            branch,
+                            parts,
+                            &settings,
+                            uncertainty.as_ref(),
+                            product_threshold,
+                            processing,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+                match result {
+                    Ok((results, tallies)) => {
+                        crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+                    }
+                    Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
                 }
-                Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
-            }
-        });
-        if log_loads {
-            yamc_nuclide::set_load_logging(false);
-        }
-        outcome
+            })
+        })
     }
 }
 
