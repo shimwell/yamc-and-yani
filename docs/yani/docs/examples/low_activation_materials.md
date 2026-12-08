@@ -25,8 +25,9 @@ The first-wall spectrum is the one assumed in
 comes from a transport calculation, which
 [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
-Each alloy is given by mass with its impurities at their specified maxima,
-since they decide the long-lived activity.
+Each alloy comes from [`yani.materials.fusion`](../usage.md#materials), by mass with its impurities at their specified
+maxima where a specification gives them, since they decide the long-lived
+activity.
 
 ```python
 import yani
@@ -44,31 +45,9 @@ first_wall = yani.NeutronSource(
     )
 )
 
-stainless = yani.Material(
-    composition={
-        "Fe": 0.6485, "Cr": 0.175, "Ni": 0.1225, "Mo": 0.025, "Mn": 0.018,
-        "Si": 0.005, "Cu": 0.003, "Ti": 0.001, "N": 0.0007, "C": 0.0003,
-        "P": 0.00025, "Co": 0.0005, "Nb": 0.0001, "Ta": 0.0001,
-        "S": 0.00005, "B": 0.00002,
-    },
-    fraction_type="mass", density=7.93, name="316L(N)-IG",
-)
-eurofer = yani.Material(
-    composition={
-        "Fe": 0.8882, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002,
-        "Ta": 0.0012, "C": 0.0011, "N": 0.0003, "Si": 0.0005, "Ni": 0.00005,
-        "Mo": 0.00005, "Cu": 0.00005, "Co": 0.00005, "Nb": 0.00001,
-    },
-    fraction_type="mass", density=7.75, name="Eurofer97",
-)
-vanadium = yani.Material(
-    composition={
-        "V": 0.9183, "Cr": 0.04, "Ti": 0.04, "Si": 0.0004, "O": 0.0003,
-        "N": 0.0001, "C": 0.0001, "Al": 0.0001, "Fe": 0.0001, "Mo": 0.00001,
-        "Nb": 0.000001,
-    },
-    fraction_type="mass", density=6.05, name="V-4Cr-4Ti",
-)
+stainless = yani.materials.fusion["316L(N)-IG"]
+eurofer = yani.materials.fusion["Eurofer97"]
+vanadium = yani.materials.fusion["V-4Cr-4Ti"]
 alloys = [stainless, eurofer, vanadium]
 ```
 

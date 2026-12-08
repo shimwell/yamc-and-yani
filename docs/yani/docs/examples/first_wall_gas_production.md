@@ -24,8 +24,8 @@ The first-wall spectrum is the one assumed in
 transport calculation, which
 [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
-Eurofer97 is given by mass, with iron the balance and the impurities at their
-specified maxima.
+Eurofer97 comes from [`yani.materials.fusion`](../usage.md#materials), by mass with iron the balance and the
+impurities at their specified maxima.
 
 ```python
 import yani
@@ -43,17 +43,7 @@ first_wall = yani.NeutronSource(
     )
 )
 
-# Eurofer97 by mass, iron the balance, impurities at their specified maxima.
-eurofer = yani.Material(
-    composition={
-        "Fe": 0.8882, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002,
-        "Ta": 0.0012, "C": 0.0011, "N": 0.0003, "Si": 0.0005, "Ni": 0.00005,
-        "Mo": 0.00005, "Cu": 0.00005, "Co": 0.00005, "Nb": 0.00001,
-    },
-    fraction_type="mass",
-    density=7.75,
-    name="Eurofer97",
-)
+eurofer = yani.materials.fusion["Eurofer97"]
 ```
 
 ## Irradiate and read the gas
