@@ -427,19 +427,40 @@ impl PyTransmutationResults {
     /// ``times[i]``, which step ``i`` ends in. Something that belongs to a
     /// step rather than a state, such as its duration, its source rate or its
     /// reaction rates, is reported at the state the step ends in.
+    ///
+    /// Raises when a batch solved its materials on different timelines;
+    /// ``get_material_times(material_id)`` gives each one's.
     #[getter]
-    fn times(&self) -> Vec<f64> {
-        self.inner.times.clone()
+    fn times(&self) -> PyResult<Vec<f64>> {
+        self.one_timeline("times")?;
+        Ok(self.inner.times.clone())
+    }
+
+    /// Cumulative times [s] of ``material_id``'s states, indexed as its
+    /// per-step lists: ``times`` when every material shares one timeline, and
+    /// that material's own when a batch solved materials on different ones.
+    /// Empty if the material is not in the results.
+    #[pyo3(name = "get_material_times")]
+    fn times_of(&self, material_id: u32) -> Vec<f64> {
+        if self.inner.materials.contains_key(&material_id) {
+            self.inner.times_of(material_id).to_vec()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Duration of each step [s], indexed as ``times``: entry ``i`` is the
     /// step that ends at ``times[i]``, and entry 0, the initial composition
     /// that no step led to, is 0.
+    ///
+    /// Raises when a batch solved its materials on different timelines, as
+    /// ``times`` does.
     #[getter]
-    fn timesteps(&self) -> Vec<f64> {
-        std::iter::once(0.0)
+    fn timesteps(&self) -> PyResult<Vec<f64>> {
+        self.one_timeline("timesteps")?;
+        Ok(std::iter::once(0.0)
             .chain(self.inner.timesteps.iter().copied())
-            .collect()
+            .collect())
     }
 
     /// Time since shutdown for each state, indexed as ``times``.
@@ -709,9 +730,13 @@ impl PyTransmutationResults {
 
     /// Number of steps; ``times`` and every per-step list hold one more
     /// entry, for the initial composition.
+    ///
+    /// Raises when a batch solved its materials on different timelines, as
+    /// ``times`` does.
     #[getter]
-    fn num_steps(&self) -> usize {
-        self.inner.num_steps()
+    fn num_steps(&self) -> PyResult<usize> {
+        self.one_timeline("num_steps")?;
+        Ok(self.inner.num_steps())
     }
 
     /// Get the evolution of a specific nuclide over all timesteps.
@@ -2685,11 +2710,31 @@ impl PyTransmutationResults {
     }
 
     fn __repr__(&self) -> String {
+        let steps = if self.inner.own_timelines.is_empty() {
+            self.inner.num_steps().to_string()
+        } else {
+            "per material".to_string()
+        };
         format!(
-            "TransmutationResults(steps={}, materials={})",
-            self.inner.num_steps(),
+            "TransmutationResults(steps={steps}, materials={})",
             self.inner.materials.len()
         )
+    }
+}
+
+impl PyTransmutationResults {
+    /// Refuse a getter that answers for every material at once when the
+    /// materials do not share one timeline.
+    fn one_timeline(&self, getter: &str) -> PyResult<()> {
+        if self.inner.own_timelines.is_empty() {
+            return Ok(());
+        }
+        let mut ids: Vec<u32> = self.inner.materials.keys().copied().collect();
+        ids.sort_unstable();
+        Err(PyValueError::new_err(format!(
+            "{getter}: materials {ids:?} were solved on different timelines; \
+             get_material_times(material_id) gives each one's"
+        )))
     }
 }
 

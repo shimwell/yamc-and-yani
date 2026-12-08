@@ -616,9 +616,14 @@ results.collapse_reuse                           # {"performed": ..., "requested
 ```
 
 Pass one schedule for every material, or one per material in the same order.
-Each schedule carries that material's own spectra and flux magnitudes, but all
-of them must share one timeline: the same durations, irradiating on the same
-steps. What a Python loop would repeat is done once: the chain is read once,
+Each schedule carries that material's own spectra and flux magnitudes. The
+schedules need not share a timeline: materials whose durations, or whose
+irradiating steps, differ are solved one timeline at a time into the one
+result, and `results.get_material_times(material_id)` gives each material's
+times (`times`, `timesteps` and `num_steps`, which answer for every material at
+once, then raise). With `processing`, which solves its materials together step
+by step, every schedule must share one timeline. What a Python loop would
+repeat is done once: the chain is read once,
 each nuclide's cross sections are decoded once for every material that needs
 them, and a collapse runs once per distinct spectrum, composition, temperature
 and shielding, so cells of one steel that saw the same spectrum share it

@@ -68,9 +68,12 @@ average = yani.Pulse(rate=fluence / span, duration=span, source=first_wall)
 
 cooling = yani.cooldown_steps((1, "s"), (1, "a"), 50)
 pulsed, continuous = eurofer("pulsed"), eurofer("continuous")
-pulsed_results = pulsed.transmute(schedule=yani.PulseSchedule(steps=steps + cooling))
-continuous_results = continuous.transmute(
-    schedule=yani.PulseSchedule(steps=[average] + cooling)
+results = yani.transmute(
+    materials=[pulsed, continuous],
+    schedules=[
+        yani.PulseSchedule(steps=steps + cooling),
+        yani.PulseSchedule(steps=[average] + cooling),
+    ],
 )
 print(f"{len(steps)} steps against 1, average flux {average.rate:.3g} n/cm2/s")
 ```
@@ -79,22 +82,23 @@ print(f"{len(steps)} steps against 1, average flux {average.rate:.3g} n/cm2/s")
 663 steps against 1, average flux 4.62e+14 n/cm2/s
 ```
 
-The two schedules have different numbers of steps, so they are two
-`transmute` calls: the batch [`yani.transmute`](../usage.md#several-materials-at-once)
-solves materials that share one timeline.
+The two schedules have different numbers of steps. The batch
+[`yani.transmute`](../usage.md#several-materials-at-once) solves each on its
+own timeline into one result, and `get_material_times(material_id)` gives each
+material's times.
 
 ## Compare the decay heat
 
 ```python
 import matplotlib.pyplot as plt
 
-def cooled(results: yani.TransmutationResults, material: yani.Material) -> list[yani.Material]:
+def cooled(material: yani.Material) -> list[yani.Material]:
     return results.step_materials(material_id=material.id)[-len(cooling):]
 
-seconds = continuous_results.cooling_times(continuous.id, units="s")[2:]
+seconds = results.cooling_times(continuous.id, units="s")[2:]
 heat = {
-    "pulsed": [m.decay_heat(units="W/kg") for m in cooled(pulsed_results, pulsed)],
-    "continuous": [m.decay_heat(units="W/kg") for m in cooled(continuous_results, continuous)],
+    "pulsed": [m.decay_heat(units="W/kg") for m in cooled(pulsed)],
+    "continuous": [m.decay_heat(units="W/kg") for m in cooled(continuous)],
 }
 ratio = [p / c for p, c in zip(heat["pulsed"], heat["continuous"])]
 for i in [0, 21, 27, 30, 33, 49]:
