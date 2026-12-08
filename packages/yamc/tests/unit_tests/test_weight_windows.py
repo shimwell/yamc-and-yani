@@ -2077,6 +2077,41 @@ def test_split_copies_that_cross_a_void_together_are_counted():
 
 
 @requires_data
+def test_copies_split_in_a_thin_foil_before_a_void_are_reported():
+    """Copies split at a collision in an aluminium foil far thinner than a
+    mean free path mostly leave it, together, into the void beyond: the run
+    counts them and diagnose() says so."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8]
+    )
+    mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
+    mat.read_nuclear_data({"Al27": str(AL27)})
+    cyl = yamc.Cylinder(axis="z", radius=20.0, boundary="vacuum")
+    z = [yamc.Plane(axis="z", offset=v) for v in (10.0, 10.5)]
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=40.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(region=cyl.below & z0.above & z[0].below),
+        yamc.Cell(region=cyl.below & z[0].above & z[1].below, material=mat),
+        yamc.Cell(region=cyl.below & z[1].above & z1.below),
+    ]
+    model = yamc.Model(
+        geometry=yamc.Geometry(cells),
+        source=yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0])),
+        tallies=[yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="neutron")],
+        variance_reduction=[
+            yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.05] * 8, ratio=5.0, checks=["collision"])
+        ],
+    )
+    result = model.simulate_transport(total_particles=20000, seed=3)
+    s = result.weight_window_stats
+    assert s["split_copies_into_void"] > 0.5 * s["split_copies"] > 0
+    found = {f["code"]: f for f in result.diagnose()}
+    assert found["split_copies_cross_voids"]["severity"] == "info"
+    assert found["split_copies_cross_voids"]["values"]["share"] > 0.5
+
+
+@requires_data
 def test_crossing_checks_need_surface_tracking():
     model, _ = _rod_with_a_void_gap(ratio=5.0, checks=["collision", "entry"])
     model.tracking_mode = "hybrid"
