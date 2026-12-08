@@ -272,8 +272,11 @@ fn density_effect(
 /// Uses the Bethe formula with shell and density effect corrections.
 ///
 /// The TTB energy grid must be in LINEAR space (eV) when this is called.
+/// In eV/cm, with `atom_density` in atoms per barn-cm; public so the TTB
+/// benchmark (`crates/yamc/examples/ttb_thick_target.rs`) can set it
+/// against a reference.
 #[allow(clippy::type_complexity)]
-fn collision_stopping_power(
+pub fn collision_stopping_power(
     ttb_e_grid: &[f64],
     element_data: &[(f64, u32, &[f64], &[f64], f64)], // (atom_density, Z, n_electrons, ionization_energy, I)
     nuclide_awrs: &[f64],                             // AWR for each element/nuclide pair
