@@ -1,4 +1,4 @@
-# Geometry
+# Geometry 
 
 !!! example "See it in use"
     Pictures: [Geometry gallery](gallery/geometry.md), [Visualisation gallery](gallery/visualise.md).
