@@ -504,7 +504,11 @@ def weight_windows_to_vtkhdf(
     ``energy_low_eV`` and ``energy_high_eV`` attributes) when the windows have
     energy bins. A voxel without a window is NaN. Windows
     ``Model.generate_weight_windows`` returned also get
-    ``window_relative_error``, how uncertain each window's flux is.
+    ``window_relative_error``, how uncertain each window's flux is. Windows
+    with direction lobes (``direction_lobes``) also get ``lobe_direction``,
+    the unit vector each bin's importance peaks in (zero where a bin has no
+    lobe, so ParaView's glyphs show them as arrows), ``lobe_concentration``
+    and ``lobe_scale`` (NaN where a bin has none).
 
     With ``results`` from a run with ``weight_window_maps=True``, also writes
     that run's map for these windows' particle, one array per counter and
@@ -523,8 +527,10 @@ def weight_windows_to_vtkhdf(
             ``"m"``, ``"mm"`` or ``"km"``. The bounds are written unchanged.
 
     Raises:
-        ValueError: ``results`` has no map for these windows, or one of a
-            different shape.
+        ValueError: ``results`` has no map for these windows' particle, or
+            its run used other windows: their fingerprints differ (see
+            ``WeightWindowBounds.fingerprint``), or for results that predate
+            fingerprints, the map's shape does.
     """
     _h5py = _require_h5py()
     scale = _length_scale(length_units)
@@ -542,6 +548,17 @@ def weight_windows_to_vtkhdf(
     if generation is not None and generation.get("window_relative_error") is not None:
         error = np.asarray(generation["window_relative_error"], dtype="float64")
         arrays.append(("window_relative_error", error.reshape(n_groups, nz, ny, nx)))
+    lobes = windows.direction_lobes
+    if lobes is not None:
+        direction = np.zeros((len(lobes), 3))
+        concentration = np.full(len(lobes), np.nan)
+        lobe_scale = np.full(len(lobes), np.nan)
+        for b, lobe in enumerate(lobes):
+            if lobe is not None:
+                direction[b], concentration[b], lobe_scale[b] = lobe
+        arrays.append(("lobe_direction", direction.reshape(n_groups, nz, ny, nx, 3)))
+        arrays.append(("lobe_concentration", concentration.reshape(n_groups, nz, ny, nx)))
+        arrays.append(("lobe_scale", lobe_scale.reshape(n_groups, nz, ny, nx)))
     if results is not None:
         arrays += _weight_window_map_arrays(results, windows, (n_groups, nz, ny, nx))
     with _h5py.File(filename, "w") as f:
@@ -566,6 +583,12 @@ def _weight_window_map_arrays(results, windows, shape):
         raise ValueError(
             f"these results carry no weight-window map for {particle}s: run with "
             "simulate_transport(..., weight_window_maps=True) using these windows"
+        )
+    used = {run.get("weight_windows", {}).get(particle) for run in results.runs} - {None}
+    if used and windows.fingerprint not in used:
+        raise ValueError(
+            f"these {particle} windows are not the ones the run used (their fingerprints "
+            "differ, see WeightWindowBounds.fingerprint): write the windows the run used"
         )
     entry = maps[particle]
     if tuple(entry["shape"]) != tuple(shape):

@@ -101,6 +101,7 @@ __all__ = [
     "convert_photonuclear",
     "convert_transmutation",
     "cooldown_steps",
+    "cooldown_to",
     "create_test_reaction_product",
     "download_library",
     "enriched",
@@ -123,6 +124,7 @@ __all__ = [
     "mesh_faces_scene_resolved",
     "mesh_to_arrow",
     "mesh_volume_rs",
+    "pulse_train",
     "radionuclide_production",
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
@@ -1183,7 +1185,8 @@ class DoseResult:
         sigmas (``decay_photon_spectra_folded``), the replica count, the
         ``convergence`` target, whether every time-correction factor's sigma
         reached it (``converged``), whether the replica cap stopped the run
-        (``hit_cap``), the ones that missed (``unconverged``), and what was
+        (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+        (``stopped_early``), the ones that missed (``unconverged``), and what was
         held at nominal (``not_perturbed``).
         """
     @property
@@ -5367,6 +5370,19 @@ class PulseSchedule:
         order. For a mixed-spectrum schedule, pass ``time_correct_tally`` a dict
         mapping each of these to its transport run's tally result.
         """
+    @property
+    def duration(self) -> builtins.float:
+        r"""
+        The whole timeline in seconds, pulses and cooldowns.
+        """
+    @property
+    def fluence(self) -> builtins.float:
+        r"""
+        Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+        are flux magnitudes (``Material.transmute``), n when they are source
+        strengths (``Model.simulate_transmutation``). ``fluence / duration``
+        is the rate of the pulse that averages the schedule.
+        """
     def __new__(cls, steps: typing.Any) -> PulseSchedule:
         r"""
         Build a schedule from a list of `Pulse` / `Cooldown` steps.
@@ -8241,10 +8257,11 @@ class TransmutationResults:
           perturbed cross section on a transport run, and the per-branch decay
           emission of a parent whose branching was drawn.
         - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-          ``unconverged``: how many replicas ran; whether every tracked sigma
-          reached the target, ``convergence``, for the standard error of a
-          sigma relative to it; whether the 1024-replica cap stopped the run
-          first; and, worst first, every sigma that missed, as dicts of
+          ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+          every tracked sigma reached the target, ``convergence``, for the
+          standard error of a sigma relative to it; whether the 1024-replica
+          cap stopped the run first; whether Ctrl-C stopped it at a block
+          boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
           ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
           ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
           ``step`` and the ``relative_standard_error`` it reached. Listed with
@@ -9085,16 +9102,20 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
-        ``mpi_rank``. One
-        entry per ``simulate_transport`` run; concatenated by
-        ``combine_results``.
+        ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+        ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
+        run; concatenated by ``combine_results``.
         
         ``material_slots`` maps each geometry material's id to the first slot
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
         ``cell_slots`` does the same for cells: each geometry cell's id mapped
         to its slot in the geometry's cell list.
+        
+        ``weight_windows`` maps each particle with weight windows
+        (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
+        ran under (see ``WeightWindowBounds.fingerprint``); empty for a run
+        without windows.
         
         ``data_releases`` maps each library keyword the run downloaded data
         from, and the absolute path of each local release folder it read data
@@ -9502,15 +9523,20 @@ class WeightWindowBounds:
           many of those flux-based windows were raised to the lowest window an
           importance set in their energy group, ``peaks_lowered``, how many
           of its windows sat more than ``max_split`` above the median of their
-          neighbours and were lowered to that, and ``troughs_raised``, how
+          neighbours and were lowered to that, ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
           that (the windows the source particles start in are never moved),
-          and ``tally_estimates``, the model's tallies as the pass estimated
-          them under its own windows: a dict by tally name of ``mean`` and
-          ``std_dev`` per bin and ``n_histories`` (tallies of more than
-          100,000 bins left out). A run with these windows compares its
-          tallies with them (``tally_disagrees_with_generation``); ``None``
-          otherwise.
+          ``lobes``, for windows that depend on direction, a dict with
+          ``bins``, how many window bins have a direction lobe,
+          ``median_concentration`` and ``max_concentration`` (a lobe of
+          concentration k falls by e at about ``sqrt(2 / k)`` radians from its
+          peak), or ``None`` for windows without lobes (see
+          ``direction_lobes``), and ``tally_estimates``, the model's tallies
+          as the pass estimated them under its own windows: a dict by tally
+          name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+          (tallies of more than 100,000 bins left out). A run with these
+          windows compares its tallies with them
+          (``tally_disagrees_with_generation``); ``None`` otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
@@ -9575,6 +9601,15 @@ class WeightWindowBounds:
         Particle type these windows apply to (``"neutron"`` or ``"photon"``).
         """
     @property
+    def fingerprint(self) -> builtins.str:
+        r"""
+        A SHA-256 hex digest of everything that decides what these windows do:
+        the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
+        the fingerprint of each particle's windows in ``results.runs`` (its
+        ``weight_windows``), so results can be traced to the windows behind
+        them; ``to_arrow`` and ``from_arrow`` keep it.
+        """
+    @property
     def survival_factor(self) -> builtins.float:
         r"""
         Roulette survivor factor.
@@ -9619,6 +9654,34 @@ class WeightWindowBounds:
         """
     @interpolated.setter
     def interpolated(self, value: builtins.bool) -> None: ...
+    @property
+    def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float]]]]:
+        r"""
+        Windows that depend on where a particle heads: per bin (``group *
+        num_voxels + voxel``), ``None`` or the lobe of its importance over
+        directions as ``(mean, concentration, scale)``. ``mean`` is the unit
+        direction the importance peaks in, ``concentration`` how narrow the lobe
+        is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
+        importance averaged over the directions particles enter the bin with,
+        over its average over all directions. The importance toward ``u`` is
+        ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
+        to an even one. ``scale`` over it, at most 2 (off the directions
+        particles entered with, the model is an extrapolation), is the factor
+        on the window there. A particle heading into the lobe is worth more than
+        the average there and meets a lower bound lowered by it, so it is not
+        rouletted up to a weight far above what its path is worth; its upper
+        bound stays, as copies split from it would head the same way and, along
+        a duct, reach the tally together. One heading away meets both bounds
+        raised. A prompt
+        photon emitted evenly over directions in a bin with a lobe is sent into
+        it more often, its weight divided by the importance toward the direction
+        drawn, so tallies stay unbiased (a source's particles are not). Windows
+        generated from importances get a lobe in each bin enough scores credit.
+        ``None`` for one window in every direction. Settable, to a list of
+        ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
+        """
+    @direction_lobes.setter
+    def direction_lobes(self, value: typing.Optional[typing.Sequence[typing.Optional[tuple[typing.Sequence[builtins.float], builtins.float, builtins.float]]]]) -> None: ...
     @property
     def mesh(self) -> RegularRectangularMesh:
         r"""
@@ -10598,6 +10661,20 @@ def cooldown_steps(start: typing.Any, stop: typing.Any, n: builtins.int, spacing
     evenly spaced PLOTTED points means log-spaced times.
     """
 
+def cooldown_to(times: typing.Sequence[typing.Any]) -> builtins.list[Cooldown]:
+    r"""
+    Cooling steps that end at the given times after shutdown, so a decay
+    curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+    (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+    
+    Args:
+        times (list[float | tuple]): Times after shutdown, increasing, each in
+            seconds or as ``(value, unit)``.
+    
+    Returns:
+        list[Cooldown]: One step per time.
+    """
+
 def create_test_reaction_product() -> ReactionProduct:
     r"""
     Test function to create a simple reaction product for testing
@@ -11076,6 +11153,27 @@ def mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.f
     to positive volume - so no winding swap or face remapping is needed. The
     work runs on ``threads`` threads, or on rayon's global pool when
     ``threads`` is ``None`` (the default).
+    """
+
+def pulse_train(pulse: Pulse, dwell: typing.Any, count: builtins.int) -> list[Pulse | Cooldown]:
+    r"""
+    ``count`` pulses with a dwell between each, ending on a burn: the steps of
+    a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+    
+    Args:
+        pulse (Pulse): One burn, repeated (the same object, so its source is
+            shared by every burn).
+        dwell (float | tuple): The time between burns, in seconds or as
+            ``(value, unit)``.
+        count (int): How many burns.
+    
+    Returns:
+        list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+        of them gives the train's ``duration`` and ``fluence``.
+    
+    Examples:
+        >>> train = yani.pulse_train(burn, (10, "min"), 332)
+        >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
     """
 
 def radionuclide_production(neutron_files: typing.Sequence[builtins.str]) -> list:

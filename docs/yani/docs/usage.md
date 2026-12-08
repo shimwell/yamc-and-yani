@@ -57,6 +57,19 @@ default: decay is exponential, so a linear sweep spends its points on the flat
 tail and misses the early fall. `spacing="linear"` is the other one, and
 anything else raises.
 
+For a curve read at chosen times rather than a sweep, `cooldown_to()` takes the
+times after shutdown each step ends at, and a pulsed machine's operation is
+`pulse_train()`: burns with a dwell between each, ending on a burn. A
+`PulseSchedule` gives its `duration` and `fluence`, so the steady pulse with the
+same fluence is one line:
+
+<!-- doctest: skip -->
+```python
+train = yani.PulseSchedule(yani.pulse_train(burn, (10, "min"), 332))
+average = yani.Pulse(rate=train.fluence / train.duration, duration=train.duration, source=spectrum)
+cooling = yani.cooldown_to([(1, "min"), (1, "h"), (1, "d"), (30, "d"), (1, "a"), (10, "a")])
+```
+
 !!! note "What `rate` means depends on the entry point"
     For standalone `Material.transmute()`, `rate` is the **total flux magnitude**
     in n/cm²/s: the spectrum supplies the shape and `rate` supplies the size. For
@@ -172,6 +185,35 @@ steel = yani.materials.pnnl.material(key="Steel, Stainless 316", volume=1000.0)
 concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=1e6)
 
 list(yani.materials.pnnl)          # every name in the compendium
+```
+
+`yani.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yani.enriched` and the density you want, or pass `density=` to `material()`.
+
+<!-- doctest: skip -->
+```python
+wall = yani.materials.fusion.material(key="Eurofer97", volume=1000.0)
+yani.materials.fusion.entry("Eurofer97")["source"]
 ```
 
 Pass `volume` at construction for either route: it is what turns the solver's
@@ -1742,6 +1784,11 @@ fixes its count before the transport, 256 at the default target. The photon
 spectrum line by line and the contact dose are not judged, since their dose
 quantity and build-up are chosen when they are read; every `Estimate` carries
 its own `std_dev_standard_error`.
+
+Ctrl-C does not lose the replicas solved so far: the run stops at the end of
+the 64 it is solving and returns results built from those done, with
+`stopped_early` set in `get_data_uncertainty_info` and `unconverged` saying how
+far each sigma got.
 
 Nine sources can be perturbed, and `DataUncertainty.available_sources()` names
 them:

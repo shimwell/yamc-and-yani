@@ -308,8 +308,6 @@ publishes
 which does not replace photoatomic transport data. Pointing a transmutation part
 at a library that does not provide it still fails immediately.
 
-TENDL-2025's Li6 and Li7 make no tritium below 30 MeV, whether used as cross sections or as a ``reactions`` network, so use another library wherever lithium matters: see [Lithium in TENDL-2025](nuclear_data_libraries.md#lithium-in-tendl-2025).
-
 A keyword resolves, once per process, to the library's current published
 release: a dated folder such as ``2026-10-10.1`` with a manifest that lists every
 file in it with its size and sha256. Whenever nuclear data is needed, yamc looks

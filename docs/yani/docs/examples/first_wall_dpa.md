@@ -40,16 +40,7 @@ first_wall = yani.NeutronSource(
     )
 )
 
-eurofer = yani.Material(
-    composition={
-        "Fe": 0.8882, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002,
-        "Ta": 0.0012, "C": 0.0011, "N": 0.0003, "Si": 0.0005, "Ni": 0.00005,
-        "Mo": 0.00005, "Cu": 0.00005, "Co": 0.00005, "Nb": 0.00001,
-    },
-    fraction_type="mass",
-    density=7.75,
-    name="Eurofer97",
-)
+eurofer = yani.materials.fusion["Eurofer97"]
 ```
 
 ## Irradiate with displacement damage
@@ -57,10 +48,12 @@ eurofer = yani.Material(
 `displacement_damage=True` adds the NRT dpa to the solve
 ([Displacement damage](../usage.md#displacement-damage)). Each element needs a
 displacement threshold energy. yani has them for most metals, from ASTM E521
-and the OECD-NEA, but not for nitrogen or silicon, and it does not guess them.
-Without them the iron dpa is still reported, but the material total, which
-weights every element, is refused, so they are given here. At the 0.03% and 0.05% the steel holds, a value
-anywhere from 10 to 100 eV moves the total by about half a percent.
+and the OECD-NEA, but not for the light elements and metalloids the steel holds
+as traces (boron, nitrogen, oxygen, silicon, phosphorus and sulphur), and it
+does not guess them. Without them the iron dpa is still reported, but the
+material total, which weights every element, is refused, so they are given
+here. Together they are well under 0.1% of the steel, so a value anywhere from
+10 to 100 eV moves the total by about half a percent.
 
 ```python
 schedule = yani.PulseSchedule(
@@ -69,7 +62,7 @@ schedule = yani.PulseSchedule(
 results = eurofer.transmute(
     schedule=schedule,
     displacement_damage=True,
-    displacement_energies={"N": 25.0, "Si": 25.0},   # eV
+    displacement_energies={el: 25.0 for el in ["B", "N", "O", "Si", "P", "S"]},   # eV
 )
 dpa = results.get_dpa(material_id=eurofer.id)
 iron = results.get_dpa(material_id=eurofer.id, element="Fe")
@@ -87,11 +80,11 @@ print(f"{limit:.0f} dpa after {limit / (dpa[-1] / years[-1]):.2f} full-power yea
 ```
 
 ```text
-after 1 years:  17.6 dpa (iron  17.5), 14.9 appm He per dpa
-after 2 years:  35.2 dpa (iron  35.1), 15.0 appm He per dpa
-after 3 years:  52.8 dpa (iron  52.7), 15.0 appm He per dpa
-after 4 years:  70.4 dpa (iron  70.2), 15.0 appm He per dpa
-after 5 years:  87.9 dpa (iron  87.8), 15.0 appm He per dpa
+after 1 years:  17.6 dpa (iron  17.5), 15.5 appm He per dpa
+after 2 years:  35.2 dpa (iron  35.1), 15.4 appm He per dpa
+after 3 years:  52.8 dpa (iron  52.7), 15.3 appm He per dpa
+after 4 years:  70.4 dpa (iron  70.2), 15.3 appm He per dpa
+after 5 years:  88.0 dpa (iron  87.8), 15.3 appm He per dpa
 20 dpa after 1.14 full-power years
 ```
 

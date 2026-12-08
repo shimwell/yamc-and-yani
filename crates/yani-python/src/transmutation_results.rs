@@ -1609,10 +1609,11 @@ impl PyTransmutationResults {
     ///   perturbed cross section on a transport run, and the per-branch decay
     ///   emission of a parent whose branching was drawn.
     /// - ``samples`` / ``converged`` / ``convergence`` / ``hit_cap`` /
-    ///   ``unconverged``: how many replicas ran; whether every tracked sigma
-    ///   reached the target, ``convergence``, for the standard error of a
-    ///   sigma relative to it; whether the 1024-replica cap stopped the run
-    ///   first; and, worst first, every sigma that missed, as dicts of
+    ///   ``stopped_early`` / ``unconverged``: how many replicas ran; whether
+    ///   every tracked sigma reached the target, ``convergence``, for the
+    ///   standard error of a sigma relative to it; whether the 1024-replica
+    ///   cap stopped the run first; whether Ctrl-C stopped it at a block
+    ///   boundary, with the replicas done then; and, worst first, every sigma that missed, as dicts of
     ///   ``output`` (``"density"``, ``"activity"``, ``"decay_heat"`` or
     ///   ``"decay_photon_rate"``), ``nuclide`` (``None`` for a total),
     ///   ``step`` and the ``relative_standard_error`` it reached. Listed with

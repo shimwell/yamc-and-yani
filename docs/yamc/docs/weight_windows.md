@@ -13,7 +13,9 @@ rouletted (killed or promoted); a particle inside the band is left alone.
 Weight is conserved in expectation, so the tally means are unchanged and only
 the variance is reduced.
 
-Weight windows are applied at collisions and run on the CPU only
+Weight windows are checked at collisions and, under surface tracking, as
+particles enter window voxels (see [where windows are
+checked](#where-windows-are-checked)). They run on the CPU only
 (``compute='gpu'`` refuses a model carrying them). They compose with the rest
 of the ``variance_reduction`` list; see [Models](models.md) for that list and
 for survival biasing.
@@ -43,6 +45,8 @@ model.variance_reduction = windows
   error (see [windows from forward importance](#windows-from-forward-importance)).
   A detector cell's tally gives windows aimed at the detector, a mesh tally
   windows for the mesh, and several tallies windows for all of them at once.
+  Where enough scores show it, a bin's window also depends on where a
+  particle heads (see [windows by direction](#windows-by-direction)).
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) these defaults gave roughly 10x
 one group of flux-based windows, and 200x to 1000x analog on its deep cases
@@ -882,6 +886,128 @@ On a coupled offset duct (photons at a detector behind 150 cm of concrete),
 raised in two bins, though they made 6% of its mean: one in the duct at 51 cm
 for photons of 30 to 100 keV, which scatter off its walls and fly on along it.
 
+### Windows by direction
+
+Where particles stream, a bin's importance depends on where a particle heads:
+a photon in a duct flying on along it is worth far more than one heading into
+the wall. One window per bin is right on average there and wrong for both. A
+photon rouletted up to the window that then flies along the duct reaches the
+detector far heavier than its path is worth, and a few such photons carry the
+tally (``scores_from_roulette_survivors`` above names where).
+
+Windows from importances (the default) therefore learn each bin's importance
+by direction too. Over the entries into a bin and the turns within it (a
+collision that changes a particle's direction), the importance pass sums the
+score each went on to make times its direction, and the weight it entered
+with times its direction. Each sum is fitted with a von Mises-Fisher
+distribution, a mean direction and a concentration, and their ratio gives a
+lobe: the importance toward a direction ``u`` is ``0.5 + 0.5 g(u)`` of the
+bin's average over directions, ``g`` the lobe's density relative to an even
+one. A bin whose importance is nearly even over directions, or which fewer
+than 30 scores credited, gets no lobe.
+
+A lobe acts in two ways.
+
+- **The window depends on the direction.** A particle heading into the lobe
+  meets a lower bound lowered by the importance there, so it is not rouletted
+  up to a weight far above what its path is worth; one heading away meets a
+  window raised, at most twofold. Toward the lobe the upper bound stays: copies
+  split from a particle head the same way until their next collision, and
+  along a duct, where the lobe points, they reach the tally together, the time
+  of many particles for the variance of one.
+- **Prompt photons head into the lobe.** A photon a reaction emits evenly
+  over directions (a capture photon, for one) in a bin with a lobe is sent
+  into it more often, its weight divided by the lobe's importance toward the
+  direction drawn, so the tallies stay unbiased. Photons born where few
+  heading their way would score are no longer the lottery tickets.
+
+<!-- doctest: skip -->
+```python
+windows = model.generate_weight_windows()
+for w in windows:
+    print(w.particle, w.generation["importance"]["lobes"])  # bins with a lobe, concentrations
+    w.to_vtkhdf(f"{w.particle}.vtkhdf")  # lobe_direction, lobe_concentration, lobe_scale
+# One window for every direction instead:
+for w in windows:
+    w.direction_lobes = None
+```
+
+``direction_lobes`` holds, per bin, ``None`` or ``(mean, concentration,
+scale)``: the unit direction the importance peaks in, how narrow the lobe is
+(it falls by e at about ``sqrt(2 / concentration)`` radians from the peak),
+and the importance averaged over the directions particles entered the bin
+with, over its average over all directions. ``to_vtkhdf`` writes the lobes'
+directions as a vector field (arrows in ParaView's Glyph filter), with their
+concentrations and scales. When ``scores_from_roulette_survivors`` still
+fires, its suggestion says whether the worst bin has a lobe: with one, a
+longer generation sharpens it; without, the bin had too few scores.
+
+Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md)
+(default windows, three seeds of 30 s on 16 threads, figures of merit per
+CPU second), lobes lost nowhere beyond the noise:
+
+| Case | Analog | Without lobes | With lobes |
+|---|---|---|---|
+| Coupled offset duct, photon detector | 0.16 | 0.31 to 0.35 | 0.36 to 2.0 |
+| Coupled offset duct, neutron detector | 0.11 | 0.47 | 2.0 to 2.9 |
+| Neutron offset duct | 0.87 | 5.0 to 5.3 | 4.9 to 6.4 |
+| Photon offset duct | 0.42 | 4.0 to 4.2 | 5.7 to 7.6 |
+| Photon dogleg | 0.56 | 37 | 51 |
+| Neutron dogleg | 1.06 | 37 | 38 |
+| Steel and water, coupled | 0.12 | 20 | 32 |
+| Solid shield (neutrons, 10 cm voxels) | 0.14 | 166 | 199 |
+
+Without lobes is one generation per case, run twice for the offset ducts;
+with lobes on the offset ducts is three generations, one per figure in the
+range. The means agree with analog: on the coupled duct's photon detector
+1.609e-4 ± 1.9% against 1.606e-4 ± 5.7%.
+
+The coupled duct's photons are made by neutrons all along the duct and its
+walls. Sent into the lobe at birth, the photons heading down the duct are
+many and light. Its photon detector is still the hardest case: in two of the
+three generations a few heavy histories carried the tally, from bins too few
+scores credited to get a lobe (``scores_from_roulette_survivors`` names
+them).
+
+Toward a lobe only the lower bound drops. Lowering both, as the first
+version did, split the particles heading into the lobe, and the copies of a
+split head the same way until their next collision. On the straight duct the
+lobes point down the duct, and the duct and the detector are void: copies split
+at the duct wall reach the detector together, the time of many particles for
+the variance of one, and particles per history tripled. On the same windows
+(three 30 s runs each, pooled):
+
+| Case | Both bounds lowered | Lower bound only | Upper bound lowered at most twofold |
+|---|---|---|---|
+| Straight duct, generation 1 | 39 | 85 | 71 |
+| Straight duct, generation 2 | 30 | 68 | |
+| Neutron offset duct | 4.8 | 6.3 | 4.9 |
+| Coupled offset duct, photon detector | 0.78 | 1.2 | 0.33 |
+| Coupled offset duct, neutron detector | 2.5 | 2.4 | 2.4 |
+| Photon offset duct | 7.5 | 6.0 | 8.3 |
+| Photon dogleg | 52 | 47 | 50 |
+| Solid shield (neutrons, 10 cm voxels) | 192 | 168 | 193 |
+| Water | 401 | 344 | 383 |
+
+Where copies part soon after a split the extra splitting paid: in the
+shields, at their next collision, and on the photon ducts, at the next wall
+as they head for the bend or along the duct. Lowering the upper bound at most
+twofold kept most of that, but still lost a sixth on the straight duct, the
+case where the windows' lead over OpenMC's is narrowest (see
+[the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
+turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
+
+A lobe raises a window at most twofold. Unbounded, a bin by the neutron
+offset duct's source with a narrow lobe raised the window of the neutrons
+heading away from it 13-fold, and that generation lost (3.1 against 5.0);
+with the bound it gains (5.9). The bound costs the coupled duct about half
+its photon gain in the generation that gained most (2.0 against 3.95), as
+there a strong raise toward the walls is right.
+
+A source's particles are not sent into their birth bin's lobe. Tried on the
+unbounded windows, it lost 4x on the photon offset duct (1.1 against 4.3), a
+quarter on the coupled duct's photons, and gained nowhere.
+
 ## Checks before a run
 
 Windows that cannot work as set are caught before any transport. A bound that
@@ -983,6 +1109,20 @@ that reach them:
   checks at or below the window, typically particles scattering back from
   deeper voxels. Large values mean particles split on the way in only to be
   rouletted on the way back.
+
+Every run, with maps or without, records which windows each particle ran
+under: ``results.runs[0]["weight_windows"]`` maps the particle to the
+windows' ``fingerprint``, a hash of their mesh, energy bins, bounds and
+settings that saving and loading them keeps. ``to_vtkhdf(path,
+results=...)`` refuses windows whose fingerprint is not the run's, so a map
+cannot be written beside the bounds of another generation on the same mesh,
+and when comparing runs the record says which windows each used:
+
+<!-- doctest: skip -->
+```python
+used = results.runs[0]["weight_windows"]  # {"neutron": "3f9a...", ...}
+assert used["neutron"] == windows.fingerprint
+```
 
 Maps hold about 120 bytes per bin (energy group times voxel), 120 MB for a million
 bins, and on a 3,300-voxel concrete shield they slowed transport by about

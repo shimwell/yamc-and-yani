@@ -444,6 +444,82 @@ pub fn cooldown_steps(
     Ok(steps)
 }
 
+/// ``count`` pulses with a dwell between each, ending on a burn: the steps of
+/// a pulsed machine's operation, ``[pulse, dwell, pulse, ..., pulse]``.
+///
+/// Args:
+///     pulse (Pulse): One burn, repeated (the same object, so its source is
+///         shared by every burn).
+///     dwell (float | tuple): The time between burns, in seconds or as
+///         ``(value, unit)``.
+///     count (int): How many burns.
+///
+/// Returns:
+///     list[Pulse | Cooldown]: ``2 * count - 1`` steps. ``PulseSchedule(...)``
+///     of them gives the train's ``duration`` and ``fluence``.
+///
+/// Examples:
+///     >>> train = yani.pulse_train(burn, (10, "min"), 332)
+///     >>> schedule = yani.PulseSchedule(train + yani.cooldown_to([(1, "d"), (1, "a")]))
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[gen_stub(override_return_type(type_repr = "list[Pulse | Cooldown]"))]
+pub fn pulse_train(
+    py: Python<'_>,
+    pulse: Py<PyPulse>,
+    dwell: &Bound<'_, PyAny>,
+    count: usize,
+) -> PyResult<Vec<Py<PyAny>>> {
+    if count == 0 {
+        return Err(PyValueError::new_err("count must be at least 1"));
+    }
+    let dwell: Py<PyAny> = Py::new(
+        py,
+        PyCooldown {
+            layout: None,
+            duration_seconds: parse_duration(dwell)?,
+        },
+    )?
+    .into_any();
+    let pulse = pulse.into_any();
+    Ok((0..2 * count - 1)
+        .map(|i| {
+            if i % 2 == 0 {
+                pulse.clone_ref(py)
+            } else {
+                dwell.clone_ref(py)
+            }
+        })
+        .collect())
+}
+
+/// Cooling steps that end at the given times after shutdown, so a decay
+/// curve is reported at exactly those times: ``[(1, "min"), (1, "h"),
+/// (1, "d")]`` gives steps of 1 min, 59 min and 23 h.
+///
+/// Args:
+///     times (list[float | tuple]): Times after shutdown, increasing, each in
+///         seconds or as ``(value, unit)``.
+///
+/// Returns:
+///     list[Cooldown]: One step per time.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn cooldown_to(times: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<PyCooldown>> {
+    let seconds = times
+        .iter()
+        .map(parse_duration)
+        .collect::<PyResult<Vec<f64>>>()?;
+    Ok(yani_transmute::cooldown_durations(&seconds)
+        .map_err(PyValueError::new_err)?
+        .into_iter()
+        .map(|duration_seconds| PyCooldown {
+            layout: None,
+            duration_seconds,
+        })
+        .collect())
+}
+
 /// The result of time-correcting a tally: dose at the selected cooling step(s).
 ///
 /// `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
@@ -643,7 +719,8 @@ impl PyDoseResult {
     /// sigmas (``decay_photon_spectra_folded``), the replica count, the
     /// ``convergence`` target, whether every time-correction factor's sigma
     /// reached it (``converged``), whether the replica cap stopped the run
-    /// (``hit_cap``), the ones that missed (``unconverged``), and what was
+    /// (``hit_cap``), whether Ctrl-C stopped it at a block boundary
+    /// (``stopped_early``), the ones that missed (``unconverged``), and what was
     /// held at nominal (``not_perturbed``).
     #[getter]
     fn data_uncertainty_info(&self, py: Python<'_>) -> Option<Py<PyAny>> {
@@ -861,6 +938,21 @@ impl PyPulseSchedule {
             .into_iter()
             .map(|(s, _)| s)
             .collect()
+    }
+
+    /// The whole timeline in seconds, pulses and cooldowns.
+    #[getter]
+    fn duration(&self) -> f64 {
+        self.schedule.duration()
+    }
+
+    /// Each pulse's ``rate`` times its duration, summed: n/cm² when the rates
+    /// are flux magnitudes (``Material.transmute``), n when they are source
+    /// strengths (``Model.simulate_transmutation``). ``fluence / duration``
+    /// is the rate of the pulse that averages the schedule.
+    #[getter]
+    fn fluence(&self) -> f64 {
+        self.schedule.fluence()
     }
 
     /// Number of steps in the schedule.
@@ -1209,6 +1301,7 @@ impl PyPulseSchedule {
             info.set_item("converged", ensemble.converged)?;
             info.set_item("convergence", ensemble.convergence)?;
             info.set_item("hit_cap", ensemble.hit_cap)?;
+            info.set_item("stopped_early", ensemble.stopped_early)?;
             info.set_item(
                 "unconverged",
                 crate::data_uncertainty::unconverged_to_list(py, &ensemble.unconverged)?,
