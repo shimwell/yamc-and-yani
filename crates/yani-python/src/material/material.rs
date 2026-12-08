@@ -436,6 +436,10 @@ impl PyMaterial {
     /// transmutation stepper -- keep full precision. ``density`` then reports the
     /// sum of the values. This replaces the old ``Material(comp, density="sum")``.
     ///
+    /// An empty dict is a material holding nothing yet: a ``Processing``
+    /// destination such as a tank that only receives what is extracted, with
+    /// a volume and no made-up composition.
+    ///
     /// Args:
     ///     atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
     ///     name (Optional[str]): Name for the material.
@@ -477,11 +481,6 @@ impl PyMaterial {
                 input_order.push(nuclide.clone());
             }
             densities.insert(nuclide, value);
-        }
-        if densities.is_empty() {
-            return Err(PyValueError::new_err(
-                "from_atom_densities requires at least one nuclide",
-            ));
         }
         // "sum" mode stores composition values as absolute atom densities.
         let mut internal =
@@ -821,6 +820,41 @@ impl PyMaterial {
         self.internal
             .get_atoms_per_barn_cm()
             .map_err(PyValueError::new_err)
+    }
+
+    /// How much of the material, or of each nuclide, there is.
+    ///
+    /// Args:
+    ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+    ///         of the total.
+    ///     units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+    ///         (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+    ///         Alone it is a total, which needs ``volume``. Per volume, such as
+    ///         ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+    ///         ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+    ///         needs only ``density``.
+    ///
+    /// Returns:
+    ///     float | dict[str, float]: The amount in ``units``. Masses are
+    ///     AME2020 atomic masses.
+    ///
+    /// Examples:
+    ///     >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+    ///     >>> steel.amount(units="kg")
+    #[pyo3(signature = (*, by_nuclide=false, units="g"))]
+    fn amount(&self, py: Python<'_>, by_nuclide: bool, units: &str) -> PyResult<Py<PyAny>> {
+        let amounts = self
+            .internal
+            .amount_by_nuclide(units)
+            .map_err(PyValueError::new_err)?;
+        Ok(if by_nuclide {
+            amounts.into_pyobject(py)?.into_any().unbind()
+        } else {
+            // Summed in name order, so the total does not depend on hashing.
+            let named: std::collections::BTreeMap<_, _> = amounts.into_iter().collect();
+            let total: f64 = named.values().sum();
+            total.into_pyobject(py)?.into_any().unbind()
+        })
     }
 
     /// Calculate the radioactive activity of the current material inventory.

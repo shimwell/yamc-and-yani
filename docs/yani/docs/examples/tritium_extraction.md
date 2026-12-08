@@ -45,8 +45,8 @@ does with its
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
 
 The breeder is a cubic metre of Pb-17Li enriched to 90% Li6. The tank is
-outside the machine and is never irradiated. It starts empty, but a material
-needs a composition, so it is given a trace of helium.
+outside the machine and is never irradiated. It starts empty, holding only
+what is extracted into it.
 [`Processing`](../usage.md#continuous-processing) moves the tritium from the
 breeder to the tank with a 2 hour half-time, the time the loop takes to
 extract half of what is in the breeder, and vents the helium the Li6 makes:
@@ -65,7 +65,7 @@ breeder = yani.Material(
     volume=1e6,           # cm3
     name="PbLi breeder",
 )
-tank = yani.Material(composition={"He": 1.0}, density=1e-9, volume=1e5, name="tank")
+tank = yani.Material.from_atom_densities({}, volume=1e5, name="tank")   # starts empty
 
 loop = yani.Processing()
 loop.add_transfer(breeder, "H3", rate=(2, "h"), rate_units="half-time", destination=tank)
@@ -90,9 +90,11 @@ print(results.material_ids)
 
 def tritium_grams(material: yani.Material, step: int) -> float:
     """The tritium in `material` at the end of `step`, in grams."""
-    density = results.get_nuclide_density(material.id, "H3", step) or 0.0   # atoms/b-cm
-    assert material.volume is not None
-    return density * 1e24 * material.volume * 3.016 / 6.02214076e23
+    inventory = results.get_material(material.id, step)
+    assert inventory is not None
+    grams = inventory.amount(units="g", by_nuclide=True)
+    assert isinstance(grams, dict)
+    return grams.get("H3", 0.0)
 
 elapsed = [t / 86400 for t in results.times]
 for step in [1, 2, 10, 30, 31, 40]:

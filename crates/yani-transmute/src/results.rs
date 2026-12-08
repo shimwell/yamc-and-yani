@@ -21,6 +21,13 @@ pub struct TransmutationResults {
     /// Timesteps used \[s\]
     pub timesteps: Vec<f64>,
 
+    /// Material ID -> its own timeline, for a material a batch solved on
+    /// another timeline than the first material's (see
+    /// [`Self::times_of`]). Empty when every material shares `times`, which
+    /// is every result but a batch of differing schedules. Shared by the
+    /// materials of one timeline, so a mesh costs one copy per timeline.
+    pub own_timelines: HashMap<u32, std::sync::Arc<Timeline>>,
+
     /// Material ID -> the rate each step was driven at, indexed as
     /// `timesteps`, zero for a decay-only step. A transport-coupled solve
     /// stores its source strength [n/s], the same series for every material;
@@ -152,6 +159,26 @@ pub struct TransmutationResults {
     /// On a result read back from a file, what its run held that the file
     /// does not carry; `None` on a result a run returned.
     pub(crate) detached: Option<crate::results_arrow::Detached>,
+}
+
+/// One series of steps: cumulative `times` from 0, one longer than the
+/// durations `timesteps`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Timeline {
+    pub times: Vec<f64>,
+    pub timesteps: Vec<f64>,
+}
+
+impl Timeline {
+    pub fn new(timesteps: Vec<f64>) -> Self {
+        let times = std::iter::once(0.0)
+            .chain(timesteps.iter().scan(0.0, |t, dt| {
+                *t += dt;
+                Some(*t)
+            }))
+            .collect();
+        Self { times, timesteps }
+    }
 }
 
 /// How much of a spectrum solve's collapse work was shared.
@@ -295,18 +322,12 @@ impl ProductionRoute {
 impl TransmutationResults {
     /// Create a new empty results structure over one timeline.
     pub fn new(timesteps: Vec<f64>) -> Self {
-        let mut times = Vec::with_capacity(timesteps.len() + 1);
-        times.push(0.0);
-        let mut cumulative = 0.0;
-        for &dt in &timesteps {
-            cumulative += dt;
-            times.push(cumulative);
-        }
-
+        let Timeline { times, timesteps } = Timeline::new(timesteps);
         Self {
             materials: HashMap::new(),
             times,
             timesteps,
+            own_timelines: HashMap::new(),
             source_rates: HashMap::new(),
             reaction_rates: HashMap::new(),
             uncertainty: HashMap::new(),
@@ -326,6 +347,59 @@ impl TransmutationResults {
             decay_library: None,
             detached: None,
         }
+    }
+
+    /// The cumulative times of `material_id`'s states: its own timeline's
+    /// when a batch solved it on one, else the shared `times`.
+    pub fn times_of(&self, material_id: u32) -> &[f64] {
+        self.own_timelines
+            .get(&material_id)
+            .map_or(&self.times, |t| &t.times)
+    }
+
+    /// The step durations of `material_id`, as [`Self::times_of`].
+    pub fn timesteps_of(&self, material_id: u32) -> &[f64] {
+        self.own_timelines
+            .get(&material_id)
+            .map_or(&self.timesteps, |t| &t.timesteps)
+    }
+
+    /// Move in the materials of `other`, a solve of other materials, keeping
+    /// each on its own timeline where it is not this one's. The chain and
+    /// its record are this result's, which `other` shares.
+    pub(crate) fn absorb(&mut self, other: Self) {
+        if other.timesteps != self.timesteps {
+            let timeline = std::sync::Arc::new(Timeline {
+                times: other.times,
+                timesteps: other.timesteps,
+            });
+            for &id in other.materials.keys() {
+                self.own_timelines
+                    .insert(id, std::sync::Arc::clone(&timeline));
+            }
+        }
+        self.own_timelines.extend(other.own_timelines);
+        self.materials.extend(other.materials);
+        self.source_rates.extend(other.source_rates);
+        self.reaction_rates.extend(other.reaction_rates);
+        self.uncertainty.extend(other.uncertainty);
+        self.uncertainty_info.extend(other.uncertainty_info);
+        self.shielding_info.extend(other.shielding_info);
+        self.collapse.extend(other.collapse);
+        self.collapse_reuse = match (self.collapse_reuse, other.collapse_reuse) {
+            (Some(a), Some(b)) => Some(CollapseReuse {
+                performed: a.performed + b.performed,
+                requested: a.requested + b.requested,
+            }),
+            (a, b) => a.or(b),
+        };
+        self.rate_covariance.extend(other.rate_covariance);
+        self.branching_report.extend(other.branching_report);
+        self.step_estimates.extend(other.step_estimates);
+        self.data_releases.extend(other.data_releases);
+        self.displacement_damage.extend(other.displacement_damage);
+        self.product_screening.extend(other.product_screening);
+        self.data_gaps.extend(other.data_gaps);
     }
 
     /// The chain's gaps, when the chain was set.
@@ -761,7 +835,11 @@ impl TransmutationResults {
     ) -> Option<Vec<ProductionRoute>> {
         let chain = self.chain.as_ref()?;
         let edges = self.get_reaction_rates(material_id, step)?;
-        let dt = self.timesteps.get(step).copied().unwrap_or(0.0);
+        let dt = self
+            .timesteps_of(material_id)
+            .get(step)
+            .copied()
+            .unwrap_or(0.0);
         let densities = self
             .get_material(material_id, 0)?
             .get_atoms_per_barn_cm()
@@ -961,10 +1039,8 @@ impl TransmutationResults {
             return Vec::new();
         };
         let shutdown = rates.iter().rposition(|&r| r > 0.0).map_or(0, |s| s + 1);
-        self.times
-            .iter()
-            .map(|t| t - self.times[shutdown])
-            .collect()
+        let times = self.times_of(material_id);
+        times.iter().map(|t| t - times[shutdown]).collect()
     }
 
     /// Get number of timesteps (not counting initial state).

@@ -284,6 +284,11 @@ final.decay_photon_spectrum(units="1/(s cm3)")  # photons/s/cm3
 | `decay_heat` | `"W"` | `"W/cm3"`, `"MW/m3"` | `"W/g"`, `"W/kg"` | `"kW"`, `"MeV/s"` |
 | `decay_photon_spectrum` | `"1/s"` | `"1/(s cm3)"` | `"1/(s kg)"` | |
 | `decay_photon_continua` | `"1/(s eV)"` | `"1/(s eV cm3)"` | `"1/(s eV kg)"` | |
+| `amount` | `"g"` | `"g/cm3"`, `"atoms/cm3"`, `"mol/cm3"` | `"g/kg"`, `"mol/kg"` | `"kg"`, `"atoms"`, `"mol"` |
+
+`amount` is the inventory itself, as a mass, a count of atoms or moles: the
+tritium in a tank at a step is
+`results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]`.
 
 A unit of the wrong kind, such as `decay_heat(units="Bq/kg")`, raises a
 `ValueError` naming what was expected.
@@ -616,9 +621,14 @@ results.collapse_reuse                           # {"performed": ..., "requested
 ```
 
 Pass one schedule for every material, or one per material in the same order.
-Each schedule carries that material's own spectra and flux magnitudes, but all
-of them must share one timeline: the same durations, irradiating on the same
-steps. What a Python loop would repeat is done once: the chain is read once,
+Each schedule carries that material's own spectra and flux magnitudes. The
+schedules need not share a timeline: materials whose durations, or whose
+irradiating steps, differ are solved one timeline at a time into the one
+result, and `results.get_material_times(material_id)` gives each material's
+times (`times`, `timesteps` and `num_steps`, which answer for every material at
+once, then raise). With `processing`, which solves its materials together step
+by step, every schedule must share one timeline. What a Python loop would
+repeat is done once: the chain is read once,
 each nuclide's cross sections are decoded once for every material that needs
 them, and a collapse runs once per distinct spectrum, composition, temperature
 and shielding, so cells of one steel that saw the same spectrum share it
@@ -705,7 +715,9 @@ print(processing.material_ids)
 ```
 
 The transfer removes a fraction of the named component per second; omitting
-`destination` removes it from the system. An element name selects every isotope,
+`destination` removes it from the system. A destination that only receives,
+such as a tank for extracted tritium, can start empty:
+`yani.Material.from_atom_densities({}, volume=1e5, name="tank")`. An element name selects every isotope,
 and omitting `component` transfers the whole composition. Feed compositions are
 atom fractions, normalized internally. Absolute feed units such as `g/s`,
 `kg/d`, `mol/h` and `atoms/s` need the receiving material's volume.
@@ -1122,6 +1134,37 @@ as a decay heat of exactly zero much later with nothing to point at. An
 irradiated schedule whose material has no drivable nuclide is therefore refused
 up front, naming both what the material holds and what the network has reactions
 for. A decay-only schedule is exempt, since driving nothing is correct for it.
+
+## Output
+
+`yani.verbose` lists what yani prints, as independent flags named as yamc's
+`Model(verbose=...)` names them. It is one setting with `yamc.verbose`.
+
+- `"progress"`: library downloads, and the replicas a `DataUncertainty` run has
+  done, with how many sigmas are still above its convergence target.
+- `"eta"`: elapsed time on those lines, and the time left when the replica count
+  is fixed. Implies `"progress"`.
+- `"summary"`: one line per material at the end of a `DataUncertainty` run
+  (replicas, how the sigmas ended against the target, the sources perturbed and
+  the share of the reaction rate with covariance data), covariance repairs
+  counted in one line, and notices about the data a run reads (a newer release,
+  an offline fallback).
+- `"nuclear_data"`: one line per nuclear-data file as it loads.
+- `"data_gaps"`: every data gap in full, however small, and each covariance
+  repair with its library and reactions.
+
+The default is `["progress", "eta", "summary"]`. An empty list prints nothing
+but warnings: a data gap that holds 0.1% or more of a rate warns whatever the
+setting, since it can change an answer. Everything printed is also in the
+results (`get_data_uncertainty_info()`, the data-gap accessors), so a silent run
+loses nothing.
+
+<!-- doctest: skip -->
+```python
+yani.verbose = []                          # silent, for scripts
+yani.verbose = ["summary", "data_gaps"]    # no progress, every gap in full
+print(yani.verbose)                        # ['summary', 'data_gaps']
+```
 
 ## Where the data comes from
 

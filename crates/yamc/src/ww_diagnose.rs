@@ -1013,6 +1013,172 @@ pub fn check_tallies(
     out
 }
 
+/// Particles the model transports and its tallies score, that none of the
+/// windows is for (`particles_without_windows`): they run analog. `needed`
+/// is what generation would make windows for (see
+/// `Model::default_window_particles`). Nothing when there are no windows.
+pub fn particles_without_windows(
+    windows: &[&WeightWindowBounds],
+    needed: &[ParticleType],
+) -> Vec<Finding> {
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    needed
+        .iter()
+        .filter(|&&p| !windows.iter().any(|w| w.particle == p))
+        .map(|&p| {
+            let k = kind(p);
+            let have: Vec<String> = windows.iter().map(|w| kind(w.particle)).collect();
+            Finding::new("particles_without_windows", Severity::Info, Some(p))
+                .message(format!(
+                    "the model transports {k}s and its tallies score them, but the windows                      are for {} only: {k}s run analog, so a {k} tally far from where they                      are made gets few of them.",
+                    have.join(" and ")
+                ))
+                .suggest(format!(
+                    "Generate windows for both (model.generate_weight_windows() makes one                      per particle the tallies need), or add {k} windows."
+                ))
+        })
+        .collect()
+}
+
+/// A tally's per-bin estimate from one run or several pooled: what a window
+/// generation's importance pass measured of the model's tallies, kept with
+/// the windows so that a run can compare its own
+/// ([`check_generation_agreement`]).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TallyEstimate {
+    /// The tally, by name (or `"id N"`, or `"tally N"` by position).
+    pub tally: String,
+    /// Per-bin mean.
+    pub mean: Vec<f64>,
+    /// Per-bin standard error of the mean.
+    pub std_dev: Vec<f64>,
+    pub n_histories: u64,
+}
+
+/// The most bins a tally may have for a generation to keep its estimate:
+/// windows carry the estimates, and a mesh tally's would outweigh them.
+pub const MAX_ESTIMATE_BINS: usize = 100_000;
+/// Standard errors two estimates of a bin may differ by before they disagree.
+/// Over a tally of 100,000 bins, two runs of the same model disagree by
+/// chance in about one bin in twenty such tallies.
+pub const AGREEMENT_Z: f64 = 5.0;
+/// Largest relative error of the generation's estimate of a bin for the bin
+/// to be compared: a bin the generation barely scored says little.
+pub const AGREEMENT_MAX_RELATIVE_ERROR: f64 = 0.2;
+
+impl TallyEstimate {
+    /// `a` and `b` as one estimate, each run weighted by its histories (the
+    /// mean of all their histories had they been one run).
+    pub fn pooled(a: &TallyEstimate, b: &TallyEstimate) -> Option<TallyEstimate> {
+        if a.tally != b.tally || a.mean.len() != b.mean.len() {
+            return None;
+        }
+        let (na, nb) = (a.n_histories as f64, b.n_histories as f64);
+        let n = na + nb;
+        if n <= 0.0 {
+            return Some(a.clone());
+        }
+        let mean = a
+            .mean
+            .iter()
+            .zip(&b.mean)
+            .map(|(&x, &y)| (na * x + nb * y) / n)
+            .collect();
+        let std_dev = a
+            .std_dev
+            .iter()
+            .zip(&b.std_dev)
+            .map(|(&x, &y)| ((na * x).powi(2) + (nb * y).powi(2)).sqrt() / n)
+            .collect();
+        Some(TallyEstimate {
+            tally: a.tally.clone(),
+            mean,
+            std_dev,
+            n_histories: a.n_histories + b.n_histories,
+        })
+    }
+}
+
+/// Each tally of a run against the window generation's estimate of it
+/// (`tally_disagrees_with_generation`). The generation's importance pass ran
+/// the same model's tallies under other windows, so both are unbiased
+/// estimates of the same numbers. A bin where they differ by more than
+/// [`AGREEMENT_Z`] standard errors means the model changed since the windows
+/// were made, or one of the two missed contributions the other made: a heavy
+/// tail, which no check of a single run sees, since the contributions it
+/// missed leave nothing to count. Only bins the generation resolved
+/// ([`AGREEMENT_MAX_RELATIVE_ERROR`]) are compared, and only tallies with the
+/// same name and number of bins.
+pub fn check_generation_agreement(
+    run: &[TallyEstimate],
+    generation: &[TallyEstimate],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for r in run {
+        if r.n_histories < MIN_TALLY_HISTORIES {
+            continue;
+        }
+        let Some(g) = generation
+            .iter()
+            .find(|g| g.tally == r.tally && g.mean.len() == r.mean.len())
+        else {
+            continue;
+        };
+        let mut compared = 0usize;
+        let mut off: Vec<(usize, f64)> = Vec::new();
+        for (b, (((&rm, &rs), &gm), &gs)) in r
+            .mean
+            .iter()
+            .zip(&r.std_dev)
+            .zip(&g.mean)
+            .zip(&g.std_dev)
+            .enumerate()
+        {
+            if !(gm > 0.0 && gm.is_finite() && gs.is_finite())
+                || gs > AGREEMENT_MAX_RELATIVE_ERROR * gm
+                || !(rm.is_finite() && rs.is_finite())
+            {
+                continue;
+            }
+            compared += 1;
+            let z = (rm - gm) / (rs * rs + gs * gs).sqrt();
+            if z.abs() > AGREEMENT_Z {
+                off.push((b, z));
+            }
+        }
+        if off.is_empty() {
+            continue;
+        }
+        let low = off.iter().filter(|(_, z)| *z < 0.0).count();
+        let worst = off
+            .iter()
+            .map(|&(_, z)| z)
+            .fold(0.0f64, |w, z| if z.abs() > w.abs() { z } else { w });
+        let side = if worst < 0.0 { "below" } else { "above" };
+        let label = r.tally.clone();
+        let mut f = Finding::new("tally_disagrees_with_generation", Severity::Warning, None)
+            .message(format!(
+                "tally {label:?} disagrees with the window generation's estimate of it: in {}                  of the {compared} bins the generation resolved, the two differ by more than                  {AGREEMENT_Z} standard errors ({low} with the run lower; worst {:.1} standard                  errors {side}). Both estimate the same model's tally, the generation's under                  other windows, so either the model changed since the windows were made, or one                  of the two missed contributions the other made: a heavy tail, whose error                  understates the truth. The lower estimate is usually the one that missed them.",
+                off.len(),
+                worst.abs(),
+            ))
+            .suggest(
+                "If the model is the one the windows were generated for, trust neither error:                  run longer, or with weight_window_maps=True to see where the tally's large                  scores came from (scores_from_roulette_survivors), and compare windows from                  another generation. If the model changed, generate windows for it.",
+            )
+            .value("bins_compared", compared as f64)
+            .value("bins_disagreeing", off.len() as f64)
+            .value("bins_run_lower", low as f64)
+            .value("worst_standard_errors", worst)
+            .value("generation_histories", g.n_histories as f64)
+            .bins_by(off.into_iter().map(|(b, z)| (b, z.abs())).collect());
+        f.tally = Some(label);
+        out.push(f);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // After a run
 // ---------------------------------------------------------------------------
@@ -1671,5 +1837,61 @@ mod tests {
         assert_eq!(f[0].bins, [1]);
         assert_eq!(f[1].bins, [0]);
         assert!((f[0].values["worst_efolds"] - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_run_that_disagrees_with_its_generation_is_named() {
+        let est = |tally: &str, mean: Vec<f64>, std_dev: Vec<f64>| TallyEstimate {
+            tally: tally.to_string(),
+            mean,
+            std_dev,
+            n_histories: 10_000,
+        };
+        // Bin 0 agrees, bin 1 sits 10 errors below, bin 2 the generation
+        // barely resolved (50%), bin 3 the run never scored.
+        let generation = [est(
+            "detector",
+            vec![1.0, 1.0, 1.0, 1.0],
+            vec![0.01, 0.01, 0.5, 0.01],
+        )];
+        let run = [est(
+            "detector",
+            vec![1.02, 0.9, 0.1, 0.0],
+            vec![0.01, 0.0071, 0.01, 0.0],
+        )];
+        let f = check_generation_agreement(&run, &generation);
+        assert_eq!(codes(&f), ["tally_disagrees_with_generation"]);
+        assert_eq!(f[0].tally.as_deref(), Some("detector"));
+        assert_eq!(f[0].bins, [3, 1]);
+        assert_eq!(f[0].values["bins_compared"], 3.0);
+        assert_eq!(f[0].values["bins_run_lower"], 2.0);
+        assert!((f[0].values["worst_standard_errors"] + 100.0).abs() < 1e-9);
+        // The same estimates agree; another tally, or another binning, is
+        // not compared.
+        assert!(check_generation_agreement(&generation, &generation).is_empty());
+        let other = [est("other", vec![0.0; 4], vec![0.0; 4])];
+        assert!(check_generation_agreement(&other, &generation).is_empty());
+        let rebinned = [est("detector", vec![0.0; 2], vec![0.0; 2])];
+        assert!(check_generation_agreement(&rebinned, &generation).is_empty());
+        // Pooling weighs each run by its histories.
+        let mut a = est("detector", vec![1.0], vec![0.1]);
+        let mut b = est("detector", vec![2.0], vec![0.1]);
+        a.n_histories = 100;
+        b.n_histories = 300;
+        let p = TallyEstimate::pooled(&a, &b).unwrap();
+        assert!((p.mean[0] - 1.75).abs() < 1e-12);
+        assert!((p.std_dev[0] - (10.0f64 * 10.0 + 30.0 * 30.0).sqrt() / 400.0).abs() < 1e-12);
+        assert_eq!(p.n_histories, 400);
+    }
+
+    #[test]
+    fn particles_the_windows_leave_analog_are_named() {
+        let ww = window(vec![1.0, 0.1], None);
+        let f = particles_without_windows(&[&ww], &[ParticleType::Neutron, ParticleType::Photon]);
+        assert_eq!(codes(&f), ["particles_without_windows"]);
+        assert_eq!(f[0].particle, Some(ParticleType::Photon));
+        assert_eq!(f[0].severity, Severity::Info);
+        assert!(particles_without_windows(&[&ww], &[ParticleType::Neutron]).is_empty());
+        assert!(particles_without_windows(&[], &[ParticleType::Photon]).is_empty());
     }
 }

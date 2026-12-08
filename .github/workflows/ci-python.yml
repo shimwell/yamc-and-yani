@@ -1430,7 +1430,8 @@ jobs:
               sys.exit(0 if ok else "the yamc reference is missing or untyped")
           undocumented = {f"{a}_{k}" for a in ("get", "set") for k in (
               "neutron_cross_section_data", "photon_cross_section_data", "transmutation_reactions",
-              "transmutation_decay_data", "transmutation_fission_yields", "transmutation_branch_ratios")}
+              "transmutation_decay_data", "transmutation_fission_yields", "transmutation_branch_ratios",
+              "verbose")}
           missing = sorted({n for n in mod.__all__ if not n.startswith("_")} - undocumented - rendered)
           print(f"{site} {mod.__version__}: {len(rendered)} members rendered")
           sys.exit(f"not in the yani reference: {missing}" if missing else 0)

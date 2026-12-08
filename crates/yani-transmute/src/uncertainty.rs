@@ -1101,6 +1101,43 @@ impl Info {
         })
     }
 
+    /// The one line `verbose` `"summary"` prints for a run: replicas, how
+    /// the sigmas ended against the target, the sources perturbed and the
+    /// share of the reaction rate with covariance data.
+    pub fn summary_line(&self) -> String {
+        if self.samples == 0 {
+            return "no replicas: nothing in the run carries uncertainty data, so every sigma is zero"
+                .into();
+        }
+        let target = 100.0 * self.convergence;
+        let mut line = format!("{} replicas, ", self.samples);
+        match self.unconverged.first() {
+            None => line += &format!("every sigma converged to {target}%"),
+            Some(worst) => {
+                line += &format!(
+                    "{} sigma(s) short of the {target}% target",
+                    self.unconverged.len()
+                );
+                if let Some(se) = worst.relative_standard_error {
+                    line += &format!(" (worst {:.2}%)", 100.0 * se);
+                }
+                if self.hit_cap {
+                    line += " at the replica cap";
+                }
+            }
+        }
+        if !self.sources.is_empty() {
+            line += &format!("; perturbed {}", self.sources.join(", "));
+        }
+        if let Some(f) = self.rate_fraction_covered_total {
+            line += &format!(
+                "; {:.1}% of the reaction rate has covariance data",
+                100.0 * f
+            );
+        }
+        line
+    }
+
     /// Record how a replica run ended: the count, the target, every tracked
     /// sigma still short of it, and whether the cap stopped it.
     pub(crate) fn conclude(
@@ -1631,11 +1668,21 @@ impl Ensemble {
         chain: &HashMap<String, yani::ChainNuclide>,
         convergence: f64,
     ) -> bool {
+        self.unconverged_left(chain, convergence) == Some(0)
+    }
+
+    /// How many tracked sigmas still miss `convergence`, from
+    /// [`MIN_SAMPLES`] replicas on; `None` before.
+    pub(crate) fn unconverged_left(
+        &mut self,
+        chain: &HashMap<String, yani::ChainNuclide>,
+        convergence: f64,
+    ) -> Option<usize> {
         if self.replicas() < MIN_SAMPLES {
-            return false;
+            return None;
         }
         self.track_derived(chain);
-        self.unconverged(convergence).is_empty()
+        Some(self.unconverged(convergence).len())
     }
 
     /// Call `visit` with every tracked output at every step, its value in

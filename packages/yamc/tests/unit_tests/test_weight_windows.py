@@ -725,17 +725,17 @@ def test_generation_fits_the_mesh_to_the_importance():
     assert given.generation["mesh"] is None
 
 
-def _al_rod(length, tally_mesh_shape, tally_name="flux"):
-    """An Al27 rod 3 cm in radius and ``length`` cm long with a 1 MeV point
-    source at one end and a flux mesh tally over it (unnamed with
-    ``tally_name=None``)."""
+def _al_rod(length, tally_mesh_shape, tally_name="flux", energy=1.0e6):
+    """An Al27 rod 3 cm in radius and ``length`` cm long with a point source
+    of ``energy`` eV (1 MeV) at one end and a flux mesh tally over it
+    (unnamed with ``tally_name=None``)."""
     mat = yamc.Material(composition={"Al27": 1.0}, density=2.7, temperature=294)
     mat.read_nuclear_data({"Al27": str(AL27)})
     cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
     z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
     z1 = yamc.Plane(axis="z", offset=length, boundary="vacuum")
     cell = yamc.Cell(name="rod", region=cyl.below & z0.above & z1.below, material=mat)
-    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([energy], [1.0]))
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-3, -3, 0], upper_right=[3, 3, length], shape=tally_mesh_shape
     )
@@ -766,6 +766,40 @@ def test_chosen_mesh_refines_under_the_probe_windows():
     assert lobes["bins"] == sum(lobe is not None for lobe in windows.direction_lobes)
     if lobes["bins"]:
         assert 1 <= lobes["median_concentration"] <= lobes["max_concentration"] <= 1000
+
+
+@requires_data
+def test_a_run_compares_its_tallies_with_the_generations_estimate(tmp_path):
+    """The importance pass estimates the model's tallies under windows of its
+    own, and the windows carry that estimate. A run of the same model agrees
+    with it. A run of a model changed since (a softer source) is named
+    (``tally_disagrees_with_generation``) for the bins that differ by more
+    than five standard errors, with windows saved and loaded too."""
+    model = _al_rod(10.0, [1, 1, 5])
+    windows = model.generate_weight_windows(relative_error=0.3, total_particles=400_000, seed=1)
+    estimates = windows.generation["importance"]["tally_estimates"]
+    assert list(estimates) == ["flux"]
+    assert len(estimates["flux"]["mean"]) == 5
+    assert len(estimates["flux"]["std_dev"]) == 5
+    assert estimates["flux"]["n_histories"] > 0
+    model.variance_reduction = [windows]
+    same = model.simulate_transport(total_particles=20_000, seed=2)
+    assert "tally_disagrees_with_generation" not in [f["code"] for f in same.diagnose()]
+
+    path = tmp_path / "windows.arrow"
+    windows.to_arrow(str(path))
+    changed = _al_rod(10.0, [1, 1, 5], energy=1.0e5)
+    changed.variance_reduction = [yamc.WeightWindowBounds.from_arrow(str(path))]
+    found = [
+        f
+        for f in changed.simulate_transport(total_particles=20_000, seed=2).diagnose()
+        if f["code"] == "tally_disagrees_with_generation"
+    ]
+    assert len(found) == 1
+    f = found[0]
+    assert f["tally"] == "flux" and f["severity"] == "warning"
+    assert 1 <= f["values"]["bins_disagreeing"] <= f["values"]["bins_compared"] <= 5
+    assert f["bins"] and all(0 <= b < 5 for b in f["bins"])
 
 
 @requires_data
@@ -834,6 +868,11 @@ def test_generation_chooses_the_particles_from_the_model():
     assert [w.particle for w in neutrons.variance_reduction] == ["neutron"]
     coupled.variance_reduction = both
     assert [w.particle for w in coupled.variance_reduction] == ["neutron", "photon"]
+    assert "particles_without_windows" not in [f["code"] for f in coupled.check_weight_windows()]
+    # Neutron windows alone leave the photons the tallies score analog.
+    coupled.variance_reduction = both[0]
+    missing = [f for f in coupled.check_weight_windows() if f["code"] == "particles_without_windows"]
+    assert [(f["particle"], f["severity"]) for f in missing] == [("photon", "info")]
     with pytest.raises(TypeError, match="pass it as variance_reduction=windows"):
         coupled.variance_reduction = [both]
     coupled.variance_reduction = None

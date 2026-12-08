@@ -302,6 +302,8 @@ impl PyModel {
         // Parse + validate the variance-reduction list (entry types,
         // multiplicity, weight parameters) so a misconfigured model fails
         // at construction rather than at simulate_transport.
+        let generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(variance_reduction.as_ref());
         let variance_reduction =
             crate::variance_reduction::parse_variance_reduction(variance_reduction.as_ref())?;
 
@@ -398,6 +400,7 @@ impl PyModel {
             last_importance: None,
             last_score_origins: None,
             last_weight_window_findings: Vec::new(),
+            generation_tally_estimates: generation_tally_estimates.clone(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
         };
@@ -896,6 +899,8 @@ impl PyModel {
     ) -> PyResult<()> {
         self.inner.variance_reduction =
             crate::variance_reduction::parse_variance_reduction(value.as_ref())?;
+        self.inner.generation_tally_estimates =
+            crate::variance_reduction::generation_tally_estimates(value.as_ref());
         Ok(())
     }
 
@@ -1086,7 +1091,9 @@ impl PyModel {
     /// (``weight_floor_above_windows``), neighbouring voxels whose windows
     /// differ by more than ``max_split`` (``steep_neighbours``), the same
     /// between neighbouring energy groups (``steep_groups``), and bins without
-    /// a window (``missing_windows``). A run prints the ``"warning"`` ones.
+    /// a window (``missing_windows``). From the model: particles it transports
+    /// and its tallies score that no window is for, which run analog
+    /// (``particles_without_windows``). A run prints the ``"warning"`` ones.
     /// An empty list when there is nothing to say.
     ///
     /// Raises:
@@ -2154,53 +2161,47 @@ impl PyModel {
 
         // With verbose "nuclear_data", log the chain file and each nuclide file
         // as they load (resolve_chain loads the chain; transmute loads the
-        // per-nuclide cross sections). Process-global toggle, reset on every
-        // path so it never leaks past this call.
+        // per-nuclide cross sections), then put the module setting back.
         let log_loads = self.inner.verbose.nuclear_data;
-        if log_loads {
-            yamc_nuclide::set_load_logging(true);
-        }
-        // A step with a source rate runs transport and irradiates, so it reads
-        // every subsection; a schedule that only cools reads the decay data.
-        let materials = self.inner.geometry.materials();
-        let chain_use = yamc_nuclide::config::ChainUse::transmutation(
-            core_schedule.steps().iter().any(|step| step.rate > 0.0),
-            materials
-                .iter()
-                .flat_map(|m| m.nuclides.keys().map(String::as_str)),
-        );
-        let outcome = crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
-            let chain = loaded.chain;
-            let branch = loaded.branch;
-            let parts = loaded.parts;
-            // Release GIL during long-running transport computation
-            let uncertainty = data_uncertainty.map(|u| u.inner);
-            let result = py.detach(|| {
-                self.inner
-                    .transmute_with_tallies(
-                        &method,
-                        &core_schedule,
-                        chain,
-                        branch,
-                        parts,
-                        &settings,
-                        uncertainty.as_ref(),
-                        product_threshold,
-                        processing,
-                    )
-                    .map_err(|e| e.to_string())
-            });
-            match result {
-                Ok((results, tallies)) => {
-                    crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+        yamc_nuclide::output::with_nuclear_data(log_loads, || {
+            // A step with a source rate runs transport and irradiates, so it reads
+            // every subsection; a schedule that only cools reads the decay data.
+            let materials = self.inner.geometry.materials();
+            let chain_use = yamc_nuclide::config::ChainUse::transmutation(
+                core_schedule.steps().iter().any(|step| step.rate > 0.0),
+                materials
+                    .iter()
+                    .flat_map(|m| m.nuclides.keys().map(String::as_str)),
+            );
+            crate::distribution::resolve_chain(chain_use).and_then(|loaded| {
+                let chain = loaded.chain;
+                let branch = loaded.branch;
+                let parts = loaded.parts;
+                // Release GIL during long-running transport computation
+                let uncertainty = data_uncertainty.map(|u| u.inner);
+                let result = py.detach(|| {
+                    self.inner
+                        .transmute_with_tallies(
+                            &method,
+                            &core_schedule,
+                            chain,
+                            branch,
+                            parts,
+                            &settings,
+                            uncertainty.as_ref(),
+                            product_threshold,
+                            processing,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+                match result {
+                    Ok((results, tallies)) => {
+                        crate::simulation::PyModelTransmutationResults::new(py, results, tallies)
+                    }
+                    Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
                 }
-                Err(e) => Err(pyo3::exceptions::PyRuntimeError::new_err(e)),
-            }
-        });
-        if log_loads {
-            yamc_nuclide::set_load_logging(false);
-        }
-        outcome
+            })
+        })
     }
 }
 

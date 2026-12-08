@@ -48,6 +48,7 @@ __all__ = [
     "get_transmutation_decay_data",
     "get_transmutation_fission_yields",
     "get_transmutation_reactions",
+    "get_verbose",
     "group_structure",
     "group_structure_names",
     "largest_contributors",
@@ -64,6 +65,7 @@ __all__ = [
     "set_transmutation_decay_data",
     "set_transmutation_fission_yields",
     "set_transmutation_reactions",
+    "set_verbose",
     "transmute",
     "verify_library",
 ]
@@ -1435,6 +1437,10 @@ class Material:
         transmutation stepper -- keep full precision. ``density`` then reports the
         sum of the values. This replaces the old ``Material(comp, density="sum")``.
         
+        An empty dict is a material holding nothing yet: a ``Processing``
+        destination such as a tank that only receives what is extracted, with
+        a volume and no made-up composition.
+        
         Args:
             atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
             name (Optional[str]): Name for the material.
@@ -1495,6 +1501,28 @@ class Material:
         
         Returns:
             Dict[str, float]: nuclide -> atoms / b-cm
+        """
+    def amount(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'g') -> typing.Any:
+        r"""
+        How much of the material, or of each nuclide, there is.
+        
+        Args:
+            by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
+                of the total.
+            units (str): A mass (``"g"``, the default, or ``"kg"``), a count
+                (``"atoms"``) or an amount of substance (``"mol"``, ``"mmol"``).
+                Alone it is a total, which needs ``volume``. Per volume, such as
+                ``"g/cm3"`` or ``"atoms/cm3"``, needs nothing. Per mass, such as
+                ``"mol/kg"``, or ``"g/kg"`` for a mass fraction in thousandths,
+                needs only ``density``.
+        
+        Returns:
+            float | dict[str, float]: The amount in ``units``. Masses are
+            AME2020 atomic masses.
+        
+        Examples:
+            >>> results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]
+            >>> steel.amount(units="kg")
         """
     def activity(self, *, by_nuclide: builtins.bool = False, units: builtins.str = 'Bq') -> typing.Any:
         r"""
@@ -3619,6 +3647,9 @@ class TransmutationResults:
         ``times[i]``, which step ``i`` ends in. Something that belongs to a
         step rather than a state, such as its duration, its source rate or its
         reaction rates, is reported at the state the step ends in.
+        
+        Raises when a batch solved its materials on different timelines;
+        ``get_material_times(material_id)`` gives each one's.
         """
     @property
     def timesteps(self) -> builtins.list[builtins.float]:
@@ -3626,6 +3657,9 @@ class TransmutationResults:
         Duration of each step [s], indexed as ``times``: entry ``i`` is the
         step that ends at ``times[i]``, and entry 0, the initial composition
         that no step led to, is 0.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def collapse_reuse(self) -> typing.Optional[dict]:
@@ -3674,11 +3708,21 @@ class TransmutationResults:
         r"""
         Number of steps; ``times`` and every per-step list hold one more
         entry, for the initial composition.
+        
+        Raises when a batch solved its materials on different timelines, as
+        ``times`` does.
         """
     @property
     def material_ids(self) -> builtins.list[builtins.int]:
         r"""
         List of material IDs that were transmuted.
+        """
+    def get_material_times(self, material_id: builtins.int) -> builtins.list[builtins.float]:
+        r"""
+        Cumulative times [s] of ``material_id``'s states, indexed as its
+        per-step lists: ``times`` when every material shares one timeline, and
+        that material's own when a batch solved materials on different ones.
+        Empty if the material is not in the results.
         """
     def cooling_times(self, material_id: builtins.int, units: builtins.str = 's') -> builtins.list[builtins.float]:
         r"""
@@ -5959,6 +6003,11 @@ def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Liter
     is unset.
     """
 
+def get_verbose() -> builtins.list[builtins.str]:
+    r"""
+    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
+    """
+
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -6329,6 +6378,19 @@ def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Lit
     rather than being solved as though the reaction produced nothing.
     """
 
+def set_verbose(value: typing.Sequence[builtins.str]) -> None:
+    r"""
+    Set what yani prints: any of ``"progress"`` (downloads and
+    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
+    on those lines; implies ``"progress"``), ``"summary"`` (one line per
+    ``DataUncertainty`` run, covariance repairs counted in one line, notices
+    about the data a run reads), ``"nuclear_data"`` (one line per data file
+    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
+    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
+    nothing but the warnings. A data gap that holds 0.1% or more of a rate
+    warns whatever this is.
+    """
+
 def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
     r"""
     Build the neutron sources describing a stellarator plasma.
@@ -6599,9 +6661,11 @@ def transmute(materials: typing.Sequence[Material], schedules: PulseSchedule | t
             material, or one per material in the same order. Each material's
             schedule carries its own spectra (the pulse sources) and flux
             magnitudes (the pulse rates), which is how each cell of a mesh gets
-            its own flux. They must share one timeline, the same durations and
-            irradiation on the same steps, because the result has one series of
-            times.
+            its own flux. Materials on different timelines (durations, or
+            which steps irradiate) are solved one timeline at a time into the
+            one result, each with its own ``get_material_times(material_id)``; with
+            ``processing``, which solves its materials together, they must
+            share one.
         data_uncertainty (DataUncertainty, optional): Nuclear-data uncertainty,
             applied to every material as ``Material.transmute`` applies it to
             one. The same seed perturbs a given evaluation the same way in every

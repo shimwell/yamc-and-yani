@@ -358,15 +358,20 @@ impl PyWeightWindowBounds {
     ///   many of those flux-based windows were raised to the lowest window an
     ///   importance set in their energy group, ``peaks_lowered``, how many
     ///   of its windows sat more than ``max_split`` above the median of their
-    ///   neighbours and were lowered to that, and ``troughs_raised``, how
+    ///   neighbours and were lowered to that, ``troughs_raised``, how
     ///   many sat more than ``max_split`` cubed below it and were raised to
     ///   that (the windows the source particles start in are never moved),
-    ///   and ``lobes``, for windows that depend on direction, a dict with
+    ///   ``lobes``, for windows that depend on direction, a dict with
     ///   ``bins``, how many window bins have a direction lobe,
     ///   ``median_concentration`` and ``max_concentration`` (a lobe of
     ///   concentration k falls by e at about ``sqrt(2 / k)`` radians from its
     ///   peak), or ``None`` for windows without lobes (see
-    ///   ``direction_lobes``); ``None`` otherwise.
+    ///   ``direction_lobes``), and ``tally_estimates``, the model's tallies
+    ///   as the pass estimated them under its own windows: a dict by tally
+    ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+    ///   (tallies of more than 100,000 bins left out). A run with these
+    ///   windows compares its tallies with them
+    ///   (``tally_disagrees_with_generation``); ``None`` otherwise.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
     ///   passes scored this particle in (two per decade), or with
     ///   ``importance=True`` the groups its importance was estimated in (one
@@ -511,6 +516,15 @@ impl PyWeightWindowBounds {
                     })
                     .transpose()?;
                 pd.set_item("lobes", lobes)?;
+                let estimates = PyDict::new(py);
+                for e in &g.report.tally_estimates {
+                    let ed = PyDict::new(py);
+                    ed.set_item("mean", e.mean.clone())?;
+                    ed.set_item("std_dev", e.std_dev.clone())?;
+                    ed.set_item("n_histories", e.n_histories)?;
+                    estimates.set_item(&e.tally, ed)?;
+                }
+                pd.set_item("tally_estimates", estimates)?;
                 Ok(pd)
             })
             .transpose()?;
@@ -1154,6 +1168,30 @@ fn parse_particles(obj: Option<Bound<'_, PyAny>>) -> PyResult<(Vec<ParticleType>
 /// what `generate_weight_windows` returns, a window or a list of them, can be
 /// passed straight on. The per-entry `extract` keeps the door open for
 /// further technique types.
+/// The model's tallies as the generation of the first windows in `value`
+/// that kept any estimated them (see `DeGVRReport::tally_estimates`): a run
+/// with these windows compares its tallies with them. Empty for windows
+/// built by hand or not from importances.
+pub fn generation_tally_estimates(
+    value: Option<&Bound<'_, PyAny>>,
+) -> Vec<yamc::ww_diagnose::TallyEstimate> {
+    let entries: Vec<Bound<'_, PyAny>> = match value {
+        None => Vec::new(),
+        Some(v) if v.is_none() => Vec::new(),
+        Some(v) if v.is_instance_of::<PyWeightWindowBounds>() => vec![v.clone()],
+        Some(v) => match v.try_iter() {
+            Ok(it) => it.filter_map(Result::ok).collect(),
+            Err(_) => Vec::new(),
+        },
+    };
+    entries
+        .iter()
+        .filter_map(|e| e.extract::<PyWeightWindowBounds>().ok())
+        .filter_map(|w| w.generation.map(|g| g.report.tally_estimates))
+        .find(|e| !e.is_empty())
+        .unwrap_or_default()
+}
+
 pub fn parse_variance_reduction(
     value: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Vec<VarianceReduction>> {
