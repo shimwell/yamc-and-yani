@@ -157,7 +157,7 @@ A surface's ``boundary`` says what happens to a particle that reaches it:
 | ``None`` (default) | crosses into the next cell | every internal surface |
 | ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
 | ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
-| ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice |
+| ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice, a sector of a machine |
 
 A mirror lets a symmetric model be cut in half (or in quarters, with two
 mirrors), at a fraction of the cost:
@@ -200,9 +200,35 @@ lattice_cell = [
 ```
 
 Where the cell is symmetric about its faces, mirrors would do as well;
-periodic sides are needed where it is not (an off-centre pin, say). Only
-planes can be periodic, and each periodic plane needs exactly one
-parallel periodic plane facing it.
+periodic sides are needed where it is not (an off-centre pin, say).
+
+Two periodic planes that meet, with no parallel partner, are a rotational
+pair instead: a particle leaving the sector between them through one comes
+back in through the other, turned about the line where they meet by the
+sector's angle. One sector of a machine that repeats around an axis, such
+as one of a tokamak's 18 toroidal field coil sectors, stands for the whole
+machine:
+
+```python
+import math
+
+sector = math.radians(20.0)  # 360° / 18
+floor = yamc.Plane(axis="y", offset=0.0, boundary="periodic")
+side = yamc.Plane(
+    axis=(math.sin(sector), -math.cos(sector), 0.0), offset=0.0, boundary="periodic"
+)
+wedge = floor.above & side.above  # the 20° between the two planes
+```
+
+Unlike mirrors on the sector's sides, a rotational pair carries a particle
+on into the next sector the way it was going, which is right for paths
+across the sector (along a gap or a port, say) even where the sector is not
+mirror-symmetric. The sector's angle must divide 360°.
+
+Only planes can be periodic. Each periodic plane pairs with the one
+parallel periodic plane facing it, if there is one; the two periodic planes
+left without one pair as a rotation, so there can be at most one rotational
+pair.
 
 Any CSG surface can reflect. Reflective and periodic surfaces need surface
 tracking (the default ``tracking_mode``) on the CPU: Woodcock and hybrid

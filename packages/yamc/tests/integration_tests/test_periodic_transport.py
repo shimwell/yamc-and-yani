@@ -1,8 +1,10 @@
-"""Transport through material in a lattice cell with periodic sides.
+"""Transport through material with periodic planes.
 
-A cell that is symmetric about its faces, with its source at the centre,
-stands for an infinite lattice whether its sides are periodic or mirrors:
-both must give the same flux, within statistics.
+- A lattice cell that is symmetric about its faces, with its source at the
+  centre, stands for an infinite lattice whether its sides are periodic or
+  mirrors: both must give the same flux, within statistics.
+- A sector of spherical shells with periodic sides folds the whole shells'
+  paths into it: its flux is the whole shells' flux, within statistics.
 """
 
 import numpy as np
@@ -43,3 +45,29 @@ def test_a_periodic_lattice_cell_matches_a_mirrored_one():
         other, other_std = mirrored[name]
         z = abs(mean - other) / np.hypot(std, other_std)
         assert z < Z_MAX, f"{name}: periodic {mean} +/- {std} vs mirrored {other} +/- {other_std}"
+
+
+def test_a_periodic_sector_matches_the_whole_shells():
+    core_mat, shell_mat = _material("core", "Be9", 1.85), _material("shell", "Fe56", 7.874)
+    core, outer = yamc.Sphere(radius=4.0), yamc.Sphere(radius=10.0, boundary="vacuum")
+    c, s = np.cos(np.radians(72.0)), np.sin(np.radians(72.0))
+    floor = yamc.Plane(axis="y", offset=0.0, boundary="periodic")
+    side = yamc.Plane(axis=(s, -c, 0.0), offset=0.0, boundary="periodic")
+
+    def run(wedge):
+        cells = [
+            yamc.Cell(region=core.below & wedge, material=core_mat, name="core"),
+            yamc.Cell(region=core.above & outer.below & wedge, material=shell_mat, name="shell"),
+        ]
+        tallies = [yamc.Tally(scores=["flux"], name=x.name, cells=x) for x in cells]
+        source = yamc.NeutronSource(position=[5.0, 1.0, 0.5], energy=yamc.sources.Discrete([14.06e6], [1.0]))
+        model = yamc.Model(geometry=yamc.Geometry(cells), tallies=tallies, source=source)
+        results = model.simulate_transport(total_particles=N_PARTICLES, seed=7)
+        return {t.name: (float(results[t].aggregate_mean), float(results[t].aggregate_std_dev)) for t in tallies}
+
+    sector = run(floor.above & side.above)
+    whole = run(outer.below)
+    for name, (mean, std) in sector.items():
+        other, other_std = whole[name]
+        z = abs(mean - other) / np.hypot(std, other_std)
+        assert z < Z_MAX, f"{name}: sector {mean} +/- {std} vs whole {other} +/- {other_std}"
