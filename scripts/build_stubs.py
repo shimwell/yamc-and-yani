@@ -86,8 +86,8 @@ SUBMODULES: dict[str, list[str]] = {
     "_decay_photons": [
         "get_radionuclides_from_chain",
     ],
-    # Curated material collections. `pnnl` itself is a MaterialCollection
-    # instance added in lib.rs, so it has no stub-gen metadata and is
+    # Curated material collections. `pnnl` and `fusion` are MaterialCollection
+    # instances added in lib.rs, so it has no stub-gen metadata and is
     # declared in the submodule stub separately (see SUBMODULE_EXTRA).
     "materials": [
         "MaterialCollection",
@@ -105,6 +105,10 @@ SUBMODULE_EXTRA: dict[str, str] = {
         'r"""The PNNL Compendium of Material Composition Data for Radiation\n'
         "Transport Modeling (PNNL-15870, Rev. 2): 410 materials keyed by the\n"
         'report\'s own names."""\n'
+        "fusion: MaterialCollection\n"
+        'r"""Fusion structural, armour, breeder and multiplier materials at their\n'
+        "specified compositions by mass, impurities included; each entry cites\n"
+        'its source."""\n'
     ),
 }
 
@@ -328,7 +332,7 @@ def relocate_submodules(pkg: Package) -> None:
     for mod, fns in SUBMODULES.items():
         body = "\n\n".join(segments[fn] for fn in fns)
         extra = SUBMODULE_EXTRA.get(mod, "")
-        names = fns + ([extra.split(":", 1)[0]] if extra else [])
+        names = fns + re.findall(r"^(\w+): ", extra, re.M)
         all_list = "".join(f'    "{name}",\n' for name in names)
         header = SUBMOD_HEADER.format(
             package=pkg.name,

@@ -302,7 +302,7 @@ geometry = yamc.Geometry([hall])
 | ``mesh`` | A ``MeshGeometry`` instead of ``cells``. Its volumes keep their materials; it must not set an implicit complement material (the host's material is the complement). |
 | ``translation`` | ``(x, y, z)`` placement in the host's frame, cm. Default ``(0, 0, 0)``. |
 | ``rotation`` | ``(rx, ry, rz)`` degrees about the x, then y, then z axes, applied before the translation. Default none. |
-| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. |
+| ``allow_clipping`` | Let the body protrude past its host; the host's surfaces clip it. Default ``False``, which refuses a protruding body. A clipped body's cells, and materials held only by them, have no volume until ``Geometry.calculate_volume`` estimates the clipped one (``simulate_shutdown_dose`` estimates it itself). |
 
 A host may hold several bodies (``Cell(bodies=[a, b])``). The geometry
 checks, when it is built:
@@ -330,6 +330,43 @@ cooling schedule, with its activation going with it: ``Pulse(layout=...)``
 and ``Cooldown(layout=...)`` place it by name for
 ``yamc.simulate_shutdown_dose``. See
 [A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps).
+
+#### Bodies and universes
+
+A CSG body is close to a *universe* in OpenMC or MCNP: cells in their own
+frame, translated and rotated into a cell of the model. The difference is
+what happens to the cell it goes into.
+
+| | OpenMC / MCNP universe | YAMC body |
+|---|---|---|
+| The cell it goes into | is *filled*: it holds the universe and no material of its own | *hosts* it: its own material fills the space around the body |
+| Making room | the universe must cover the whole cell, so the space around a component is a cell of the universe too | none: the body overlays the host, no region is cut |
+| Too big for the cell | silently clipped by the cell | refused, unless ``allow_clipping`` |
+| Several in one cell | one fill per cell | many bodies per host, checked not to overlap |
+| CAD | a separate DAGMC universe | a ``MeshGeometry`` body in a CSG host |
+| Moving between steps | a new geometry for each step | a named body moves, or is taken out, between the steps of a shutdown dose schedule, its activation going with it |
+| Nesting and lattices | universes nest, and lattices repeat them | one level, no lattices |
+
+Universes were made for fission cores: a pin in an assembly in a core, the
+same parts repeated thousands of times in lattices, each filling its cell
+completely. A fusion model is the other way round. It is a few large, distinct
+components (a port plug, a blanket module, a diagnostic, a magnet) in large
+spaces (a hall, a port, a vacuum vessel) that already have a material. That is
+exactly what a body is for:
+
+- a component is dropped into a space, and the space keeps its material
+  around it, so no hole is cut by hand and no cell is made just to hold the
+  space around the component;
+- a CAD component sits inside a CSG building or port, with no separate mesh
+  of the space around it;
+- a mistake in placement is an error, not a silently clipped part;
+- maintenance is modelled directly. A port plug pulled out, or a cask moved
+  into the hall, is a body moved between the steps of a schedule, so one
+  model gives the dose rate before and after
+  (see [A machine that changes between steps](simulate_shutdown_dose.md#a-machine-that-changes-between-steps)).
+
+What bodies leave out is what fusion models seldom need: deep nesting and
+lattices of identical parts.
 
 #### Point lookup and voxel data
 

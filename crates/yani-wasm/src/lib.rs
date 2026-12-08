@@ -277,19 +277,19 @@ impl YaniSession {
     /// separator cheap enough to be worth using is already taken.
     #[wasm_bindgen(js_name = pnnlNames)]
     pub fn pnnl_names() -> String {
-        serde_json::Value::from(yamc_materials::collections::pnnl::names()).to_string()
+        serde_json::Value::from(yamc_materials::collections::pnnl::PNNL.names()).to_string()
     }
 
     /// PNNL names matching `query`, case-insensitively, as a JSON array.
     #[wasm_bindgen(js_name = pnnlSearch)]
     pub fn pnnl_search(query: &str) -> String {
-        serde_json::Value::from(yamc_materials::collections::pnnl::search(query)).to_string()
+        serde_json::Value::from(yamc_materials::collections::pnnl::PNNL.search(query)).to_string()
     }
 
     /// Set the current material from the PNNL compendium.
     #[wasm_bindgen(js_name = pnnlMaterial)]
     pub fn pnnl_material(&mut self, name: &str, volume: f64) -> Result<(), String> {
-        let mut material = yamc_materials::collections::pnnl::material(name)?;
+        let mut material = yamc_materials::collections::pnnl::PNNL.material(name)?;
         material.volume(Some(volume))?;
         self.material = Some(material);
         self.screening = None;
