@@ -528,7 +528,7 @@ pub(crate) fn handle_surface_crossing<T: Tracker>(
             };
             Turn::Reflected
         }
-        BoundaryType::Periodic => {
+        BoundaryType::Periodic | BoundaryType::Stellarator => {
             tracker.record_surface_crossing(
                 end_position,
                 particle.direction,

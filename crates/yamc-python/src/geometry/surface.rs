@@ -13,7 +13,9 @@ fn parse_boundary(boundary: Option<&str>) -> PyResult<Option<BoundaryType>> {
     match boundary {
         None => Ok(None),
         Some(s) => BoundaryType::from_str_option(s).map(Some).ok_or_else(|| {
-            PyValueError::new_err("boundary must be None, 'vacuum', 'reflective' or 'periodic'")
+            PyValueError::new_err(
+                "boundary must be None, 'vacuum', 'reflective', 'periodic' or 'stellarator'",
+            )
         }),
     }
 }
@@ -35,7 +37,7 @@ impl PyBoundaryType {
     fn new(boundary: &str) -> PyResult<Self> {
         let boundary = BoundaryType::from_str_option(boundary).ok_or_else(|| {
             PyValueError::new_err(
-                "boundary must be 'transmission', 'vacuum', 'reflective' or 'periodic'",
+                "boundary must be 'transmission', 'vacuum', 'reflective', 'periodic' or 'stellarator'",
             )
         })?;
         Ok(PyBoundaryType { inner: boundary })
@@ -47,6 +49,7 @@ impl PyBoundaryType {
             BoundaryType::Vacuum => "vacuum",
             BoundaryType::Reflective => "reflective",
             BoundaryType::Periodic => "periodic",
+            BoundaryType::Stellarator => "stellarator",
         }
     }
 
@@ -112,6 +115,7 @@ impl PySurface {
             BoundaryType::Vacuum => "'vacuum'",
             BoundaryType::Reflective => "'reflective'",
             BoundaryType::Periodic => "'periodic'",
+            BoundaryType::Stellarator => "'stellarator'",
         };
         format!("Surface(id={id}, type={kind}, boundary={boundary})")
     }
@@ -281,7 +285,7 @@ impl PySurface {
     }
 
     /// Boundary condition: None for transmission (default), 'vacuum',
-    /// 'reflective' or 'periodic'.
+    /// 'reflective', 'periodic' or 'stellarator'.
     #[getter]
     pub fn boundary(&self) -> Option<&'static str> {
         match self.inner.boundary {
@@ -289,6 +293,7 @@ impl PySurface {
             BoundaryType::Vacuum => Some("vacuum"),
             BoundaryType::Reflective => Some("reflective"),
             BoundaryType::Periodic => Some("periodic"),
+            BoundaryType::Stellarator => Some("stellarator"),
         }
     }
 
@@ -297,7 +302,9 @@ impl PySurface {
         let boundary = match boundary {
             None => BoundaryType::Transmission,
             Some(s) => BoundaryType::from_str_option(s).ok_or_else(|| {
-                PyValueError::new_err("boundary must be None, 'vacuum', 'reflective' or 'periodic'")
+                PyValueError::new_err(
+                    "boundary must be None, 'vacuum', 'reflective', 'periodic' or 'stellarator'",
+                )
             })?,
         };
 
@@ -386,7 +393,7 @@ fn parallel_basis_index(axis: &[f64; 3]) -> Option<usize> {
 ///         With axis='x', offset=5 is the plane x = 5; with axis=(1, 1, 0),
 ///         offset=3 (after normalization) is the plane x + y = 3·√2.
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -421,7 +428,7 @@ pub fn Plane(
 ///     z0: Z-coordinate of the sphere center (default: 0.0)
 ///     radius: Radius of the sphere (default: 1.0)
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///
 /// Returns:
 ///     A Surface object representing the sphere
@@ -460,7 +467,7 @@ pub fn Sphere(
 ///         undirected line: its sign and magnitude don't matter.
 ///     radius: Cylinder radius (default: 1.0)
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -511,7 +518,7 @@ pub fn Cylinder(
 ///
 /// Args:
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -562,7 +569,7 @@ pub fn Quadric(
 ///     opening_angle: Half-opening angle in DEGREES (default: 45.0).
 ///     sheet: None (default) for both nappes, '+' or '-' for one.
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -648,7 +655,7 @@ impl PyConicalFrustum {
     ///     r2: Radius of the top end, in cm. Equal radii make a cylinder, and
     ///         a zero radius a whole cone with its apex on that end.
     ///     boundary: Boundary condition of all three surfaces - None
-    ///         (default, transmission), 'vacuum', 'reflective' or 'periodic'.
+    ///         (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'.
     #[new]
     #[pyo3(signature = (base, axis, height, r1, r2, boundary = None))]
     fn new(
@@ -775,7 +782,7 @@ fn region(expr: crate::geometry::PyRegionExpr) -> crate::geometry::PyRegion {
 ///         (a circular cross-section); set it different from `r_minor` for an
 ///         elliptical cross-section.
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -862,7 +869,7 @@ pub fn Torus(
 ///     rho: The shape's flux label in (0, 1]; 1 (the default) is the plasma
 ///         boundary
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -931,7 +938,7 @@ pub fn FluxSurface(
 ///     base: A FluxSurface or OffsetSurface
 ///     distance: Signed distance in cm, positive outwards
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:
@@ -1013,7 +1020,7 @@ pub fn OffsetSurface(
 /// Args:
 ///     formula: The formula, in x, y and z (cm)
 ///     surface_id: Optional surface ID
-///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective' or 'periodic'
+///     boundary: Boundary condition - None (default, transmission), 'vacuum', 'reflective', 'periodic' or 'stellarator'
 ///     name: Optional surface name
 ///
 /// Returns:

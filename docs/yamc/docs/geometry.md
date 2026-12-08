@@ -11,7 +11,7 @@ YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfac
 
 ### Surfaces
 
-All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"``, ``"reflective"`` or ``"periodic"``; see [Boundary conditions](#boundary-conditions)).
+All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"``, ``"reflective"``, ``"periodic"`` or ``"stellarator"``; see [Boundary conditions](#boundary-conditions)).
 
 **Planes** are infinite planar surfaces:
 
@@ -158,6 +158,7 @@ A surface's ``boundary`` says what happens to a particle that reaches it:
 | ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
 | ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
 | ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice, a sector of a machine |
+| ``"stellarator"`` | comes back in through the same plane, turned over | half a field period of a stellarator |
 
 A mirror lets a symmetric model be cut in half (or in quarters, with two
 mirrors), at a fraction of the cost:
@@ -230,12 +231,40 @@ parallel periodic plane facing it, if there is one; the two periodic planes
 left without one pair as a rotation, so there can be at most one rotational
 pair.
 
-Any CSG surface can reflect. Reflective and periodic surfaces need surface
-tracking (the default ``tracking_mode``) on the CPU: Woodcock and hybrid
-tracking and the GPU refuse a model with one, as does a mesh geometry with
-a ``boundary:reflective`` surface. A particle that turns back 10,000 times
-without a collision (in a void closed by mirrors or periodic planes) is
-reported as lost.
+A stellarator repeats around its axis every field period (72° for five
+periods), and each field period is the same as itself turned 180° about a
+line across the axis in the midplane: (R, φ, Z) to (R, -φ, -Z). So half a
+field period, between two ``"stellarator"`` planes through the axis, stands
+for the whole machine. A particle leaving through either plane comes back
+in through the same plane, turned 180° about the line in it along the
+midplane, which carries it into the neighbouring half period as it is seen
+from inside this one:
+
+```python
+import math
+
+half_period = math.radians(36.0)  # 360° / (2 × 5 periods)
+floor = yamc.Plane(axis="y", offset=0.0, boundary="stellarator")
+side = yamc.Plane(
+    axis=(math.sin(half_period), -math.cos(half_period), 0.0),
+    offset=0.0,
+    boundary="stellarator",
+)
+half = floor.above & side.above  # the 36° between the two planes
+```
+
+The two planes must meet on the machine's axis at an angle that is half a
+field period (360° over it an even number), with the midplane through the
+origin: the turn is about the line in each plane that crosses the axis at
+right angles at the axis's point nearest the origin. Mirrors on these
+planes would be wrong, as they keep Z where the machine turns it to -Z.
+
+Any CSG surface can reflect; only planes can be periodic or stellarator
+surfaces. All three need surface tracking (the default ``tracking_mode``)
+on the CPU: Woodcock and hybrid tracking and the GPU refuse a model with
+one, as does a mesh geometry with a ``boundary:reflective`` surface. A
+particle that turns back 10,000 times without a collision (in a void closed
+by mirrors or periodic planes, say) is reported as lost.
 
 ### Halfspaces and regions
 

@@ -102,7 +102,7 @@ def test_bad_formulas_fail_with_clear_messages(formula, message):
 
 
 def test_bad_options_fail_with_clear_messages():
-    with pytest.raises(ValueError, match="boundary must be None, 'vacuum', 'reflective' or 'periodic'"):
+    with pytest.raises(ValueError, match="boundary must be None, 'vacuum', 'reflective', 'periodic' or 'stellarator'"):
         yamc.ImplicitSurface("x - 1", boundary="mirror")
     with pytest.raises(TypeError):
         yamc.ImplicitSurface("x - 1", 3)

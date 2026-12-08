@@ -4443,7 +4443,7 @@ impl Model {
         // would fly through it and out of the geometry.
         if self.tracking_mode != TrackingMode::Surface && self.geometry.has_returning_surfaces() {
             return Err(format!(
-                "tracking_mode='{}' does not support reflective or periodic surfaces: \
+                "tracking_mode='{}' does not support reflective, periodic or stellarator-symmetric surfaces: \
                  delta tracking does not stop on surfaces, so it cannot turn a particle \
                  back there. Use tracking_mode='surface'.",
                 self.tracking_mode

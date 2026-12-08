@@ -35,18 +35,23 @@ pub enum BoundaryType {
     /// One of a pair of planes: a particle leaving through it re-enters
     /// through its partner (see `yamc::geometry::periodic`).
     Periodic,
+    /// One of the two planes bounding half a field period of a stellarator:
+    /// a particle leaving through it re-enters through the same plane,
+    /// turned 180° about its symmetry line (see `yamc::geometry::periodic`).
+    Stellarator,
 }
 
 impl BoundaryType {
     /// Parse a boundary type from a string (case-sensitive), returning None for invalid strings
     /// Only accepts lowercase strings: "transmission", "vacuum", "reflective"
-    /// or "periodic"
+    /// "periodic" or "stellarator"
     pub fn from_str_option(s: &str) -> Option<Self> {
         match s {
             "transmission" => Some(BoundaryType::Transmission),
             "vacuum" => Some(BoundaryType::Vacuum),
             "reflective" => Some(BoundaryType::Reflective),
             "periodic" => Some(BoundaryType::Periodic),
+            "stellarator" => Some(BoundaryType::Stellarator),
             &_ => None,
         }
     }
@@ -786,6 +791,10 @@ mod tests {
         assert_eq!(
             BoundaryType::from_str_option("periodic"),
             Some(BoundaryType::Periodic)
+        );
+        assert_eq!(
+            BoundaryType::from_str_option("stellarator"),
+            Some(BoundaryType::Stellarator)
         );
     }
 
