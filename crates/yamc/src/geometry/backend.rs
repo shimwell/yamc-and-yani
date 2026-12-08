@@ -211,15 +211,16 @@ impl GeometryKind {
         }
     }
 
-    /// True when any surface of the geometry is reflective or periodic,
-    /// sending a particle back into the problem. Delta tracking and the GPU
-    /// kernel cannot, and reject such models up front.
+    /// True when any surface of the geometry is reflective, periodic or
+    /// stellarator-symmetric, sending a particle back into the problem.
+    /// Delta tracking and the GPU kernel cannot, and reject such models up
+    /// front.
     pub fn has_returning_surfaces(&self) -> bool {
-        use crate::geo::BoundaryType::{Periodic, Reflective};
+        use crate::geo::BoundaryType::{Periodic, Reflective, Stellarator};
         self.cells().iter().any(|c| {
             c.cached_surfaces
                 .iter()
-                .any(|(s, _)| matches!(s.boundary, Reflective | Periodic))
+                .any(|(s, _)| matches!(s.boundary, Reflective | Periodic | Stellarator))
         })
     }
 
