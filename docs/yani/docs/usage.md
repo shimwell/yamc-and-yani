@@ -187,6 +187,35 @@ concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=
 list(yani.materials.pnnl)          # every name in the compendium
 ```
 
+`yani.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yani.enriched` and the density you want, or pass `density=` to `material()`.
+
+<!-- doctest: skip -->
+```python
+wall = yani.materials.fusion.material(key="Eurofer97", volume=1000.0)
+yani.materials.fusion.entry("Eurofer97")["source"]
+```
+
 Pass `volume` at construction for either route: it is what turns the solver's
 atom densities into the atom counts that activity and decay heat need.
 

@@ -233,11 +233,13 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     data.add_function(wrap_pyfunction!(material::atomic_number, &data)?)?;
     add_submodule(py, m, &data, package, "data")?;
 
-    // Curated material collections. `pnnl` is an object, not a submodule, so
+    // Curated material collections. Each is an object, not a submodule, so
     // it can be subscripted with the source document's verbatim names.
     let materials = PyModule::new(py, "materials")?;
     materials.add_class::<material::PyMaterialCollection>()?;
-    materials.add("pnnl", Py::new(py, material::PyMaterialCollection::pnnl())?)?;
+    for c in yamc_materials::collections::all() {
+        materials.add(c.key, Py::new(py, material::PyMaterialCollection::new(c))?)?;
+    }
     materials.add_function(wrap_pyfunction!(material::collections, &materials)?)?;
     add_submodule(py, m, &materials, package, "materials")?;
 

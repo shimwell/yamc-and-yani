@@ -25,8 +25,11 @@ The first-wall spectrum is the one assumed in
 comes from a transport calculation, which
 [yamc](https://fusion-neutronics.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-neutronics.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
-Each alloy is given by mass with its impurities at their specified maxima,
-since they decide the long-lived activity.
+The steels come from [`yani.materials.fusion`](../usage.md#materials), by
+mass with their impurities at their specified maxima, since they decide the
+long-lived activity. The vanadium alloy is typed out, with assumed metallic
+impurities that the collection, which bundles only an analysis of its C, N and
+O, does not carry.
 
 ```python
 import yani
@@ -44,23 +47,10 @@ first_wall = yani.NeutronSource(
     )
 )
 
-stainless = yani.Material(
-    composition={
-        "Fe": 0.6485, "Cr": 0.175, "Ni": 0.1225, "Mo": 0.025, "Mn": 0.018,
-        "Si": 0.005, "Cu": 0.003, "Ti": 0.001, "N": 0.0007, "C": 0.0003,
-        "P": 0.00025, "Co": 0.0005, "Nb": 0.0001, "Ta": 0.0001,
-        "S": 0.00005, "B": 0.00002,
-    },
-    fraction_type="mass", density=7.93, name="316L(N)-IG",
-)
-eurofer = yani.Material(
-    composition={
-        "Fe": 0.8882, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002,
-        "Ta": 0.0012, "C": 0.0011, "N": 0.0003, "Si": 0.0005, "Ni": 0.00005,
-        "Mo": 0.00005, "Cu": 0.00005, "Co": 0.00005, "Nb": 0.00001,
-    },
-    fraction_type="mass", density=7.75, name="Eurofer97",
-)
+stainless = yani.materials.fusion["316L(N)-IG"]
+eurofer = yani.materials.fusion["Eurofer97"]
+# The collection's V-4Cr-4Ti carries only the analysed C, N and O, and here
+# the metallic impurities decide the answer, so they are assumed by mass.
 vanadium = yani.Material(
     composition={
         "V": 0.9183, "Cr": 0.04, "Ti": 0.04, "Si": 0.0004, "O": 0.0003,
@@ -113,7 +103,7 @@ for alloy in alloys:
 
 ```text
 316L(N)-IG: 21.1 W/kg after a day, remote recycling after 7.72e+03 years, hands-on after 1.36e+07 years, LLW after 5.19e+06 years
-Eurofer97: 11.8 W/kg after a day, remote recycling after 63.6 years, hands-on after 1.07e+05 years, LLW after 6.83e+06 years
+Eurofer97: 11.9 W/kg after a day, remote recycling after 69.5 years, hands-on after 7.13e+05 years, LLW after 6.83e+06 years
 V-4Cr-4Ti: 13.4 W/kg after a day, remote recycling after 6.19 years, hands-on after 5.23e+05 years, LLW after 1.56e+04 years
 ```
 
@@ -140,15 +130,15 @@ fig.savefig("low_activation_materials.png", dpi=150)
 The decay heat a day after shutdown differs by less than a factor of two, but
 the dose a decade later differs by more than a million. For the first ten
 years each alloy's dose is Co60 and Mn54: the stainless steel reads 900 Sv/h
-from its 0.05% cobalt, Eurofer 13 Sv/h, and the vanadium alloy, with almost no
+from its 0.05% cobalt, Eurofer 22 Sv/h from its 0.01%, and the vanadium alloy, with almost no
 iron or cobalt, 0.6 mSv/h. So V-4Cr-4Ti can be recycled by remote handling
-after six years, Eurofer after 64, once its Co60 has gone, and the stainless
+after six years, Eurofer after 70, once its Co60 has gone, and the stainless
 steel only after almost 8,000 years.
 
 What is left after a century is set by impurities in every alloy: Nb94, from
 niobium and from molybdenum by Mo94(n,p), with Nb91 beside it. Its 20,000-year
 half-life holds the stainless steel at 15 mSv/h, just above the remote
-recycling limit, and Eurofer at 0.26 mSv/h. The vanadium alloy reaches
+recycling limit, and Eurofer, with 0.005% niobium, at about 1 mSv/h. The vanadium alloy reaches
 0.05 mSv/h, Nb94 and Al26 from its aluminium. None of the three reaches hands-on
 recycling within 100,000 years at these specified maxima.
 [`largest_contributors`](../usage.md#results) gives the activity breakdown that
@@ -164,14 +154,15 @@ for alloy in alloys:
 
 ```text
 316L(N)-IG {'Ni63': '7.5e+07', 'Nb91': '1.6e+07', 'Mo93': '2.1e+06', 'other': '4.2e+06'}
-Eurofer97 {'C14': '2.3e+05', 'Ni63': '1.2e+05', 'Mn53': '4.3e+04', 'other': '9.2e+04'}
+Eurofer97 {'Ni63': '2.5e+05', 'C14': '2.3e+05', 'H3': '4.8e+04', 'other': '1.1e+05'}
 V-4Cr-4Ti {'C14': '7.8e+04', 'H3': '2.1e+04', 'Nb91': '6.3e+03', 'other': '3e+03'}
 ```
 
 None of the three is low-level waste for at least 15,000 years, and the
-reason is not the alloying elements. In Eurofer and the vanadium alloy the largest
-activity after a century is C14, made by N14(n,p) on the nitrogen: 0.03% in
-the steel and 0.01% in the vanadium are enough to keep each above
+reason is not the alloying elements. In the vanadium alloy the largest
+activity after a century is C14, made by N14(n,p) on the nitrogen, and in
+Eurofer it is C14 beside Ni63 from its 0.01% nickel: 0.03% nitrogen in the
+steel and 0.01% in the vanadium are enough to keep each above
 12,000 Bq/g for thousands of years, and Eurofer for millions, because of
 Mn53 (3.7 million years) from its iron, which no specification can remove. In the stainless steel it is Ni63 from its 12%
 nickel. Nitrogen is the impurity a low-level waste target puts the tightest
