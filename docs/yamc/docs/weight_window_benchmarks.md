@@ -142,47 +142,6 @@ generations of windows score, and they agree (1.509e-6 and 1.505e-6, each
 tally still has bins deep in the labyrinth whose variance of the variance is
 above 0.1 (`tally_undersampled`).
 
-## Against OpenMC
-
-OpenMC's strongest automatic windows are FW-CADIS from its random-ray solver:
-a multigroup adjoint solve on the window mesh, its source regions and cross
-sections set up by hand. The five neutron cases were ported to OpenMC in the
-same geometry, materials (nuclide densities exported from yamc), source and
-detector, and its windows tuned per case over 64 generations: cross sections
-in ECCO-33, SCALE-44 or VITAMIN-J-175 groups, stochastic-slab or
-material-wise, with and without a P0 transport correction; source regions of
-2.5 to 10 cm; flat and linear source shapes; 2,000 or 5,000 rays and 300 to
-600 batches. ECCO-33, stochastic slab with P0, and 2,000 rays over 300 + 300
-batches did best; the source regions (5 or 10 cm) and shape (flat in the
-water and the straight duct, linear elsewhere) were chosen per case.
-
-yamc's windows are the defaults above, nothing set by hand. OpenMC's figure is
-its best setting's, pooled over that setting's generations, on the same 16
-threads. Generation is in CPU seconds, OpenMC's including making its
-multigroup cross sections. The time to 1% is the generation plus the
-transport to a 1% relative error, in CPU seconds, OpenMC's the shortest over
-all its settings.
-
-| Case | OpenMC, tuned FW-CADIS | yamc, default | Gain | Generation, OpenMC / yamc | Time to 1%, OpenMC / yamc |
-|---|---|---|---|---|---|
-| `n_water` | 14 | 336 to 356 | 24x to 25x | 376 / 422 to 434 | 1030 / 451 to 462 |
-| `n_solid` | 23.5 | 166 to 179 | 7.1x to 7.6x | 670 / 249 to 276 | 916 / 305 to 336 |
-| `n_dogleg` | 13 | 37 to 42 | 2.9x to 3.2x | 1413 to 9273 / 341 to 812 | 1507 / 609 to 1047 |
-| `n_offset` | 3.1 | 5.4 to 5.6 | 1.7x to 1.8x | 900 / 741 to 982 | 4126 / 2601 to 2776 |
-| `n_straight` | 68 | 75 to 83 | 1.1x to 1.2x | 396 / 583 to 596 | 543 / 715 to 716 |
-
-yamc's default windows beat OpenMC's tuned ones on every case, by 1.1x on the
-straight duct to 25x in the water, and reach a 1% answer sooner on all but
-the straight duct, where its generation costs more than the gain repays.
-There analog transport gets a 1% answer sooner than either code's windows
-(OpenMC analog 21, yamc analog 47). OpenMC's analog runs agree with yamc's
-means, and part of each gain is yamc's transport: analog, yamc runs 1.4x to
-2.5x faster per CPU second on these cases.
-
-OpenMC's random-ray solver is multigroup and neutron-only, so it makes no
-photon windows: the photon and coupled cases have nothing to compare with but
-OpenMC's MAGIC, its mesh-tally method, which is not its strongest.
-
 ## Add your geometry
 
 If you have a problem where variance reduction matters to you (a penetration

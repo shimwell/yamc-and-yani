@@ -50,10 +50,7 @@ model.variance_reduction = windows
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) these defaults gave roughly 10x
 one group of flux-based windows, and 200x to 1000x analog on its deep cases
-(water, tungsten, an ISPRA-Fe-sized iron block). On the suite's five neutron
-cases they beat OpenMC's FW-CADIS windows tuned by hand per case, by 1.1x on a
-straight duct to 25x in water (see [against
-OpenMC](weight_window_benchmarks.md#against-openmc)). Generation takes longer than
+(water, tungsten, an ISPRA-Fe-sized iron block). Generation takes longer than
 one group of flux-based windows: seconds to minutes. ``max_runtime`` bounds
 it, as in ``model.generate_weight_windows(max_runtime=(10, "min"))``, and
 ``energy_bins=None`` asks for that one group, which is quicker to generate.
@@ -1002,7 +999,7 @@ Where copies part soon after a split the extra splitting paid: in the
 shields, at their next collision, and on the photon ducts, at the next wall
 as they head for the bend or along the duct. Lowering the upper bound at most
 twofold kept most of that, but still lost a sixth on the straight duct, the
-case where the windows' lead over OpenMC's is narrowest (see
+case where the windows gain least (see
 [the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
 turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
 
