@@ -11,7 +11,7 @@ YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfac
 
 ### Surfaces
 
-All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"`` or ``"reflective"``; see [Boundary conditions](#boundary-conditions)).
+All surfaces take an optional ``surface_id`` and ``boundary`` (``None`` to transmit, ``"vacuum"``, ``"reflective"`` or ``"periodic"``; see [Boundary conditions](#boundary-conditions)).
 
 **Planes** are infinite planar surfaces:
 
@@ -157,6 +157,7 @@ A surface's ``boundary`` says what happens to a particle that reaches it:
 | ``None`` (default) | crosses into the next cell | every internal surface |
 | ``"vacuum"`` | leaves the problem (a leak) | the outer edge of the model |
 | ``"reflective"`` | turns back into its cell, mirrored in the surface | a plane of symmetry |
+| ``"periodic"`` | comes back in through the plane paired with it | a cell of a repeating lattice |
 
 A mirror lets a symmetric model be cut in half (or in quarters, with two
 mirrors), at a fraction of the cost:
@@ -174,11 +175,41 @@ model's in the same cells (four times with two mirrors): divide by 2 (or
 4) to compare with the whole model, or to normalise to the whole source. A surface tally on a mirror scores each
 particle twice, arriving and leaving, so its net current is zero.
 
-Any CSG surface can reflect. Reflection needs surface tracking (the
-default ``tracking_mode``) on the CPU: Woodcock and hybrid tracking and the
-GPU refuse a model with a reflective surface, as does a mesh geometry with
-a ``boundary:reflective`` surface. A particle that reflects 10,000 times
-without a collision (in a void closed by mirrors) is reported as lost.
+Periodic planes come in pairs, which yamc finds itself: two parallel
+periodic planes facing each other across the model are a pair, and a
+particle leaving through one comes back in through the other at the same
+place along it, in the same direction. One cell of a lattice of identical
+cells, with periodic sides, stands for the whole infinite lattice:
+
+```python
+sides = None
+for axis in "xy":
+    slab = (
+        yamc.Plane(axis=axis, offset=-5.0, boundary="periodic").above
+        & yamc.Plane(axis=axis, offset=5.0, boundary="periodic").below
+    )
+    sides = slab if sides is None else sides & slab
+ends = yamc.Plane(axis="z", offset=-20.0, boundary="vacuum").above & yamc.Plane(
+    axis="z", offset=20.0, boundary="vacuum"
+).below
+pin = yamc.Sphere(radius=3.0)
+lattice_cell = [
+    yamc.Cell(region=pin.below, material=steel),
+    yamc.Cell(region=pin.above & sides & ends, material=water),
+]
+```
+
+Where the cell is symmetric about its faces, mirrors would do as well;
+periodic sides are needed where it is not (an off-centre pin, say). Only
+planes can be periodic, and each periodic plane needs exactly one
+parallel periodic plane facing it.
+
+Any CSG surface can reflect. Reflective and periodic surfaces need surface
+tracking (the default ``tracking_mode``) on the CPU: Woodcock and hybrid
+tracking and the GPU refuse a model with one, as does a mesh geometry with
+a ``boundary:reflective`` surface. A particle that turns back 10,000 times
+without a collision (in a void closed by mirrors or periodic planes) is
+reported as lost.
 
 ### Halfspaces and regions
 

@@ -963,6 +963,9 @@ fn encode_boundary(boundary: &BoundaryType) -> Result<u32, GpuTranslateError> {
         BoundaryType::Reflective => Err(GpuTranslateError::BoundaryUnsupported {
             boundary: "reflective",
         }),
+        BoundaryType::Periodic => Err(GpuTranslateError::BoundaryUnsupported {
+            boundary: "periodic",
+        }),
     }
 }
 

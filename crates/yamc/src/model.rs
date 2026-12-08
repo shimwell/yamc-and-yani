@@ -4468,14 +4468,14 @@ impl Model {
             ));
         }
 
-        // A reflection happens where a flight meets the surface, which only
-        // surface tracking finds: a delta-tracking flight would fly through
-        // the mirror and out of the geometry.
-        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_reflective_surfaces() {
+        // A reflection or periodic move happens where a flight meets the
+        // surface, which only surface tracking finds: a delta-tracking flight
+        // would fly through it and out of the geometry.
+        if self.tracking_mode != TrackingMode::Surface && self.geometry.has_returning_surfaces() {
             return Err(format!(
-                "tracking_mode='{}' does not support reflective surfaces: delta tracking \
-                 does not stop on surfaces, so it cannot reflect there. Use \
-                 tracking_mode='surface'.",
+                "tracking_mode='{}' does not support reflective or periodic surfaces: \
+                 delta tracking does not stop on surfaces, so it cannot turn a particle \
+                 back there. Use tracking_mode='surface'.",
                 self.tracking_mode
             ));
         }

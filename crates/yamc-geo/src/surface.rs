@@ -32,16 +32,21 @@ pub enum BoundaryType {
     /// Specular reflection: a particle reaching the surface turns back into
     /// the cell it came from, mirrored in the surface's normal.
     Reflective,
+    /// One of a pair of planes: a particle leaving through it re-enters
+    /// through its partner (see `yamc::geometry::periodic`).
+    Periodic,
 }
 
 impl BoundaryType {
     /// Parse a boundary type from a string (case-sensitive), returning None for invalid strings
-    /// Only accepts lowercase strings: "transmission", "vacuum" or "reflective"
+    /// Only accepts lowercase strings: "transmission", "vacuum", "reflective"
+    /// or "periodic"
     pub fn from_str_option(s: &str) -> Option<Self> {
         match s {
             "transmission" => Some(BoundaryType::Transmission),
             "vacuum" => Some(BoundaryType::Vacuum),
             "reflective" => Some(BoundaryType::Reflective),
+            "periodic" => Some(BoundaryType::Periodic),
             &_ => None,
         }
     }
@@ -277,7 +282,7 @@ impl Surface {
     /// ignore the cap. If a free-form search runs out of evaluations, a
     /// transmission surface returns the point it reached, before which
     /// there is no crossing (spatial relocation resolves it), and a vacuum
-    /// or reflective surface `None`.
+    /// reflective or periodic surface `None`.
     pub fn distance_to_surface_capped(
         &self,
         point: [f64; 3],
@@ -306,7 +311,8 @@ impl Surface {
         };
         // Only a transmission surface may report the point a search reached
         // as its crossing: there spatial relocation puts the particle right,
-        // while a vacuum would kill it and a mirror turn it at a wrong point.
+        // while a vacuum would kill it, and a mirror or periodic plane turn
+        // or move it at a wrong point.
         let vacuum = self.boundary != BoundaryType::Transmission;
         match &self.kind {
             SurfaceKind::Plane { a, b, c, d } => {
@@ -776,6 +782,10 @@ mod tests {
         assert_eq!(
             BoundaryType::from_str_option("reflective"),
             Some(BoundaryType::Reflective)
+        );
+        assert_eq!(
+            BoundaryType::from_str_option("periodic"),
+            Some(BoundaryType::Periodic)
         );
     }
 
