@@ -284,6 +284,11 @@ final.decay_photon_spectrum(units="1/(s cm3)")  # photons/s/cm3
 | `decay_heat` | `"W"` | `"W/cm3"`, `"MW/m3"` | `"W/g"`, `"W/kg"` | `"kW"`, `"MeV/s"` |
 | `decay_photon_spectrum` | `"1/s"` | `"1/(s cm3)"` | `"1/(s kg)"` | |
 | `decay_photon_continua` | `"1/(s eV)"` | `"1/(s eV cm3)"` | `"1/(s eV kg)"` | |
+| `amount` | `"g"` | `"g/cm3"`, `"atoms/cm3"`, `"mol/cm3"` | `"g/kg"`, `"mol/kg"` | `"kg"`, `"atoms"`, `"mol"` |
+
+`amount` is the inventory itself, as a mass, a count of atoms or moles: the
+tritium in a tank at a step is
+`results.get_material(tank.id, step).amount(units="g", by_nuclide=True)["H3"]`.
 
 A unit of the wrong kind, such as `decay_heat(units="Bq/kg")`, raises a
 `ValueError` naming what was expected.

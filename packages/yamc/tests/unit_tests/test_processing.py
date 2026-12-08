@@ -131,3 +131,14 @@ def test_what_cannot_be_solved_is_refused():
     processing.add_feed(no_volume, {"Fe": 1.0}, rate=1.0, rate_units="g/d")
     with pytest.raises(ValueError, match="needs a volume"):
         yamc.transmute([no_volume], _schedule(), processing=processing)
+
+
+def test_an_amount_in_grams_is_the_atom_density_times_the_volume():
+    mat = _water(9, 4.0)
+    n = mat.get_atoms_per_barn_cm()["O16"] * 1e24 * 4.0  # atoms
+    assert mat.amount(units="atoms", by_nuclide=True)["O16"] == pytest.approx(n, rel=1e-12)
+    assert mat.amount(units="mol", by_nuclide=True)["O16"] == pytest.approx(n / 6.02214076e23)
+    assert mat.amount() == pytest.approx(4.0, rel=1e-9)  # 4 cm3 of water at 1 g/cm3
+    assert mat.amount(units="kg/m3") == pytest.approx(1000.0, rel=1e-9)
+    with pytest.raises(ValueError, match='"mol"'):
+        mat.amount(units="Bq")
