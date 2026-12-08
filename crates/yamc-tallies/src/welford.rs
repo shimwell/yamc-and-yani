@@ -1004,6 +1004,10 @@ pub struct WelfordWorkerState {
     /// scores of some tallies are credited to the window bins the scoring
     /// track and its ancestors entered (see [`crate::importance`]).
     pub importance: Option<Box<crate::importance::ImportanceState>>,
+    /// Where scores come from, on a run that traces it: each score credited
+    /// to the window bin in which the scoring track's weight was last raised
+    /// by roulette (see [`crate::origins`]).
+    pub origins: Option<Box<crate::origins::OriginState>>,
     /// The class of the particle being transported, which a class-folded
     /// tally scores under (see [`ClassFold`]); [`NO_CLASS`] when it has none,
     /// and then such a tally drops its scores. Other tallies ignore it.
@@ -1024,8 +1028,17 @@ impl WelfordWorkerState {
                 .collect(),
             n_histories: 0,
             importance: None,
+            origins: None,
             class: NO_CLASS,
         }
+    }
+
+    /// Trace where each tally's scores come from (see [`crate::origins`]).
+    pub fn with_origins(mut self) -> Self {
+        self.origins = Some(Box::new(crate::origins::OriginState::new(
+            self.tallies.len(),
+        )));
+        self
     }
 
     /// Estimate forward importances (see [`crate::importance`]).
@@ -1159,7 +1172,12 @@ impl WelfordWorkerState {
         let class = self.class;
         let t = &mut self.tallies[tally_idx];
         match t.fold.as_mut() {
-            None => *t.scratch_map.entry(bin_idx as u32).or_insert(0.0) += value,
+            None => {
+                *t.scratch_map.entry(bin_idx as u32).or_insert(0.0) += value;
+                if let Some(origins) = self.origins.as_deref_mut() {
+                    origins.score(tally_idx, value);
+                }
+            }
             // A class-folded tally scores a particle under its class, and
             // nothing of a particle without one.
             Some(_) if class == NO_CLASS => return,
@@ -1184,6 +1202,9 @@ impl WelfordWorkerState {
         self.n_histories += 1;
         if let Some(importance) = self.importance.as_deref_mut() {
             importance.finish_history();
+        }
+        if let Some(origins) = self.origins.as_deref_mut() {
+            origins.finish_history();
         }
         for t in self.tallies.iter_mut() {
             // Fold the history's raw class scores onto the rows, keeping
@@ -1307,6 +1328,9 @@ impl WelfordWorkerState {
         }
         self.n_histories += other.n_histories;
         if let (Some(a), Some(b)) = (self.importance.as_deref_mut(), other.importance.as_deref()) {
+            a.tally.merge(&b.tally);
+        }
+        if let (Some(a), Some(b)) = (self.origins.as_deref_mut(), other.origins.as_deref()) {
             a.tally.merge(&b.tally);
         }
         self

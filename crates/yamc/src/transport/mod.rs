@@ -1996,14 +1996,21 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 /// Forward importance: enter `particle` into the importance bin it is in
 /// now, at the start of each step (its birth, after a collision changed its
 /// energy, after a window check stopped its flight at a face), and make its
-/// latest entry the one its scores are credited to. No-op on a pass that
-/// does not estimate importances.
+/// latest entry the one its scores are credited to. On a run tracing score
+/// origins instead, make the track's origin the one its scores are credited
+/// to. No-op otherwise.
 #[inline]
 pub(crate) fn importance_here(
     ctx: &TransportCtx,
     particle: &mut yamc_particle::particle::Particle,
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
 ) {
+    if let Some(origins) = welford_worker.origins.as_deref_mut() {
+        // A run tracing score origins estimates no importances: the entry
+        // holds the track's origin.
+        origins.current = particle.importance_entry;
+        return;
+    }
     let (Some(bins), Some(state)) = (ctx.importance, welford_worker.importance.as_deref_mut())
     else {
         return;
@@ -2044,7 +2051,8 @@ pub(crate) fn importance_flight(
 
 /// Forward importance: the secondaries banked since `start` that a
 /// reaction built afresh (photons) take the ledger entry `parent` had, as
-/// split copies and cloned secondaries do by cloning.
+/// split copies and cloned secondaries do by cloning. On a run tracing
+/// score origins, they take its origin the same way.
 #[inline]
 pub(crate) fn importance_inherit(
     ctx: &TransportCtx,
@@ -2052,7 +2060,12 @@ pub(crate) fn importance_inherit(
     bank: &mut yamc_physics::util::bank::ParticleBank,
     start: usize,
 ) {
-    if ctx.importance.is_none() {
+    if ctx.importance.is_none()
+        && !ctx
+            .ww_maps
+            .and_then(|m| m.first())
+            .is_some_and(|a| a.traces_origins())
+    {
         return;
     }
     for secondary in bank.banked_since_mut(start) {
@@ -2359,7 +2372,12 @@ pub(crate) fn apply_window_at<T: Tracker>(
             map.add(MapField::WeightFloorEvents, bin, 1);
         }
         match survived {
-            Some(surviving_weight) => particle.weight = surviving_weight,
+            Some(surviving_weight) => {
+                particle.weight = surviving_weight;
+                if let Some(origin) = map.and_then(|m| m.origin(bin)) {
+                    particle.importance_entry = origin;
+                }
+            }
             None => {
                 tracker.record_termination(
                     particle.position,
@@ -2421,6 +2439,9 @@ pub(crate) fn apply_window_at<T: Tracker>(
                 particle_bank.record_ww_roulette(true);
                 if let Some(map) = map {
                     map.add(MapField::RouletteSurvivals, bin, 1);
+                    if let Some(origin) = map.origin(bin) {
+                        particle.importance_entry = origin;
+                    }
                 }
             }
             None => {
