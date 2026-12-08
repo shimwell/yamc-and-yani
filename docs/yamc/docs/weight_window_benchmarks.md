@@ -86,8 +86,8 @@ references.
 ## Results
 
 The default windows, `model.generate_weight_windows()` given only a seed and a
-15 minute `max_runtime`, against analog transport, on the code of 8 December
-2026: figures of merit per CPU second from three runs of 30 s on 16 threads on
+15 minute `max_runtime`, against analog transport, on commit `7bede9c`:
+figures of merit per CPU second from three runs of 30 s on 16 threads on
 each of two generations, pooled per generation. The ranges are over the
 generations, and generation is in CPU seconds.
 
@@ -107,24 +107,8 @@ generations, and generation is in CPU seconds.
 | `c_offset`, neutron detector | 0.11 | 1.7 to 2.0 | 15x to 18x | (the same generations) |
 | `n_labyrinth` | no score | 6.6 to 6.8 | | 7494 to 8395 |
 
-`d_steel` (shutdown dose) is from the code of 5 December: 0.025 analog, 0.69
-to 0.86 with windows. The means agree with analog within its error, every case
-within 1.2 standard deviations.
-
-Since 5 December, when this table was last measured (with 20 s runs), the
-cases that were weakest gained most, and behind the offset ducts the gain no
-longer swings between generations:
-
-| Case | 5 December | 8 December |
-|---|---|---|
-| `c_offset`, photon detector | 0.002 to 0.37 | 0.78 to 1.2 |
-| `n_offset` | 1.4 to 4.4 | 5.4 to 5.6 |
-| `g_offset` | 1.5 to 6.7 | 6.7 to 6.9 |
-| `c_steel_water` | 5.1 to 14 | 27 to 29 |
-| `n_labyrinth` | 4.1 to 4.4 | 6.6 to 6.8 |
-| `g_dogleg` | 21 to 29 | 35 to 43 |
-| `n_dogleg` | 21 to 29 | 37 to 42 |
-| `n_water` | 246 to 256 | 336 to 356 |
+The means agree with analog within its error, every case within 1.2
+standard deviations. The shutdown dose case, `d_steel`, is not in this run.
 
 A straight duct is the case analog transport already does well: the particles
 that matter fly straight down it. There a 1% answer takes analog about 210 CPU
