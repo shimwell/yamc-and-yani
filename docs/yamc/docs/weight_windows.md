@@ -385,6 +385,9 @@ It reports:
   longer, or give ``targets`` for a target behind a deep shield), and windows
   of which fewer than 10% of bins have an importance, the rest keeping their
   flux-based windows (``importance_sparse``);
+- for the photon windows of a decay-photon model (``use_decay_photons=True``),
+  that they aim at every emitter before time correction
+  (``decay_photons_not_time_corrected``, see [N1S decay photons](#n1s-decay-photons));
 - the checks of ``model.check_weight_windows()`` that need no source.
 
 The windows' scale is set at the source. Generation first scales each energy
@@ -1088,14 +1091,21 @@ This only affects generation efficiency, never bias.
 
 A shutdown-dose (N1S, ``use_decay_photons=True``) run is a coupled run whose
 photon field is the decay photons emitted at activation sites, so the same
-``particle="photon"`` (or coupled ``["neutron", "photon"]``) generation produces a
-window that resolves the deep decay-photon dose. Tally the decay dose as usual
-with ``parent_nuclides=model.radionuclides()`` (which, like the N1S run itself,
-needs ``yamc.transmutation_decay_data`` and ``yamc.transmutation_reactions`` set,
-see [Transmutation data](nuclear_data.md#transmutation-data)); the window shapes transport, and
-the pulse-schedule time-correction is applied afterwards unchanged (it is a linear
-post-scaling and does not interact with the window). See
-``examples/python/decay_photon_degvr.py``.
+``particle="photon"`` (or coupled ``["neutron", "photon"]``) generation makes
+windows for them. Tally the decay dose as usual with
+``parent_nuclides=model.radionuclides()`` (which, like the N1S run itself, needs
+``yamc.transmutation_decay_data`` and ``yamc.transmutation_reactions`` set, see
+[Transmutation data](nuclear_data.md#transmutation-data)); the pulse-schedule
+time correction is applied afterwards unchanged (it is a linear post-scaling and
+does not bias the windowed run). See ``examples/python/decay_photon_degvr.py``.
+
+The generation does not know the schedule, though. It aims the decay-photon
+windows at the dose of every emitter as the run scores it, before time
+correction, and its importance pass follows one decay photon per collision.
+Where a few emitters give the dose at the cooling time of interest, the windows
+can aim at the wrong photons: on a 40 cm steel slab at shutdown such windows ran
+at 0.004x analog, against 21x for windows made for the schedule, and
+``windows.diagnose()`` notes this (``decay_photons_not_time_corrected``).
 For ``yamc.simulate_shutdown_dose`` (a schedule over one model, its bodies
 moved between steps) the windows are made for the schedule instead: see
 [Shutdown dose windows](#shutdown-dose-windows-simulate_shutdown_dose).

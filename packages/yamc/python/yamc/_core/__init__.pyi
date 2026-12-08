@@ -9475,6 +9475,10 @@ class WeightWindowBounds:
           probe's flux passes reached their relative error; otherwise the
           chosen mesh ran its own). ``None`` for a mesh the generator was
           given.
+        - ``decay_photons``: whether the model's photons were its decay
+          photons (``use_decay_photons=True``). Their windows aim at the dose
+          of every emitter as the run scores it, before any time correction
+          (``diagnose()`` notes it).
         
         A pass that stopped on ``total_particles`` or ``max_runtime`` with
         ``bin_relative_error`` above the target left these windows on a flux
@@ -9564,7 +9568,9 @@ class WeightWindowBounds:
         ``Model.generate_weight_windows`` returned, how the generation went: a
         pass cut short before it converged (``generation_cut_short``) and
         window bins whose extrapolated flux is uncertain by more than 100%
-        (``noisy_windows``). Returns findings, the dicts
+        (``noisy_windows``), and photon windows a decay-photon model's
+        generation aimed at every emitter before time correction
+        (``decay_photons_not_time_corrected``). Returns findings, the dicts
         ``TransportResults.diagnose()`` describes.
         """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:

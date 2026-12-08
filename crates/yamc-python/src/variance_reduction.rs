@@ -397,6 +397,10 @@ impl PyWeightWindowBounds {
     ///   probe's flux passes reached their relative error; otherwise the
     ///   chosen mesh ran its own). ``None`` for a mesh the generator was
     ///   given.
+    /// - ``decay_photons``: whether the model's photons were its decay
+    ///   photons (``use_decay_photons=True``). Their windows aim at the dose
+    ///   of every emitter as the run scores it, before any time correction
+    ///   (``diagnose()`` notes it).
     ///
     /// A pass that stopped on ``total_particles`` or ``max_runtime`` with
     /// ``bin_relative_error`` above the target left these windows on a flux
@@ -501,6 +505,7 @@ impl PyWeightWindowBounds {
             })
             .transpose()?;
         d.set_item("mesh", mesh)?;
+        d.set_item("decay_photons", g.report.decay_photons)?;
         Ok(Some(d))
     }
 
@@ -511,7 +516,9 @@ impl PyWeightWindowBounds {
     /// ``Model.generate_weight_windows`` returned, how the generation went: a
     /// pass cut short before it converged (``generation_cut_short``) and
     /// window bins whose extrapolated flux is uncertain by more than 100%
-    /// (``noisy_windows``). Returns findings, the dicts
+    /// (``noisy_windows``), and photon windows a decay-photon model's
+    /// generation aimed at every emitter before time correction
+    /// (``decay_photons_not_time_corrected``). Returns findings, the dicts
     /// ``TransportResults.diagnose()`` describes.
     pub fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut findings = yamc::ww_diagnose::check_windows(&[&self.inner], &[]);
