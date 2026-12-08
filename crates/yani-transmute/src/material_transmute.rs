@@ -301,13 +301,6 @@ pub fn transmute_materials(
 
     for (c, case) in cases.iter().enumerate() {
         validate_case(&case.spectra, &case.steps).map_err(|e| named(c, ids[c], e))?;
-        // Before anything is loaded or solved: an element with no displacement
-        // threshold energy is refused, not discovered after the solve.
-        if let Some(request) = damage {
-            request
-                .check_composition(case.material)
-                .map_err(|e| named(c, ids[c], e.into()))?;
-        }
     }
     for (c, case) in cases.iter().enumerate().skip(1) {
         check_same_timeline(&cases[0].steps, &case.steps)

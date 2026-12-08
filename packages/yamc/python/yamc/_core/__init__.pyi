@@ -8421,8 +8421,10 @@ class TransmutationResults:
         
         Raises:
             ValueError: If ``element`` has no dpa: it is not in the material
-                on an irradiated step, or it is a transmutation product with no
-                displacement threshold energy.
+                on an irradiated step, or it has no displacement threshold
+                energy. With ``element`` omitted, if an element the material
+                starts with has none, naming it and its atom fraction: each
+                other element's dpa is still given.
         """
     def get_damage_energy(self, material_id: builtins.int, element: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.list[builtins.float]]:
         r"""

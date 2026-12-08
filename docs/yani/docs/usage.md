@@ -465,8 +465,11 @@ at each step's composition; cooldowns add nothing. An element's dpa is
 `0.8 * E_damage / (2 * E_d)` (the NRT model, ASTM E521), with the displacement
 threshold energy `E_d` from ASTM E521, or from the OECD-NEA 2015 report
 "Primary Radiation Damage in Materials" for an element E521 does not cover.
-`displacement_energies={"Fe": 40.0}` replaces them, and an element in neither
-must be given there. The material total weights the elements by atom fraction.
+`displacement_energies={"Fe": 40.0}` replaces them. The material total weights
+the elements by atom fraction, so it needs an `E_d` for every element the
+material starts with: without one, `get_dpa(material_id)` raises, naming the
+element and its atom fraction, while `get_dpa(material_id, element=...)` still
+gives every other element's dpa.
 `get_displacement_damage_info` names the `E_d` used for each element and its
 source, the transmutation products whose data has no MT=444
 (`without_damage_energy`) and the product elements with no `E_d`, hydrogen and

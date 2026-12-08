@@ -57,8 +57,9 @@ eurofer = yani.Material(
 `displacement_damage=True` adds the NRT dpa to the solve
 ([Displacement damage](../usage.md#displacement-damage)). Each element needs a
 displacement threshold energy. yani has them for most metals, from ASTM E521
-and the OECD-NEA, but not for nitrogen or silicon, and it does not guess them,
-so they are given here. At the 0.03% and 0.05% the steel holds, a value
+and the OECD-NEA, but not for nitrogen or silicon, and it does not guess them.
+Without them the iron dpa is still reported, but the material total, which
+weights every element, is refused, so they are given here. At the 0.03% and 0.05% the steel holds, a value
 anywhere from 10 to 100 eV moves the total by about half a percent.
 
 ```python
