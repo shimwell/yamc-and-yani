@@ -793,12 +793,49 @@ class DoseResult:
         Elapsed time (seconds) at the end of each selected step.
         """
     @property
+    def variance_of_variance(self) -> typing.Optional[typing.Any]:
+        r"""
+        Per step and bin, the relative variance of the variance of the
+        transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
+        from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+        0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+        carry it. Unitless, so ``to()`` leaves it as it is.
+        """
+    @property
+    def weight_window_stats(self) -> typing.Optional[typing.Any]:
+        r"""
+        What the weight windows did in the ``yamc.simulate_shutdown_dose``
+        (N1S) run behind this result, as a dict of counts with the keys of
+        ``TransportResults.weight_window_stats`` (``histories``,
+        ``particles``, ``max_particles_per_history``, ``split_events``,
+        ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+        for a run without windows and for other results. ``particles /
+        histories`` is what a history costs.
+        """
+    @property
     def units(self) -> builtins.list[builtins.str]:
         r"""
         The unit of the values, one per score: the tally's unit per source
         particle times the pulses' source rate (``"cm/s"`` for a photon
         flux, ``"pSv·cm²·cm/s"`` with dose coefficients), until ``to()``
         converts them.
+        """
+    def diagnose(self) -> list:
+        r"""
+        What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+        found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
+        ``message``, ``suggest``, ``values`` and ``bins`` (as
+        ``TransportResults.diagnose()`` gives them). First what the weight
+        windows did, as a single-model run reports it (``split_budget``,
+        ``weight_floor_roulettes``, ``no_window_collisions``,
+        ``splits_capped``, ...); then, for this result's tally,
+        ``step_unscored`` and ``step_undersampled`` per step (``values``
+        holds its ``step`` and ``layout``; ``bins`` index that step's row of
+        ``mean``). The run printed the warnings. An empty list for other
+        results.
+        
+        Returns:
+            list[dict]: The findings.
         """
     def to(self, units: typing.Any) -> DoseResult:
         r"""

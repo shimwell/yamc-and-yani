@@ -476,6 +476,12 @@ pub struct PyDoseResult {
     volumes: Option<Vec<f64>>,
     /// Whether the arrays are one row (1-D) rather than one per step.
     single: bool,
+    /// A shutdown dose run's relative variance of the variance, as `mean`.
+    variance_of_variance: Option<Py<PyAny>>,
+    /// What a shutdown dose run found, as finding dicts.
+    findings: Option<Py<PyAny>>,
+    /// What a shutdown dose run's weight windows did, as a dict of counts.
+    weight_window_stats: Option<Py<PyAny>>,
 }
 
 impl PyDoseResult {
@@ -509,7 +515,31 @@ impl PyDoseResult {
             units,
             volumes,
             single: false,
+            variance_of_variance: None,
+            findings: None,
+            weight_window_stats: None,
         })
+    }
+
+    /// This result with what its shutdown dose run measured beyond the dose:
+    /// each step's relative variance of the variance (rows as `mean`; none
+    /// when the run kept no per-bin moments), its findings, as dicts, and
+    /// what its weight windows did, as a dict of counts (`None` without).
+    pub fn with_run(
+        mut self,
+        py: Python<'_>,
+        variance_of_variance: Vec<Vec<f64>>,
+        findings: Py<PyAny>,
+        weight_window_stats: Option<Py<PyAny>>,
+    ) -> PyResult<Self> {
+        self.weight_window_stats = weight_window_stats;
+        self.variance_of_variance = if variance_of_variance.is_empty() {
+            None
+        } else {
+            Some(shape_rows(py, variance_of_variance, false)?)
+        };
+        self.findings = Some(findings);
+        Ok(self)
     }
 
     /// Each array value times its bin's factor, keeping the shape.
@@ -633,6 +663,49 @@ impl PyDoseResult {
         self.times.clone_ref(py)
     }
 
+    /// Per step and bin, the relative variance of the variance of the
+    /// transport's estimate, ``M4 / M2^2 - 1/n``, the shape of ``mean``,
+    /// from ``yamc.simulate_shutdown_dose`` (N1S); ``None`` otherwise. Above
+    /// 0.10 a bin's ``std_dev`` is itself unreliable: a few large scores
+    /// carry it. Unitless, so ``to()`` leaves it as it is.
+    #[getter]
+    fn variance_of_variance(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.variance_of_variance.as_ref().map(|v| v.clone_ref(py))
+    }
+
+    /// What the weight windows did in the ``yamc.simulate_shutdown_dose``
+    /// (N1S) run behind this result, as a dict of counts with the keys of
+    /// ``TransportResults.weight_window_stats`` (``histories``,
+    /// ``particles``, ``max_particles_per_history``, ``split_events``,
+    /// ``split_copies``, ``roulette_kills``, ...; no ``coverage``); ``None``
+    /// for a run without windows and for other results. ``particles /
+    /// histories`` is what a history costs.
+    #[getter]
+    fn weight_window_stats(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.weight_window_stats.as_ref().map(|v| v.clone_ref(py))
+    }
+
+    /// What the ``yamc.simulate_shutdown_dose`` (N1S) run behind this result
+    /// found, as dicts with ``code``, ``severity``, ``particle``, ``tally``,
+    /// ``message``, ``suggest``, ``values`` and ``bins`` (as
+    /// ``TransportResults.diagnose()`` gives them). First what the weight
+    /// windows did, as a single-model run reports it (``split_budget``,
+    /// ``weight_floor_roulettes``, ``no_window_collisions``,
+    /// ``splits_capped``, ...); then, for this result's tally,
+    /// ``step_unscored`` and ``step_undersampled`` per step (``values``
+    /// holds its ``step`` and ``layout``; ``bins`` index that step's row of
+    /// ``mean``). The run printed the warnings. An empty list for other
+    /// results.
+    ///
+    /// Returns:
+    ///     list[dict]: The findings.
+    fn diagnose<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        match &self.findings {
+            Some(f) => PyList::new(py, f.bind(py).cast::<PyList>()?.iter()),
+            None => Ok(PyList::empty(py)),
+        }
+    }
+
     /// The unit of the values, one per score: the tally's unit per source
     /// particle times the pulses' source rate (``"cm/s"`` for a photon
     /// flux, ``"pSv·cm²·cm/s"`` with dose coefficients), until ``to()``
@@ -698,6 +771,9 @@ impl PyDoseResult {
             units: targets,
             volumes: self.volumes.clone(),
             single: self.single,
+            variance_of_variance: self.variance_of_variance.as_ref().map(|v| v.clone_ref(py)),
+            findings: self.findings.as_ref().map(|v| v.clone_ref(py)),
+            weight_window_stats: self.weight_window_stats.as_ref().map(|v| v.clone_ref(py)),
         })
     }
 
@@ -1175,6 +1251,9 @@ impl PyPulseSchedule {
             units,
             volumes,
             single,
+            variance_of_variance: None,
+            findings: None,
+            weight_window_stats: None,
         })
     }
 }

@@ -1137,6 +1137,9 @@ pub fn simulate_r2s(
         times: step_times(steps),
         tallies: out,
         radionuclides: parents,
+        histories: 0,
+        weight_window_counts: None,
+        findings: Vec::new(),
     })
 }
 

@@ -456,6 +456,7 @@ pub fn generate_shutdown_dose_weight_windows(
             plan: &plan,
             options: DoseRunOptions {
                 windows: Some(&pass_windows),
+                generation: true,
                 ..Default::default()
             },
             out: &mut out,
@@ -531,6 +532,7 @@ pub fn generate_shutdown_dose_weight_windows(
                 step_weights: Some(step_weights.clone()),
                 credit: Some(credit),
                 photon_copies: IMPORTANCE_PHOTON_COPIES,
+                generation: true,
             },
             out: &mut out,
         },
@@ -1073,6 +1075,87 @@ mod tests {
         assert!(f.message.contains("7%"), "{}", f.message);
         assert_eq!(f.values["layout"], 1.0);
         assert_eq!(f.values["known_share"], 0.01);
+    }
+
+    #[test]
+    fn a_run_reports_steps_a_few_histories_carry_and_what_to_do() {
+        use crate::shutdown_dose::{DoseTally, ShutdownDose};
+        use crate::ww_diagnose::{check_dose_run, DoseRunWindows};
+        let mut tally = Tally::default();
+        tally.name = Some("dose".into());
+        let tally = Arc::new(tally);
+        // Three steps in layouts 0, 0 and 1 (as `windows()`), two bins: step 0
+        // is well sampled, step 1 has one bin a few histories carry, and
+        // step 2 one more; nothing is unscored.
+        let dose = |histories: u64| ShutdownDose {
+            tallies: vec![DoseTally {
+                mean: vec![vec![1.0, 2.0], vec![1.0, 0.5], vec![0.1, 0.0]],
+                std_dev: vec![vec![0.0; 2]; 3],
+                variance_of_variance: vec![vec![0.01, 0.02], vec![0.03, 0.4], vec![0.2, 0.9]],
+                ..DoseTally::default()
+            }],
+            histories,
+            ..ShutdownDose::default()
+        };
+        let steps = [0, 0, 1];
+        let tallies = [tally];
+        let check = |d: &ShutdownDose, w| check_dose_run(d, &tallies, &steps, w);
+        // Too few histories to judge.
+        assert!(check(&dose(50), DoseRunWindows::None).is_empty());
+        let found = check(&dose(1000), DoseRunWindows::None);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|f| f.code == "step_undersampled"));
+        assert_eq!(found[0].tally.as_deref(), Some("dose"));
+        assert_eq!(found[0].values["step"], 1.0);
+        assert_eq!(found[0].bins, vec![1]);
+        assert_eq!(found[0].values["worst_variance_of_variance"], 0.4);
+        // A zero bin is not judged.
+        assert_eq!(found[1].values["step"], 2.0);
+        assert_eq!(found[1].bins, vec![0]);
+        assert!(found[0]
+            .suggest
+            .contains("generate_shutdown_dose_weight_windows"));
+        // Under windows made for the schedule, what to do follows from their
+        // generation: step 1 rests on layout 0's photon windows and the
+        // neutron windows, well resolved; step 2 on layout 1's, which are not.
+        let mut w = windows();
+        w.report = Some(serde_json::json!({"importance": {
+            "resolved_score_share": [0.98, 0.6, 0.07],
+        }}));
+        let found = check(&dose(1000), DoseRunWindows::Dose(&w));
+        assert_eq!(found.len(), 2);
+        assert!(
+            found[0].suggest.starts_with("Run longer"),
+            "{}",
+            found[0].suggest
+        );
+        assert_eq!(found[0].values["resolved_score_share"], 0.6);
+        assert!(
+            found[1].suggest.contains("generate them longer"),
+            "{}",
+            found[1].suggest
+        );
+        assert!(
+            found[1].suggest.contains("photon windows of layout 1"),
+            "{}",
+            found[1].suggest
+        );
+        assert_eq!(found[1].values["resolved_score_share"], 0.07);
+        // A step that scored nothing where others scored is unmeasured.
+        let mut d = dose(1000);
+        d.tallies[0].mean[2] = vec![0.0, 0.0];
+        let found = check(&d, DoseRunWindows::Model);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].code, "step_unscored");
+        assert_eq!(found[1].values["layout"], 1.0);
+        assert!(found[1].message.contains("roulette"));
+        assert!(found[0].suggest.contains("one set for every step"));
+        let found = check(&d, DoseRunWindows::None);
+        assert_eq!(found[1].code, "step_unscored");
+        assert!(!found[1].message.contains("roulette"));
+        // A tally that scored nowhere says nothing per step.
+        d.tallies[0].mean = vec![vec![0.0; 2]; 3];
+        assert!(check(&d, DoseRunWindows::None).is_empty());
     }
 
     #[test]
