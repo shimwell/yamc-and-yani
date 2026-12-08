@@ -546,6 +546,7 @@ pub fn generate_shutdown_dose_weight_windows(
     pass.importance_estimation = Some(ImportanceRequest {
         bins: bins.clone(),
         credit: vec![None; tallies.len()],
+        by_direction: false,
     });
     let pass_settings = TransportSettings {
         max_runtime: left(),
@@ -924,6 +925,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            direction_lobes: None,
         }
     }
 

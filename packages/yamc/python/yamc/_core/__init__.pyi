@@ -9519,15 +9519,20 @@ class WeightWindowBounds:
           many of those flux-based windows were raised to the lowest window an
           importance set in their energy group, ``peaks_lowered``, how many
           of its windows sat more than ``max_split`` above the median of their
-          neighbours and were lowered to that, and ``troughs_raised``, how
+          neighbours and were lowered to that, ``troughs_raised``, how
           many sat more than ``max_split`` cubed below it and were raised to
           that (the windows the source particles start in are never moved),
-          and ``tally_estimates``, the model's tallies as the pass estimated
-          them under its own windows: a dict by tally name of ``mean`` and
-          ``std_dev`` per bin and ``n_histories`` (tallies of more than
-          100,000 bins left out). A run with these windows compares its
-          tallies with them (``tally_disagrees_with_generation``); ``None``
-          otherwise.
+          ``lobes``, for windows that depend on direction, a dict with
+          ``bins``, how many window bins have a direction lobe,
+          ``median_concentration`` and ``max_concentration`` (a lobe of
+          concentration k falls by e at about ``sqrt(2 / k)`` radians from its
+          peak), or ``None`` for windows without lobes (see
+          ``direction_lobes``), and ``tally_estimates``, the model's tallies
+          as the pass estimated them under its own windows: a dict by tally
+          name of ``mean`` and ``std_dev`` per bin and ``n_histories``
+          (tallies of more than 100,000 bins left out). A run with these
+          windows compares its tallies with them
+          (``tally_disagrees_with_generation``); ``None`` otherwise.
         - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
           passes scored this particle in (two per decade), or with
           ``importance=True`` the groups its importance was estimated in (one
@@ -9595,7 +9600,7 @@ class WeightWindowBounds:
     def fingerprint(self) -> builtins.str:
         r"""
         A SHA-256 hex digest of everything that decides what these windows do:
-        the mesh, particle, energy bins, bounds and settings. A run records
+        the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
         the fingerprint of each particle's windows in ``results.runs`` (its
         ``weight_windows``), so results can be traced to the windows behind
         them; ``to_arrow`` and ``from_arrow`` keep it.
@@ -9645,6 +9650,34 @@ class WeightWindowBounds:
         """
     @interpolated.setter
     def interpolated(self, value: builtins.bool) -> None: ...
+    @property
+    def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float]]]]:
+        r"""
+        Windows that depend on where a particle heads: per bin (``group *
+        num_voxels + voxel``), ``None`` or the lobe of its importance over
+        directions as ``(mean, concentration, scale)``. ``mean`` is the unit
+        direction the importance peaks in, ``concentration`` how narrow the lobe
+        is (a von Mises-Fisher concentration, at least 1), and ``scale`` the
+        importance averaged over the directions particles enter the bin with,
+        over its average over all directions. The importance toward ``u`` is
+        ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
+        to an even one. ``scale`` over it, at most 2 (off the directions
+        particles entered with, the model is an extrapolation), is the factor
+        on the window there. A particle heading into the lobe is worth more than
+        the average there and meets a lower bound lowered by it, so it is not
+        rouletted up to a weight far above what its path is worth; its upper
+        bound stays, as copies split from it would head the same way and, along
+        a duct, reach the tally together. One heading away meets both bounds
+        raised. A prompt
+        photon emitted evenly over directions in a bin with a lobe is sent into
+        it more often, its weight divided by the importance toward the direction
+        drawn, so tallies stay unbiased (a source's particles are not). Windows
+        generated from importances get a lobe in each bin enough scores credit.
+        ``None`` for one window in every direction. Settable, to a list of
+        ``len(lower_bounds)`` lobes or ``None`` (windows that ignore direction).
+        """
+    @direction_lobes.setter
+    def direction_lobes(self, value: typing.Optional[typing.Sequence[typing.Optional[tuple[typing.Sequence[builtins.float], builtins.float, builtins.float]]]]) -> None: ...
     @property
     def mesh(self) -> RegularRectangularMesh:
         r"""
