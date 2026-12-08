@@ -1149,6 +1149,9 @@ impl Info {
                 }
             }
         }
+        if self.stopped_early {
+            line += ", stopped early by an interrupt";
+        }
         if !self.sources.is_empty() {
             line += &format!("; perturbed {}", self.sources.join(", "));
         }
