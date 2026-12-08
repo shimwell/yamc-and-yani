@@ -3072,7 +3072,10 @@ mod tests {
         assert_eq!(upper, 0.5);
         let (lower, upper) = w.bounds_toward(0, at, [0.0, 0.0, -1.0]).unwrap();
         assert_eq!((lower, upper), (0.1 * LOBE_MAX_RAISE, 0.5 * LOBE_MAX_RAISE));
-        assert_eq!(w.bounds_toward(1, [1.5, 0.5, 0.5], [0.0, 0.0, 1.0]), Some((0.1, 0.5)));
+        assert_eq!(
+            w.bounds_toward(1, [1.5, 0.5, 0.5], [0.0, 0.0, 1.0]),
+            Some((0.1, 0.5))
+        );
         // A weight five times the bin's upper bound, heading into the lobe,
         // is not split at a crossing; one far below the lower bound heading
         // away is rouletted.
