@@ -967,6 +967,34 @@ three generations a few heavy histories carried the tally, from bins too few
 scores credited to get a lobe (``scores_from_roulette_survivors`` names
 them).
 
+Toward a lobe only the lower bound drops. Lowering both, as the first
+version did, split the particles heading into the lobe, and the copies of a
+split head the same way until their next collision. On the straight duct the
+lobes point down the duct, and the duct and the detector are void: copies split
+at the duct wall reach the detector together, the time of many particles for
+the variance of one, and particles per history tripled. On the same windows
+(three 30 s runs each, pooled):
+
+| Case | Both bounds lowered | Lower bound only | Upper bound lowered at most twofold |
+|---|---|---|---|
+| Straight duct, generation 1 | 39 | 85 | 71 |
+| Straight duct, generation 2 | 30 | 68 | |
+| Neutron offset duct | 4.8 | 6.3 | 4.9 |
+| Coupled offset duct, photon detector | 0.78 | 1.2 | 0.33 |
+| Coupled offset duct, neutron detector | 2.5 | 2.4 | 2.4 |
+| Photon offset duct | 7.5 | 6.0 | 8.3 |
+| Photon dogleg | 52 | 47 | 50 |
+| Solid shield (neutrons, 10 cm voxels) | 192 | 168 | 193 |
+| Water | 401 | 344 | 383 |
+
+Where copies part soon after a split the extra splitting paid: in the
+shields, at their next collision, and on the photon ducts, at the next wall
+as they head for the bend or along the duct. Lowering the upper bound at most
+twofold kept most of that, but still lost a sixth on the straight duct, the
+case where the windows' lead over OpenMC's is narrowest (see
+[the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
+turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
+
 A lobe raises a window at most twofold. Unbounded, a bin by the neutron
 offset duct's source with a narrow lobe raised the window of the neutrons
 heading away from it 13-fold, and that generation lost (3.1 against 5.0);
