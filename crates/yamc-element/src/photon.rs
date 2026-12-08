@@ -249,6 +249,80 @@ impl Default for ElementMicroXS {
     }
 }
 
+/// Narrows the binary search of a sorted ln(E) grid to a few points: the
+/// grid's span is cut into [`LnGridIndex::BINS`] equal bins, and each bin
+/// records which grid points fall in it, so a value's place in the grid is
+/// searched for among its own bin's points only. A photon library grid holds
+/// thousands of points, and the full search took a dozen dependent loads per
+/// element per lookup.
+///
+/// The bin of a value is a non-decreasing function of it, the same one for
+/// the grid points and the values looked up, so every point in a lower bin is
+/// below the value and every point in a higher one above it: the answer is
+/// exactly the full search's.
+#[derive(Debug, Clone, Default)]
+pub struct LnGridIndex {
+    lo: f64,
+    inv_width: f64,
+    /// `starts[b]` is the number of grid points in the bins below `b`, with
+    /// `BINS + 1` entries (the last is the grid's length). Empty when the
+    /// grid has fewer than two distinct points: the full search is used.
+    starts: Vec<u32>,
+}
+
+impl LnGridIndex {
+    /// Bins across the grid's span: about one point per bin on a photon grid.
+    pub const BINS: usize = 4096;
+
+    /// The index of `grid`, which must be sorted ascending.
+    pub fn new(grid: &[f64]) -> Self {
+        let (Some(&lo), Some(&hi)) = (grid.first(), grid.last()) else {
+            return Self::default();
+        };
+        if !(hi > lo) || grid.len() >= u32::MAX as usize {
+            return Self::default();
+        }
+        let mut index = Self {
+            lo,
+            inv_width: Self::BINS as f64 / (hi - lo),
+            starts: Vec::new(),
+        };
+        let mut counts = vec![0_u32; Self::BINS];
+        for &e in grid {
+            counts[index.bin(e)] += 1;
+        }
+        let mut starts = Vec::with_capacity(Self::BINS + 1);
+        let mut below = 0;
+        for count in counts {
+            starts.push(below);
+            below += count;
+        }
+        starts.push(below);
+        index.starts = starts;
+        index
+    }
+
+    /// The bin of `x`: non-decreasing in `x`; NaN and values below the grid
+    /// in bin 0, values above it in the last bin.
+    #[inline]
+    fn bin(&self, x: f64) -> usize {
+        (((x - self.lo) * self.inv_width) as usize).min(Self::BINS - 1)
+    }
+
+    /// `grid.partition_point(|&e| e <= x)`, the number of grid points at or
+    /// below `x`, for the grid this index was built from (the full search
+    /// when it was not, as far as the length tells).
+    #[inline]
+    pub fn partition_point(&self, grid: &[f64], x: f64) -> usize {
+        if self.starts.last().map(|&n| n as usize) != Some(grid.len()) {
+            return grid.partition_point(|&e| e <= x);
+        }
+        let b = self.bin(x);
+        let (start, end) = (self.starts[b] as usize, self.starts[b + 1] as usize);
+        start + grid[start..end].partition_point(|&e| e <= x)
+    }
+}
+
 // ============================================================================
 // ATOMIC TRANSITION DATA
 // ============================================================================
@@ -334,6 +408,9 @@ pub struct PhotonInteraction {
     // Energy grid stored as ln(E) in eV
     // ------------------------------------------------------------------
     pub energy: Vec<f64>,
+    /// The lookup into `energy` (see [`LnGridIndex`]); rebuild it with
+    /// [`LnGridIndex::new`] if `energy` changes.
+    pub energy_index: LnGridIndex,
 
     // ------------------------------------------------------------------
     // Cross sections stored as ln(sigma) in barns
@@ -579,11 +656,19 @@ pub fn klein_nishina<R: rand::Rng + ?Sized>(alpha: f64, rng: &mut R) -> (f64, f6
 impl PhotonInteraction {
     /// Compute microscopic cross sections at the given energy via log-log interpolation.
     ///
-    /// Uses binary search on the ln(E) grid, then linear interpolation in log space.
-    /// Photoelectric XS is summed over subshells (not from a stored total).
+    /// Finds the energy's place on the ln(E) grid, then interpolates linearly
+    /// in log space. Photoelectric XS is summed over subshells (not from a
+    /// stored total).
     pub fn calculate_xs(&self, energy: f64) -> ElementMicroXS {
+        self.calculate_xs_ln(energy, energy.ln())
+    }
+
+    /// [`calculate_xs`](Self::calculate_xs) with `log_e = energy.ln()` given,
+    /// so the elements of a material share one logarithm.
+    #[inline]
+    pub fn calculate_xs_ln(&self, energy: f64, log_e: f64) -> ElementMicroXS {
+        use crate::fast_exp::exp;
         let n_grid = self.energy.len();
-        let log_e = energy.ln();
 
         // Binary search on ln(E) grid
         let i_grid = if log_e <= self.energy[0] {
@@ -592,7 +677,7 @@ impl PhotonInteraction {
             n_grid - 2
         } else {
             // upper_bound - 1: find rightmost index where energy[i] <= log_e
-            match self.energy.partition_point(|&e| e <= log_e) {
+            match self.energy_index.partition_point(&self.energy, log_e) {
                 0 => 0,
                 i => i - 1,
             }
@@ -614,14 +699,12 @@ impl PhotonInteraction {
         };
 
         // Coherent XS (log-log interpolation)
-        let coherent = (self.coherent_xs[i_grid]
-            + f * (self.coherent_xs[i_grid + 1] - self.coherent_xs[i_grid]))
-            .exp();
+        let coherent = exp(self.coherent_xs[i_grid]
+            + f * (self.coherent_xs[i_grid + 1] - self.coherent_xs[i_grid]));
 
         // Incoherent XS
-        let incoherent = (self.incoherent_xs[i_grid]
-            + f * (self.incoherent_xs[i_grid + 1] - self.incoherent_xs[i_grid]))
-            .exp();
+        let incoherent = exp(self.incoherent_xs[i_grid]
+            + f * (self.incoherent_xs[i_grid + 1] - self.incoherent_xs[i_grid]));
 
         // Photoelectric XS: sum over subshells. In the same pass accumulate the
         // fluorescence-radiative deficit `sum_s sigma_PE_s * R_s`, the mean energy
@@ -634,7 +717,7 @@ impl PhotonInteraction {
         let xs_upper = &self.cross_sections[i_grid + 1];
         for i in 0..xs_upper.len() {
             if xs_lower[i] != 0.0 {
-                let sigma_i = (xs_lower[i] + f * (xs_upper[i] - xs_lower[i])).exp();
+                let sigma_i = exp(xs_lower[i] + f * (xs_upper[i] - xs_lower[i]));
                 photoelectric += sigma_i;
                 photoelectric_radiative_deficit += sigma_i
                     * self
@@ -646,10 +729,9 @@ impl PhotonInteraction {
         }
 
         // Pair production XS
-        let pair_production = (self.pair_production_total_xs[i_grid]
+        let pair_production = exp(self.pair_production_total_xs[i_grid]
             + f * (self.pair_production_total_xs[i_grid + 1]
-                - self.pair_production_total_xs[i_grid]))
-            .exp();
+                - self.pair_production_total_xs[i_grid]));
 
         // Heating KERMA (eV·barn): average energy deposited locally in charged
         // particles per unit flux.  Since yamc does not transport electrons or
@@ -1173,7 +1255,10 @@ impl PhotonInteraction {
             if xs_lower[i_shell] == 0.0 {
                 continue;
             }
-            prob += (xs_lower[i_shell] + f * (xs_upper[i_shell] - xs_lower[i_shell])).exp();
+            // The same exp as the total `cutoff` is a fraction of.
+            prob += crate::fast_exp::exp(
+                xs_lower[i_shell] + f * (xs_upper[i_shell] - xs_lower[i_shell]),
+            );
             if prob > cutoff {
                 return i_shell;
             }
@@ -1991,6 +2076,45 @@ mod tests {
         assert_eq!(subshell_index("L3"), Some(4));
         assert_eq!(subshell_index("Q3"), Some(39));
         assert_eq!(subshell_index("INVALID"), None);
+    }
+
+    /// The index finds exactly the full binary search's partition point, on
+    /// a grid with a dense cluster, repeated points (absorption edges) and a
+    /// long sparse stretch, for values on, between, below and above its
+    /// points; and falls back to the full search for a grid it was not built
+    /// from.
+    #[test]
+    fn ln_grid_index_matches_the_full_search() {
+        let mut grid: Vec<f64> = (0..3000).map(|i| (i as f64 * 1e-4).ln_1p()).collect();
+        grid.extend([1.0, 1.0, 1.0, 2.5, 2.5]);
+        grid.extend((0..50).map(|i| 3.0 + i as f64 * 0.37));
+        grid.sort_by(f64::total_cmp);
+        let index = LnGridIndex::new(&grid);
+        let mut probes: Vec<f64> = grid.clone();
+        probes.extend(grid.windows(2).map(|w| 0.5 * (w[0] + w[1])));
+        probes.extend(grid.iter().map(|&e| f64::from_bits(e.to_bits() + 1)));
+        probes.extend(
+            grid.iter()
+                .map(|&e| f64::from_bits(e.to_bits().saturating_sub(1))),
+        );
+        probes.extend([-1.0, -1e300, 1e300, 25.0, f64::INFINITY, f64::NEG_INFINITY]);
+        for x in probes {
+            assert_eq!(
+                index.partition_point(&grid, x),
+                grid.partition_point(|&e| e <= x),
+                "x = {x}"
+            );
+        }
+        let other = &grid[..100];
+        assert_eq!(
+            index.partition_point(other, 0.5),
+            other.partition_point(|&e| e <= 0.5)
+        );
+        let empty = LnGridIndex::new(&[]);
+        assert_eq!(
+            empty.partition_point(&grid, 0.5),
+            grid.partition_point(|&e| e <= 0.5)
+        );
     }
 
     #[test]

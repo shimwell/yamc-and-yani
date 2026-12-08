@@ -221,9 +221,10 @@ impl Material {
         );
 
         let mut macro_xs = MacroPhotonXS::default();
+        let log_e = energy.ln();
 
         for (idx, (_name, element)) in self.cached_elements.iter().enumerate() {
-            let micro = element.calculate_xs(energy);
+            let micro = element.calculate_xs_ln(energy, log_e);
             let atom_density = self.cached_element_atom_densities[idx];
 
             macro_xs.total += atom_density * micro.total;
