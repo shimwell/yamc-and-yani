@@ -114,11 +114,14 @@ def test_a_periodic_sector_has_the_track_length_of_the_whole_sphere(degrees):
     t_sector = yamc.Tally(scores=["flux"], cells=sector)
     t_whole = yamc.Tally(scores=["flux"], cells=whole)
     position = (3.0 * np.cos(np.radians(degrees / 3)), 3.0 * np.sin(np.radians(degrees / 3)), 1.0)
-    run = lambda cell, tally: yamc.Model(
-        geometry=yamc.Geometry([cell]),
-        tallies=[tally],
-        source=yamc.NeutronSource(position=position, energy=14.1e6),
-    ).simulate_transport(total_particles=4000, seed=1)[tally].mean
+
+    def run(cell, tally):
+        return yamc.Model(
+            geometry=yamc.Geometry([cell]),
+            tallies=[tally],
+            source=yamc.NeutronSource(position=position, energy=14.1e6),
+        ).simulate_transport(total_particles=4000, seed=1)[tally].mean
+
     # Each move puts the particle 1e-8 cm inside the plane it re-enters
     # through, without scoring that hair of track.
     assert run(sector, t_sector) == pytest.approx(run(whole, t_whole), rel=1e-8)
