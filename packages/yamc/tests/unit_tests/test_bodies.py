@@ -226,6 +226,28 @@ def test_a_host_has_no_exact_volume_but_a_body_cell_keeps_its_own():
     assert inner.volume == pytest.approx(4.0 / 3.0 * math.pi * 5.0**3)
 
 
+def test_a_clipped_body_has_the_volume_left_inside_its_host():
+    """Half of a clipped ball lies past its host's face at x = 10: its cell
+    and its material have no volume until calculated, and then have the
+    volume of the half ball left inside."""
+    ball = yamc.Body(
+        name="ball",
+        cells=[yamc.Cell(region=yamc.Sphere(radius=5.0).below, material=_material("steel"), name="ball")],
+        translation=(10.0, 0.0, 0.0),
+        allow_clipping=True,
+    )
+    hall = yamc.Cell(region=_box((-10, -10, -10), (10, 10, 10)), material=_material("air"), bodies=[ball])
+    geometry = yamc.Geometry([hall])
+    cell = next(c for c in geometry.cells if c.name == "ball")
+    assert cell.volume is None and cell.material.volume is None
+
+    result = geometry.calculate_volume(samples=400_000, seed=3)[cell.id]
+    half_ball = 2.0 / 3.0 * math.pi * 5.0**3
+    assert result.volume == pytest.approx(half_ball, abs=4 * result.std_dev)
+    cell = next(c for c in geometry.cells if c.name == "ball")
+    assert cell.volume == result.volume and cell.material.volume == result.volume
+
+
 def test_check_overlaps_finds_no_overlap_between_a_host_and_its_bodies():
     """A body overlays its host by design: point search finds the host and
     the body's cells through it, so the check sees neither an overlap nor a

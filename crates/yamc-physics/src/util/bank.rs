@@ -37,6 +37,17 @@ pub struct WeightWindowCounts {
     pub split_copies: u64,
     /// The most split copies one history made.
     pub max_split_copies_per_history: u64,
+    /// Split copies that reached a void before parting from the particle
+    /// they were split from, under surface tracking. A split makes copies at
+    /// one point heading one way; each parts from the others at its own first
+    /// collision, and those that reach a void first cross it together,
+    /// scoring alike there: one particle's worth of variance at the tracking
+    /// cost of all of them. Estimated from the split particle itself, whose
+    /// next flight is a sample of each copy's: when it reaches a void before
+    /// colliding, the split's copies are counted, which counts the expected
+    /// number of copies that do.
+    #[serde(default)]
+    pub split_copies_into_void: u64,
     /// Splits that needed more than `max_split` copies, which leave the
     /// copies above their window: a window that drops steeply between
     /// neighbouring voxels, or one set far below the source weight.
@@ -71,6 +82,7 @@ impl WeightWindowCounts {
         self.max_split_copies_per_history = self
             .max_split_copies_per_history
             .max(other.max_split_copies_per_history);
+        self.split_copies_into_void += other.split_copies_into_void;
         self.splits_capped_at_max_split += other.splits_capped_at_max_split;
         self.split_budget = self.split_budget.max(other.split_budget);
         self.histories_at_split_budget += other.histories_at_split_budget;
@@ -191,6 +203,14 @@ impl ParticleBank {
         }
         self.ww_cut += refused;
         self.ww_counts.splits_cut_short += refused as u64;
+    }
+
+    /// Record that `copies` split copies reached a void before parting from
+    /// the particle they were split from (see
+    /// [`WeightWindowCounts::split_copies_into_void`]).
+    #[inline]
+    pub fn record_split_copies_into_void(&mut self, copies: usize) {
+        self.ww_counts.split_copies_into_void += copies as u64;
     }
 
     /// Record a weight-window check that played roulette.

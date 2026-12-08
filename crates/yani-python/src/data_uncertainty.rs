@@ -409,6 +409,7 @@ pub fn info_to_dict<'py>(py: Python<'py>, info: &Info) -> PyResult<Bound<'py, Py
     d.set_item("converged", info.converged)?;
     d.set_item("convergence", info.convergence)?;
     d.set_item("hit_cap", info.hit_cap)?;
+    d.set_item("stopped_early", info.stopped_early)?;
     // How the flux answered each replica's cross sections, and how many
     // replicas the transport carried when it tallied them itself.
     d.set_item("flux_response", info.flux_response.name())?;

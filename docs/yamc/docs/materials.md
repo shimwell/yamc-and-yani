@@ -262,6 +262,36 @@ yamc.materials.pnnl["Steel, Stainless 999"]
 #           did you mean: Steel, Boron Stainless, Steel, HT9 Stainless, ...
 ```
 
+#### Fusion materials
+
+`yamc.materials.fusion` holds the common fusion materials at their specified
+compositions by mass. Activation is decided by the impurities (cobalt, niobium,
+tantalum, uranium), so these are included at their specified maxima wherever a
+specification gives them. `entry(name)["source"]` says which values are targets,
+which are maxima and which a heat's analysis, and where each comes from.
+
+| Name | Density (g/cm³) | Source |
+| --- | --- | --- |
+| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: targets, impurities at their maxima |
+| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurities) |
+| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying, Co, Nb, Ta at their maxima |
+| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr, Ti, C, N, O (no metallic impurities) |
+| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr, O at its maximum |
+| `Tungsten` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
+| `Beryllium S-65C` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
+| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
+| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
+| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+
+Breeders come with natural lithium and ceramics at full density: for an
+enriched or porous breeder, build the material from its composition with
+`yamc.enriched` and the density you want, or pass `density=` to `material()`.
+
+```python
+first_wall = yamc.materials.fusion.material("Eurofer97", temperature=600)
+yamc.materials.fusion.entry("Eurofer97")["source"]
+```
+
 #### Overriding fields at lookup
 
 ``temperature``, ``volume``, ``transmutable``, ``name`` and ``id`` are all settable on the returned material, or in the ``material()`` call. ``density`` is only settable in the call, because a ``Material``'s per-nuclide atom densities are fixed at construction. Use it to build at a different density, for example a concrete at a different porosity or a steel diluted by a void fraction. ``density_units`` takes any ``Material`` density unit (``"g/cm3"`` by default, ``"kg/m3"``, ``"atom/barn-cm"``), and a density above the collection's reference density raises a warning, since no void fraction or porosity can give one.
@@ -725,7 +755,9 @@ carries the sample kurtosis, so a skewed output needs more samples than a
 Gaussian one. Leave ``samples`` unset and the solver adds samples 64 at a time
 until every one of those sigmas meets the target, running at least 128 and at
 most 1024. A run the cap stops sets ``hit_cap`` in the report, and
-``unconverged`` lists every output, nuclide and step that missed. On
+``unconverged`` lists every output, nuclide and step that missed. Ctrl-C stops
+a run at the end of the 64 samples it is solving and returns results built from
+those done, with ``stopped_early`` set in the report. On
 ``Model.simulate_transmutation(method="independent")`` with the
 ``cross_sections`` source on, the count is fixed before the transport, which
 carries every sample: ``samples``, or 256 at the default target. Every sample is solved, and whatever missed the

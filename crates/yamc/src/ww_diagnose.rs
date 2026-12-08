@@ -1196,6 +1196,12 @@ pub const SPLIT_BUDGET_WARN_SHARE: f64 = 0.05;
 pub const NO_WINDOW_WARN_SHARE: f64 = 0.10;
 /// A run warns when this share of splits needed more than `max_split` copies.
 pub const CAPPED_WARN_SHARE: f64 = 0.20;
+/// Share of split copies reaching a void before parting above which
+/// `split_copies_cross_voids` is reported.
+pub const VOID_COPIES_SHARE: f64 = 0.25;
+/// ... and the share of particles transported those copies must be, so a
+/// run that splits little is not told about it.
+pub const VOID_COPIES_MIN_PARTICLE_SHARE: f64 = 0.05;
 /// A voxel's particles arrive "far" too heavy when their mean excess over the
 /// window is this many e-folds beyond what one `max_split` split corrects.
 pub const HEAVY_MARGIN_EFOLDS: f64 = 1.0;
@@ -1322,6 +1328,31 @@ pub fn check_run(
                 .suggest(format!(
                     "A finer window mesh where the windows fall steeply.{no_maps_hint}"
                 ))
+                .value("share", share),
+        );
+    }
+    if c.split_copies > 0
+        && c.split_copies_into_void as f64 > VOID_COPIES_SHARE * c.split_copies as f64
+        && c.split_copies_into_void as f64 > VOID_COPIES_MIN_PARTICLE_SHARE * c.particles as f64
+    {
+        let share = c.split_copies_into_void as f64 / c.split_copies as f64;
+        out.push(
+            Finding::new("split_copies_cross_voids", Severity::Info, None)
+                .message(format!(
+                    "{:.0}% of split copies reached a void before their first collision. The \
+                     copies of a split start at one point heading one way and part only where \
+                     each collides, so these crossed the void together, scoring alike there: \
+                     across it they cost the tracking of {} particles for the variance of \
+                     fewer. The tallies are unbiased.",
+                    100.0 * share,
+                    c.split_copies_into_void,
+                ))
+                .suggest(
+                    "Nothing to change if the figure of merit is good. If it is poor, the \
+                     windows split particles at the edge of a void heading into it (the wall \
+                     of a duct, a shield facing the gap to a detector): compare a lower \
+                     max_split, or windows that do not fall across that edge.",
+                )
                 .value("share", share),
         );
     }
@@ -1474,14 +1505,27 @@ pub fn check_score_origins(
             centre[1],
             centre[2],
         ))
-        .suggest(
-            "The particles there that go on to score are worth far more than the rest, \
-                 and the windows cannot tell them apart. If they differ by where they are or \
-                 their energy, a finer window mesh or more energy groups there separates them; \
-                 if only by where they head (the mouth of a duct, a streaming path), windows \
-                 that ignore direction cannot, and the tally stays a lottery: run longer and do \
-                 not trust its error until its checks pass.",
-        )
+        .suggest(match ww.lobe(worst) {
+            Some(lobe) => format!(
+                "The particles there that go on to score are worth far more than the rest, \
+                 and the windows cannot tell them apart, though that bin's windows depend on \
+                 direction (a lobe of concentration {:.0} toward ({:.2}, {:.2}, {:.2})). A \
+                 longer generation sharpens the lobe; if the particles differ by where they \
+                 are or their energy, a finer window mesh or more energy groups there \
+                 separates them. Until then, run longer and do not trust the tally's error \
+                 until its checks pass.",
+                lobe.concentration, lobe.mean[0], lobe.mean[1], lobe.mean[2],
+            ),
+            None => "The particles there that go on to score are worth far more than the \
+                 rest, and the windows cannot tell them apart. If they differ by where they \
+                 are or their energy, a finer window mesh or more energy groups there \
+                 separates them. If by where they head (the mouth of a duct, a streaming \
+                 path), windows generated from the tallies' importances learn it: the bin \
+                 gets a direction lobe once enough scores credit it, so a longer generation \
+                 gives one. Until then, run longer and do not trust the tally's error until \
+                 its checks pass."
+                .to_string(),
+        })
         .value("second_moment_share", share2)
         .value("mean_share", share1)
         .value("bins", n_bins as f64)
@@ -1650,6 +1694,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            direction_lobes: None,
         }
     }
 
@@ -1687,6 +1732,28 @@ mod tests {
         assert!((f.values["unrouletted_share"] - 0.20).abs() < 1e-12);
         // The worst bin's centre: voxel 2 of a 4 cm row of 1 cm voxels.
         assert!(f.message.contains("(2.5, 0.5, 0.5) cm"), "{}", f.message);
+        // Without a lobe in the bin it says how to get one; with one, it
+        // names it.
+        assert!(
+            f.suggest.contains("a longer generation gives one"),
+            "{}",
+            f.suggest
+        );
+        let mut lobes = vec![None; 4];
+        lobes[2] = Some(crate::variance_reduction::DirectionLobe {
+            mean: [1.0, 0.0, 0.0],
+            concentration: 40.0,
+            scale: 1.5,
+        });
+        photon.direction_lobes = Some(lobes);
+        let f = check_score_origins(&origins, &[&neutron, &photon], &labels);
+        assert!(
+            f[0].suggest
+                .contains("a lobe of concentration 40 toward (1.00, 0.00, 0.00)"),
+            "{}",
+            f[0].suggest
+        );
+        photon.direction_lobes = None;
         // Below a quarter of the second moment it is not reported, and below
         // a half it is only information.
         origins.by_tally[0].insert(6, [0.05, 0.20]);
@@ -1757,6 +1824,31 @@ mod tests {
             ..Default::default()
         };
         assert!(check_run(&quiet, &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn split_copies_crossing_voids_together_are_reported() {
+        let counts = |into_void| WeightWindowCounts {
+            histories: 100,
+            particles: 1_000,
+            checks: 500,
+            split_events: 100,
+            split_copies: 400,
+            split_copies_into_void: into_void,
+            ..Default::default()
+        };
+        let f = check_run(&counts(200), &[], &[], &[]);
+        assert_eq!(codes(&f), ["split_copies_cross_voids"]);
+        assert_eq!(f[0].severity, Severity::Info);
+        assert!((f[0].values["share"] - 0.5).abs() < 1e-12);
+        // A quarter of the copies or fewer, or too few to matter to the run,
+        // say nothing.
+        assert!(check_run(&counts(100), &[], &[], &[]).is_empty());
+        let few = WeightWindowCounts {
+            particles: 100_000,
+            ..counts(200)
+        };
+        assert!(check_run(&few, &[], &[], &[]).is_empty());
     }
 
     #[test]

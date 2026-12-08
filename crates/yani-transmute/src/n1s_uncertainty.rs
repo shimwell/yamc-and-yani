@@ -94,8 +94,12 @@ pub struct TcfEnsemble {
     /// The convergence target judged against, `SE(sigma) / sigma`.
     pub convergence: f64,
     /// Whether the run stopped on the replica cap with some TCF's sigma still
-    /// short of the target. Never set on a fixed sample count.
+    /// short of the target. Never set on a fixed sample count or an
+    /// interrupted run.
     pub hit_cap: bool,
+    /// Whether the run was interrupted and stopped at a block boundary, with
+    /// the replicas done then.
+    pub stopped_early: bool,
     /// Every (campaign, emitter, schedule index) TCF whose sigma did not
     /// reach the target, with the `SE(sigma) / sigma` it did reach, worst
     /// first. Judged on [`TcfEnsemble::replicas`].
@@ -321,15 +325,19 @@ pub fn time_correction_factor_ensemble(
             out.replicas_correlated.push(correlated);
         }
         replica = end;
-        if request.samples.is_some() {
-            continue;
+        if request.samples.is_none()
+            && replica >= MIN_SAMPLES
+            && unconverged(&out.replicas).is_empty()
+        {
+            break;
         }
-        if replica >= MIN_SAMPLES && unconverged(&out.replicas).is_empty() {
+        if replica < cap && crate::uncertainty::interrupted(replica) {
+            out.stopped_early = true;
             break;
         }
     }
     out.unconverged = unconverged(&out.replicas);
     out.converged = out.unconverged.is_empty();
-    out.hit_cap = request.samples.is_none() && !out.converged;
+    out.hit_cap = request.samples.is_none() && !out.converged && !out.stopped_early;
     Ok(out)
 }
