@@ -32,6 +32,7 @@ import numpy as np
 from geant4_pybind import (
     G4Box,
     G4ClassificationOfNewTrack,
+    G4EmCalculator,
     G4EmStandardPhysics_option4,
     G4LogicalVolume,
     G4NistManager,
@@ -48,8 +49,12 @@ from geant4_pybind import (
     G4VUserDetectorConstruction,
     G4VUserPrimaryGeneratorAction,
     MeV,
+    TeV,
+    cm3,
     eV,
+    g,
     m,
+    mm,
 )
 
 K_MIN_EV = 1.0e4
@@ -58,6 +63,7 @@ EDGES = np.exp(np.linspace(math.log(K_MIN_EV), math.log(2.0e7), BINS + 1))
 COS_EDGES = np.linspace(-1.0, 1.0, 41)
 TARGETS = {"C": "G4_GRAPHITE", "Fe": "G4_Fe", "W": "G4_W", "Pb": "G4_Pb"}
 ENERGIES_MEV = [1.0, 5.0, 14.0]
+STOPPING_MEV = [0.1, 0.3, 1.0, 3.0, 5.0, 14.0]
 
 
 class Target(G4VUserDetectorConstruction):
@@ -69,7 +75,9 @@ class Target(G4VUserDetectorConstruction):
         mat = G4NistManager.Instance().FindOrBuildMaterial(self.material)
         box = G4Box("world", 5 * m, 5 * m, 5 * m)
         self.logical = G4LogicalVolume(box, mat, "world")
-        return G4PVPlacement(None, G4ThreeVector(), self.logical, "world", None, False, 0)
+        return G4PVPlacement(
+            None, G4ThreeVector(), self.logical, "world", None, False, 0
+        )
 
 
 class Physics(G4VModularPhysicsList):
@@ -94,7 +102,9 @@ class Gun(G4VUserPrimaryGeneratorAction):
         super().__init__()
         self.recorder = recorder
         self.gun = G4ParticleGun(1)
-        self.gun.SetParticleDefinition(G4ParticleTable.GetParticleTable().FindParticle("e-"))
+        self.gun.SetParticleDefinition(
+            G4ParticleTable.GetParticleTable().FindParticle("e-")
+        )
         self.gun.SetParticleMomentumDirection(G4ThreeVector(0, 0, 1))
         self.gun.SetParticlePosition(G4ThreeVector())
 
@@ -172,6 +182,20 @@ def run_element(element, electrons, seed):
     # and their photons counted under "all".
     ui.ApplyCommand("/run/setCut 1 um")
     run.Initialize()
+    # The unrestricted collision and radiative stopping powers, MeV cm2/g.
+    calc = G4EmCalculator()
+    mat = G4NistManager.Instance().FindOrBuildMaterial(TARGETS[element])
+    rho = mat.GetDensity() / (g / cm3)
+
+    def dedx(process):
+        return [
+            calc.ComputeDEDX(t * MeV, "e-", process, TARGETS[element], 1 * TeV)
+            / (MeV / mm)
+            * 10
+            / rho
+            for t in STOPPING_MEV
+        ]
+
     cases = []
     for t in ENERGIES_MEV:
         photons.reset(t)
@@ -180,6 +204,8 @@ def run_element(element, electrons, seed):
             {"element": element, "energy_mev": t, "electrons": electrons}
             | summary(photons, electrons)
         )
+    # After a run, which is what builds the tables the calculator reads.
+    cases[0]["stopping"] = {"collision": dedx("eIoni"), "radiative": dedx("eBrem")}
     return cases
 
 
@@ -209,6 +235,7 @@ def main():
             "edges_ev": EDGES.tolist(),
             "cos_edges": COS_EDGES.tolist(),
             "physics": "G4EmStandardPhysics_option4 (Seltzer-Berger, 2BS angles)",
+            "stopping_mev": STOPPING_MEV,
             "cases": cases,
         },
         sys.stdout,
