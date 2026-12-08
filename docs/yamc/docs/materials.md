@@ -755,7 +755,9 @@ carries the sample kurtosis, so a skewed output needs more samples than a
 Gaussian one. Leave ``samples`` unset and the solver adds samples 64 at a time
 until every one of those sigmas meets the target, running at least 128 and at
 most 1024. A run the cap stops sets ``hit_cap`` in the report, and
-``unconverged`` lists every output, nuclide and step that missed. On
+``unconverged`` lists every output, nuclide and step that missed. Ctrl-C stops
+a run at the end of the 64 samples it is solving and returns results built from
+those done, with ``stopped_early`` set in the report. On
 ``Model.simulate_transmutation(method="independent")`` with the
 ``cross_sections`` source on, the count is fixed before the transport, which
 carries every sample: ``samples``, or 256 at the default target. Every sample is solved, and whatever missed the

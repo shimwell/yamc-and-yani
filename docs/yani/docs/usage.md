@@ -1782,6 +1782,11 @@ spectrum line by line and the contact dose are not judged, since their dose
 quantity and build-up are chosen when they are read; every `Estimate` carries
 its own `std_dev_standard_error`.
 
+Ctrl-C does not lose the replicas solved so far: the run stops at the end of
+the 64 it is solving and returns results built from those done, with
+`stopped_early` set in `get_data_uncertainty_info` and `unconverged` saying how
+far each sigma got.
+
 Nine sources can be perturbed, and `DataUncertainty.available_sources()` names
 them:
 
