@@ -705,7 +705,9 @@ print(processing.material_ids)
 ```
 
 The transfer removes a fraction of the named component per second; omitting
-`destination` removes it from the system. An element name selects every isotope,
+`destination` removes it from the system. A destination that only receives,
+such as a tank for extracted tritium, can start empty:
+`yani.Material.from_atom_densities({}, volume=1e5, name="tank")`. An element name selects every isotope,
 and omitting `component` transfers the whole composition. Feed compositions are
 atom fractions, normalized internally. Absolute feed units such as `g/s`,
 `kg/d`, `mol/h` and `atoms/s` need the receiving material's volume.
