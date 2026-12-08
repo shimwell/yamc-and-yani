@@ -419,11 +419,12 @@ and ``Cooldown(layout=...)`` place it by name for
 
 #### Bodies and universes
 
-A CSG body is close to a *universe* in OpenMC or MCNP: cells in their own
+A CSG body is close to a *universe*, as Monte Carlo codes made for fission
+cores use them: cells in their own
 frame, translated and rotated into a cell of the model. The difference is
 what happens to the cell it goes into.
 
-| | OpenMC / MCNP universe | YAMC body |
+| | Universe | YAMC body |
 |---|---|---|
 | The cell it goes into | is *filled*: it holds the universe and no material of its own | *hosts* it: its own material fills the space around the body |
 | Making room | the universe must cover the whole cell, so the space around a component is a cell of the universe too | none: the body overlays the host, no region is cut |

@@ -603,8 +603,8 @@ print(neutron_windows.generation["local"]["importance"])  # the importance pass
 ```
 
 After the corridor and the ramp, one more pass at full density estimates each
-particle's forward importance for the targets, the weight-window generator
-idea of MCNP: every track keeps a ledger of the window bins it entered and the
+particle's forward importance for the targets, the classic weight-window
+generator's idea: every track keeps a ledger of the window bins it entered and the
 weight it entered them with, a photon starts with the ledger of the neutron
 that made it, and every score of the neutron or photon flux in the target
 cells is credited to every bin on the scoring track's ledger. A bin's
