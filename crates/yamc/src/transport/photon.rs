@@ -190,16 +190,16 @@ fn bank_ttb_photons<R: rand::Rng + ?Sized>(
 /// numbers. `count_fluorescence_diag` gates the photoelectric
 /// fluorescence diagnostics counters (Compton passes `false`).
 pub(super) fn bank_fluorescence_collect_auger(
-    secondaries: Vec<(f64, [f64; 3], bool)>,
+    secondaries: &[(f64, [f64; 3], bool)],
     particle: &yamc_particle::particle::Particle,
     photon_cutoff: f64,
     particle_bank: &mut ParticleBank,
     count_fluorescence_diag: bool,
-) -> (f64, Vec<(f64, [f64; 3])>) {
+) -> (f64, yamc_element::photon::AugerElectrons) {
     let _ = count_fluorescence_diag; // read only under `debug_diagnostics`
     let mut banked = 0.0;
-    let mut auger_electrons: Vec<(f64, [f64; 3])> = Vec::new();
-    for (energy, direction, is_photon) in secondaries {
+    let mut auger_electrons = yamc_element::photon::AugerElectrons::new();
+    for &(energy, direction, is_photon) in secondaries {
         if is_photon && energy >= photon_cutoff {
             // Only bank fluorescent photons above the energy cutoff
             let mut secondary =
@@ -337,7 +337,7 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
             let secondaries =
                 element.atomic_relaxation(i_relax, particle.energy + binding_energy, rng);
             let (banked, auger_electrons) = bank_fluorescence_collect_auger(
-                secondaries,
+                &secondaries,
                 particle,
                 photon_cutoff,
                 particle_bank,
@@ -423,7 +423,7 @@ fn photon_photoelectric<R: rand::Rng + ?Sized>(
     // Atomic relaxation cascade -- fluorescent photons and Auger electrons.
     let secondaries = element.atomic_relaxation(i_shell, particle.energy, rng);
     let (banked, auger_electrons) =
-        bank_fluorescence_collect_auger(secondaries, particle, photon_cutoff, particle_bank, true);
+        bank_fluorescence_collect_auger(&secondaries, particle, photon_cutoff, particle_bank, true);
     bank_second_photon_energy += banked;
 
     // TTB: photoelectron first, then each Auger electron (original order).
