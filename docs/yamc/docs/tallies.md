@@ -207,9 +207,9 @@ tally = yamc.Tally(scores=["flux"], cells=cell, energy_group_structure="VITAMIN-
 | ``CCFE-24-PHOTON`` | 24 | 1 keV to 20 MeV | photon structure |
 | ``VITAMIN-J-42`` | 42 | 1 keV to 50 MeV | photon structure |
 
-Two of them, ``SCALE-252`` and ``SHEM-361``, have a lowest boundary of exactly 0 eV. That is OpenMC's value and is kept, but it sits below the 1e-5 eV floor of the transport data, so treat their bottom bin as open-ended rather than as a real energy range.
+Two of them, ``SCALE-252`` and ``SHEM-361``, have a lowest boundary of exactly 0 eV. That is the published value and is kept, but it sits below the 1e-5 eV floor of the transport data, so treat their bottom bin as open-ended rather than as a real energy range.
 
-Passing a name that is not in the table raises an error listing the valid names, so a typo cannot silently select a different structure. Every name except ``CCFE-24-PHOTON`` carries the same boundaries as OpenMC's ``openmc.mgxs.GROUP_STRUCTURES`` entry of that name, so a spectrum tabulated for one code can be handed to the other without re-binning.
+Passing a name that is not in the table raises an error listing the valid names, so a typo cannot silently select a different structure. Every name except ``CCFE-24-PHOTON`` carries the standard published boundaries of that name, so a spectrum tabulated on a structure of the same name elsewhere needs no re-binning.
 
 The structures can also be read as data, so a multigroup result can be plotted or folded against the energies it was scored on:
 

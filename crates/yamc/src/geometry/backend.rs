@@ -211,6 +211,29 @@ impl GeometryKind {
         }
     }
 
+    /// True when any surface of the geometry is reflective, periodic or
+    /// stellarator-symmetric, sending a particle back into the problem.
+    /// Delta tracking and the GPU kernel cannot, and reject such models up
+    /// front.
+    pub fn has_returning_surfaces(&self) -> bool {
+        use crate::geo::BoundaryType::{Periodic, Reflective, Stellarator};
+        self.cells().iter().any(|c| {
+            c.cached_surfaces
+                .iter()
+                .any(|(s, _)| matches!(s.boundary, Reflective | Periodic | Stellarator))
+        })
+    }
+
+    /// Where a particle leaving through periodic surface `surface_id`
+    /// re-enters the geometry.
+    pub fn wrap(&self, surface_id: usize) -> Option<&crate::geometry::periodic::Wrap> {
+        match self {
+            GeometryKind::Csg(g) => g.wraps.iter().find(|w| w.from == surface_id),
+            #[cfg(feature = "mesh")]
+            GeometryKind::Mesh(_) => None,
+        }
+    }
+
     /// Number of configurations (see
     /// [`Geometry::set_configurations`](crate::geometry::Geometry::set_configurations));
     /// 1 for the mesh backend.
