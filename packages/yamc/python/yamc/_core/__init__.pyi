@@ -9585,7 +9585,7 @@ class WeightWindowBounds:
     def fingerprint(self) -> builtins.str:
         r"""
         A SHA-256 hex digest of everything that decides what these windows do:
-        the mesh, particle, energy bins, bounds and settings. A run records
+        the mesh, particle, energy bins, bounds, direction lobes and settings. A run records
         the fingerprint of each particle's windows in ``results.runs`` (its
         ``weight_windows``), so results can be traced to the windows behind
         them; ``to_arrow`` and ``from_arrow`` keep it.
