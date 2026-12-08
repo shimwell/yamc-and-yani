@@ -1184,10 +1184,25 @@ The arguments:
 - ``max_runtime``: the whole generation's wall time, seconds or a
   ``(value, unit)`` tuple. Four minutes on 8 threads served the benchmarks
   below; one minute gave 40% (steel) to 90% (copper) of their figure of
-  merit. A large model needs more:
-  ``windows.generation["importance"]["known_share"]`` is the share of each
-  field's windows that rest on an importance, and where it is a few percent
-  most of the windows are fallbacks.
+  merit. A large model needs more, and
+  ``windows.generation["importance"]["resolved_score_share"]`` says whether
+  it got it: per window, the share of the score the importance pass credited
+  that passed through bins with an importance, so the share of the scoring
+  paths along which the window rests on one. Under half, the generation
+  warns (``importance_paths_unresolved``, also from ``windows.diagnose()``).
+  On the maintenance example (37^3 mesh, 16 threads):
+
+  | generation | photon windows' ``resolved_score_share`` per layout | ``known_share`` | gain over analog, steps 0 to 4 |
+  |---|---|---|---|
+  | 30 s | 0, 0, 0, 0 | 0 | 0.8 to 11 |
+  | 2 min | 0.13, 0.94, 0.23, 0.07 | 0.01 to 0.03 | 8 to 94 |
+  | 8 min | 0.83, 0.99, 0.87, 0.79 | 0.016 to 0.018 | 20 to 196 |
+
+  From 2 to 8 minutes the steps whose layouts went from a quarter to four
+  fifths (3 and 4: the plug out behind the shield, then taken away) gained three
+  to four times more, while the share of bins with an importance
+  (``known_share``) hardly moved: most of the mesh is rarely entered and
+  never resolves, however well the windows serve the dose.
 
 What comes back:
 
@@ -1196,6 +1211,8 @@ What comes back:
 windows.generation            # how they were made: mesh_shape, the flux pass,
                               # pilot and importance histories and times, the
                               # share of each window resting on an importance
+windows.diagnose()            # windows resting on an importance along under
+                              # half of the dose's paths
 windows.step_weights          # u_s per step
 windows.window("photon", 3)   # the photon WeightWindowBounds in step 3's layout
 windows.window("neutron", 0)  # None in a layout no pulse irradiates

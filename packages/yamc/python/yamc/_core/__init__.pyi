@@ -5808,8 +5808,17 @@ class ShutdownDoseWeightWindows:
         ``importance`` (their ``histories`` and ``transport_time``, and for
         the importance run the ``photon_copies`` each decay photon was
         followed as and, per window, the ``known_share`` of its bins that
-        rest on a resolved importance); ``source_scale``; ``step_weights``;
-        ``seconds``. ``None`` for windows not generated.
+        rest on a resolved importance and the ``resolved_score_share`` of the
+        score it credited that passed through those bins); ``fields``, the
+        ``particle`` and ``layout`` of each window, in the order of those
+        lists; ``source_scale``; ``step_weights``; ``seconds``. ``None`` for
+        windows not generated.
+        
+        ``resolved_score_share`` is the one to watch: most bins of a large
+        mesh are rarely entered and never resolve however well the windows
+        serve the dose, but where the paths that score cross bins without an
+        importance, runs of those steps can be carried by a few heavy
+        histories.
         """
     def window(self, particle: builtins.str, step: builtins.int) -> typing.Optional[WeightWindowBounds]:
         r"""
@@ -5817,6 +5826,15 @@ class ShutdownDoseWeightWindows:
         layout of schedule step ``step``, as a ``WeightWindowBounds`` (to
         plot or inspect); ``None`` where there is none (no neutron window in
         a layout that is never irradiated).
+        """
+    def diagnose(self) -> builtins.list[dict]:
+        r"""
+        Check how the windows were generated: a window (a particle in one
+        layout) resting on an importance along less than half of the paths
+        that scored in the importance pass (``importance_paths_unresolved``,
+        a warning the generation also prints). Returns findings, the dicts
+        ``TransportResults.diagnose()`` describes; none for windows not
+        generated.
         """
     def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
         r"""
@@ -10732,8 +10750,10 @@ def generate_shutdown_dose_weight_windows(model: Model, schedule: PulseSchedule,
         threads: Worker threads; ``None`` uses all cores.
         max_runtime: Wall-time budget for the whole generation: seconds or a
             ``(value, unit)`` tuple. A few minutes, more for a large model:
-            ``generation["importance"]["known_share"]`` is the share of each
-            field's windows that rest on an importance.
+            ``generation["importance"]["resolved_score_share"]`` says, per
+            window, how much of the dose's paths the windows rest on an
+            importance along, and the generation warns (``diagnose()``) where
+            that is under half.
     
     Returns:
         ShutdownDoseWeightWindows: Give them to
