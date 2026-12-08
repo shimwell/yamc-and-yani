@@ -9578,11 +9578,14 @@ class WeightWindowBounds:
         importance averaged over the directions particles enter the bin with,
         over its average over all directions. The importance toward ``u`` is
         ``0.5 + 0.5 * g(u)`` of its average, ``g`` the lobe's density relative
-        to an even one, and the window there is the bin's times ``scale`` over
-        it, but at most twice the bin's: off the directions particles entered
-        with, the model is an extrapolation. A particle heading into the lobe is
-        worth more than the average there and meets a lower window, so it is not
-        rouletted up to a weight far above what its path is worth. A prompt
+        to an even one. ``scale`` over it, at most 2 (off the directions
+        particles entered with, the model is an extrapolation), is the factor
+        on the window there. A particle heading into the lobe is worth more than
+        the average there and meets a lower bound lowered by it, so it is not
+        rouletted up to a weight far above what its path is worth; its upper
+        bound stays, as copies split from it would head the same way and, along
+        a duct, reach the tally together. One heading away meets both bounds
+        raised. A prompt
         photon emitted evenly over directions in a bin with a lobe is sent into
         it more often, its weight divided by the importance toward the direction
         drawn, so tallies stay unbiased (a source's particles are not). Windows
