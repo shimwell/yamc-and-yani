@@ -5842,8 +5842,12 @@ class ShutdownDoseWeightWindows:
         r"""
         How the windows were made: ``mesh_shape``; ``flux`` (the DeGVR
         pass's ``density_reduction`` and histories); ``pilot`` and
-        ``importance`` (their ``histories`` and ``transport_time``, and for
-        the importance run the ``photon_copies`` each decay photon was
+        ``importance`` (their ``histories`` and ``transport_time``; the
+        ``particles`` they transported, sources, decay photons, copies and
+        split copies, with ``particles_per_history`` and
+        ``max_particles_per_history``; ``split_copies`` and
+        ``histories_at_split_budget``; and for the importance run the
+        ``photon_copies`` each decay photon was
         followed as and, per window, the ``known_share`` of its bins that
         rest on a resolved importance and the ``resolved_score_share`` of the
         score it credited that passed through those bins); ``fields``, the

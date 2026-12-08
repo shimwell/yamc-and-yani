@@ -90,6 +90,20 @@ def test_generation_reports_how_much_of_the_dose_paths_it_resolved(windows):
     assert flagged == expected
 
 
+def test_generation_reports_what_its_passes_transported(windows):
+    # Each pass says what a history cost it: the decay photons and their
+    # copies, transported without windows, are most of it.
+    g = windows.generation
+    for name in ("pilot", "importance"):
+        p = g[name]
+        assert p["particles"] >= p["histories"] > 0
+        assert p["particles_per_history"] == pytest.approx(p["particles"] / p["histories"])
+        assert p["max_particles_per_history"] >= p["particles_per_history"]
+        assert p["split_copies"] >= 0 and p["histories_at_split_budget"] >= 0
+    # Every decay photon goes as several copies in the importance pass.
+    assert g["importance"]["particles_per_history"] > g["pilot"]["particles_per_history"]
+
+
 def test_windows_save_and_load(windows, tmp_path):
     path = tmp_path / "sdr.arrow"
     windows.to_arrow(path)
