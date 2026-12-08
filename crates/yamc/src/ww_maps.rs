@@ -120,6 +120,9 @@ pub struct WeightWindowMapAccumulator {
     log_above: Vec<AtomicU64>,
     /// The same below the window.
     log_below: Vec<AtomicU64>,
+    /// On a run tracing score origins (see [`yamc_tallies::origins`]), where
+    /// this window's bins start in the origins of all the run's windows.
+    origin_offset: Option<u32>,
 }
 
 impl WeightWindowMapAccumulator {
@@ -134,7 +137,28 @@ impl WeightWindowMapAccumulator {
                 .collect(),
             log_above: (0..n_bins).map(|_| AtomicU64::new(0)).collect(),
             log_below: (0..n_bins).map(|_| AtomicU64::new(0)).collect(),
+            origin_offset: None,
         }
+    }
+
+    /// Trace score origins, this window's bins numbered from `offset` among
+    /// the origins of all the run's windows.
+    pub fn with_origin_offset(mut self, offset: u32) -> Self {
+        self.origin_offset = Some(offset);
+        self
+    }
+
+    /// Whether the run traces score origins.
+    #[inline]
+    pub fn traces_origins(&self) -> bool {
+        self.origin_offset.is_some()
+    }
+
+    /// The origin a roulette survivor in `bin` takes, on a run tracing score
+    /// origins.
+    #[inline]
+    pub fn origin(&self, bin: usize) -> Option<u32> {
+        self.origin_offset.map(|o| o + bin as u32)
     }
 
     /// Add `n` to `field` of `bin` (a flat `group * num_voxels + voxel`).
@@ -180,6 +204,7 @@ impl WeightWindowMapAccumulator {
                 .iter()
                 .map(|d| d.load(Ordering::Relaxed))
                 .collect(),
+            score_origins: Vec::new(),
         }
     }
 }
@@ -205,6 +230,66 @@ pub struct WeightWindowMap {
     /// Per bin, the summed e-folds below the window, in
     /// [`LOG_DISTANCE_UNIT`]s.
     pub log_below_sum: Vec<u64>,
+    /// Per tally that scored, the shares of its scores that came from
+    /// particles whose weight roulette last raised in each bin (see
+    /// [`yamc_tallies::origins`]).
+    #[serde(default)]
+    pub score_origins: Vec<ScoreOriginShares>,
+}
+
+/// One tally's shares of its scores by the window bin in which roulette last
+/// raised the scoring particle's weight, over one window's bins.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ScoreOriginShares {
+    /// The tally (its name, `"id N"` or `"tally N"`).
+    pub tally: String,
+    /// Per bin, its share of the tally's raw second moment (the sum over
+    /// histories of the squared score), which sets the tally's error.
+    pub second_moment_share: Vec<f64>,
+    /// Per bin, its share of the tally's mean.
+    pub mean_share: Vec<f64>,
+}
+
+impl ScoreOriginShares {
+    /// Every scoring tally's shares over the `n_bins` bins numbered from
+    /// `offset` among `origins`; `labels` name the tallies.
+    pub fn from_origins(
+        origins: &yamc_tallies::origins::OriginTally,
+        offset: usize,
+        n_bins: usize,
+        labels: &[String],
+    ) -> Vec<Self> {
+        let mut out = Vec::new();
+        for (t, by_origin) in origins.by_tally.iter().enumerate() {
+            let m1: f64 = by_origin.values().map(|v| v[0]).sum();
+            let m2: f64 = by_origin.values().map(|v| v[1]).sum();
+            if m2 <= 0.0 {
+                continue;
+            }
+            let mut second_moment_share = vec![0.0; n_bins];
+            let mut mean_share = vec![0.0; n_bins];
+            for (&origin, &[a, b]) in by_origin {
+                let o = origin as usize;
+                if origin == yamc_tallies::origins::NO_ORIGIN || o < offset || o >= offset + n_bins
+                {
+                    continue;
+                }
+                second_moment_share[o - offset] = b / m2;
+                if m1 != 0.0 {
+                    mean_share[o - offset] = a / m1;
+                }
+            }
+            out.push(Self {
+                tally: labels
+                    .get(t)
+                    .cloned()
+                    .unwrap_or_else(|| format!("tally {t}")),
+                second_moment_share,
+                mean_share,
+            });
+        }
+        out
+    }
 }
 
 impl WeightWindowMap {

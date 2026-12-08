@@ -454,6 +454,42 @@ def test_weight_window_maps_add_up_to_the_run_totals(tmp_path):
 
 
 @requires_data
+def test_maps_say_where_each_tallys_scores_came_from(tmp_path):
+    """Windows rising threefold per voxel roulette particles on the way into
+    the rod. The maps credit each tally's scores to the bins where roulette
+    last raised the scoring particles' weight: only bins with survivors, and
+    together with the unrouletted tracks the whole of its mean and second
+    moment."""
+    model, _, tally = _rod_with_falling_windows()
+    mesh = yamc.RegularRectangularMesh(lower_left=[-20, -20, 0], upper_right=[20, 20, 40], shape=[1, 1, 8])
+    rising = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.3 * 3.0**i for i in range(8)], ratio=5.0)
+    far = yamc.RegularRectangularMesh(lower_left=[-20, -20, 20], upper_right=[20, 20, 40], shape=[1, 1, 1])
+    tallies = [tally, yamc.Tally(scores=["flux"], name="far", mesh=far, particle="neutron")]
+    m = yamc.Model(geometry=model.geometry, source=model.source, tallies=tallies, variance_reduction=[rising])
+    results = m.simulate_transport(total_particles=400, seed=1, weight_window_maps=True)
+    entry = results.weight_window_maps["neutron"]
+    origins = entry["score_origins"]
+    assert set(origins) == {"flux", "far"}
+    for name, shares in origins.items():
+        second, mean = shares["second_moment_share"], shares["mean_share"]
+        assert len(second) == len(mean) == 8
+        assert 0.0 < sum(second) <= 1.0 + 1e-9 and 0.0 < sum(mean) <= 1.0 + 1e-9
+        for b in range(8):
+            if second[b] > 0.0:
+                assert entry["roulette_survivals"][b] > 0, (name, b)
+    # Without maps, nothing is traced.
+    assert m.simulate_transport(total_particles=50, seed=1).weight_window_maps is None
+    # Written beside the windows for ParaView, per tally.
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "windows.vtkhdf"
+    rising.to_vtkhdf(str(path), results=results)
+    with h5py.File(path) as f:
+        cd = f["VTKHDF"]["CellData"]
+        assert {"second_moment_share far", "mean_share flux"} <= set(cd)
+        assert cd["second_moment_share far"][()].sum() == pytest.approx(sum(origins["far"]["second_moment_share"]))
+
+
+@requires_data
 def test_diagnose_names_the_problem_and_where():
     """Windows falling tenfold per voxel, much faster than the flux, send
     histories to the split budget; the findings say so, and with maps say

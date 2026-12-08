@@ -153,6 +153,10 @@ pub struct Particle {
     /// The latest forward-importance ledger entry of this track (the window
     /// bin it last entered, on a pass that estimates importances), which a
     /// split copy or a secondary inherits; [`NO_IMPORTANCE_ENTRY`] otherwise.
+    /// On a run that keeps weight-window maps instead, the window bin
+    /// (numbered over all the run's windows) in which roulette last raised
+    /// the track's weight, inherited the same way: where its scores come from
+    /// (see `yamc_tallies::origins`).
     pub importance_entry: u32,
     /// The geometry configuration the particle is transported in: which
     /// placement each body of the geometry takes (see

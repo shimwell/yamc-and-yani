@@ -511,7 +511,8 @@ def weight_windows_to_vtkhdf(
     group (``checks``, ``split_copies``, ``roulette_kills``,
     ``mean_log_distance``, ... with the same ``_E0`` suffixes), so ParaView
     shows where the windows split, rouletted or did nothing beside the
-    windows themselves.
+    windows themselves, and per tally where its scores came from
+    (``second_moment_share <tally>`` and ``mean_share <tally>``).
 
     Args:
         filename: Output file path (recommended extension: ``.vtkhdf``).
@@ -572,8 +573,12 @@ def _weight_window_map_arrays(results, windows, shape):
             f"the {particle} map has shape {tuple(entry['shape'])} but the windows have "
             f"{tuple(shape)}: write the windows the run used"
         )
-    names = [k for k in entry if k not in ("shape", "energy_bins")]
-    return [(name, np.asarray(entry[name], dtype="float64").reshape(shape)) for name in names]
+    names = [k for k in entry if k not in ("shape", "energy_bins", "score_origins")]
+    arrays = [(name, np.asarray(entry[name], dtype="float64").reshape(shape)) for name in names]
+    for tally, shares in (entry.get("score_origins") or {}).items():
+        for name, values in shares.items():
+            arrays.append((f"{name} {tally}", np.asarray(values, dtype="float64").reshape(shape)))
+    return arrays
 
 
 # ---------------------------------------------------------------------------

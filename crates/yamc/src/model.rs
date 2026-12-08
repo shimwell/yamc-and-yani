@@ -507,6 +507,11 @@ pub struct Model {
     /// The importances the last run estimated, when it estimated them.
     #[serde(skip)]
     pub last_importance: Option<yamc_tallies::importance::ImportanceTally>,
+    /// Where the last run's scores came from, per tally and window bin, when
+    /// it kept weight-window maps (see [`yamc_tallies::origins`]); the
+    /// origins number the bins of the run's windows one after another.
+    #[serde(skip)]
+    pub last_score_origins: Option<yamc_tallies::origins::OriginTally>,
     /// What the checks of the weight windows found in the last run, before
     /// transport and after it (see [`crate::ww_diagnose`]); empty without
     /// windows.
@@ -771,6 +776,7 @@ impl Model {
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
+            last_score_origins: None,
             last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
@@ -809,6 +815,7 @@ impl Model {
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
+            last_score_origins: None,
             last_weight_window_findings: Vec::new(),
             lost_particles: Vec::new(),
             convergence_targets: Vec::new(),
@@ -4752,6 +4759,13 @@ impl Model {
                 ));
             }
         }
+        // A run keeping weight-window maps also traces where its scores come
+        // from: the window bin in which each scoring track's weight was last
+        // raised by roulette (see `yamc_tallies::origins`). A pass estimating
+        // importances uses the particles' ledger entries for its own.
+        let traces_origins = settings.weight_window_maps
+            && self.importance_estimation.is_none()
+            && !self.weight_windows().is_empty();
         let welford_workers: Vec<parking_lot::Mutex<yamc_tallies::welford::WelfordWorkerState>> =
             (0..n_rayon_threads)
                 .map(|_| {
@@ -4799,6 +4813,11 @@ impl Model {
                             state.with_importance(importance)
                         }
                         None => state,
+                    };
+                    let state = if traces_origins {
+                        state.with_origins()
+                    } else {
+                        state
                     };
                     Ok(parking_lot::Mutex::new(state))
                 })
@@ -4861,9 +4880,19 @@ impl Model {
         // them; read back into `last_weight_window_maps` after transport.
         let ww_map_accumulators: Vec<crate::ww_maps::WeightWindowMapAccumulator> =
             if settings.weight_window_maps {
+                let mut offset = 0u32;
                 self.weight_windows()
                     .iter()
-                    .map(|w| crate::ww_maps::WeightWindowMapAccumulator::new(w))
+                    .map(|w| {
+                        let acc = crate::ww_maps::WeightWindowMapAccumulator::new(w);
+                        let acc = if traces_origins {
+                            acc.with_origin_offset(offset)
+                        } else {
+                            acc
+                        };
+                        offset += (w.n_groups() * w.num_voxels()) as u32;
+                        acc
+                    })
                     .collect()
             } else {
                 Vec::new()
@@ -6139,6 +6168,8 @@ impl Model {
         // or Welford are left alone -- their sum / sum_sq /
         // mean / m2 have already been populated by accumulate_batch in
         // the per-batch loop above.
+        // Where the run's scores came from, when it traced them.
+        let mut score_origins: Option<yamc_tallies::origins::OriginTally> = None;
         if any_welford {
             let combined: Option<yamc_tallies::welford::WelfordWorkerState> = welford_workers
                 .into_iter()
@@ -6146,6 +6177,7 @@ impl Model {
                 .reduce(|a, b| a.combine(b));
             if let Some(mut combined) = combined {
                 self.last_importance = combined.importance.take().map(|state| state.tally);
+                score_origins = combined.origins.take().map(|state| state.tally);
                 let mut global_stats = combined.finalize();
                 // A shutdown dose run hands back its folded statistics as
                 // they are: the tallies' own layout is the raw one, not the
@@ -6322,7 +6354,8 @@ impl Model {
                 .collect(),
         );
         self.last_weight_window_maps = window_maps;
-        let run_findings = if windowed {
+        let score_origins = score_origins.map(|o| sum_score_origins(&mpi_ctx, o));
+        let mut run_findings = if windowed {
             crate::ww_diagnose::check_run(
                 &ww_counts,
                 &self.last_weight_window_coverage,
@@ -6332,6 +6365,31 @@ impl Model {
         } else {
             Vec::new()
         };
+        if let Some(origins) = &score_origins {
+            let labels: Vec<String> = self
+                .tallies
+                .iter()
+                .enumerate()
+                .map(|(i, t)| match (&t.name, t.tally_id) {
+                    (Some(name), _) => name.clone(),
+                    (None, Some(id)) => format!("id {id}"),
+                    (None, None) => format!("tally {i}"),
+                })
+                .collect();
+            run_findings.extend(crate::ww_diagnose::check_score_origins(
+                origins,
+                &self.weight_windows(),
+                &labels,
+            ));
+            let mut offset = 0usize;
+            for map in self.last_weight_window_maps.iter_mut() {
+                let n = map.n_bins();
+                map.score_origins =
+                    crate::ww_maps::ScoreOriginShares::from_origins(origins, offset, n, &labels);
+                offset += n;
+            }
+        }
+        self.last_score_origins = score_origins;
 
         // Only root rank prints the summary (or all ranks if single process),
         // and only when the `summary` verbose flag is set.
@@ -6762,6 +6820,39 @@ pub(crate) fn derive_chunk_size(total_particles: usize, n_chunks: usize, batch: 
 
 /// Sum each weight-window map over MPI ranks, so every rank holds the run's
 /// totals. Without MPI, or on one rank, unchanged.
+/// Sum the score origins of every MPI rank, so every rank holds the run's.
+fn sum_score_origins(
+    mpi_ctx: &crate::mpi_context::MpiContext,
+    origins: yamc_tallies::origins::OriginTally,
+) -> yamc_tallies::origins::OriginTally {
+    if mpi_ctx.size() <= 1 {
+        return origins;
+    }
+    // Ranks trace different origins: pad each rank's quadruples to the
+    // longest, with a tally that is not a number.
+    let mut flat = origins.to_flat();
+    let mut len = [flat.len() as u64];
+    let longest = mpi_ctx
+        .gather_u64(&len, 0)
+        .map_or(0, |all| all.into_iter().max().unwrap_or(0));
+    len[0] = longest;
+    mpi_ctx.broadcast_u64(&mut len, 0);
+    flat.resize(len[0] as usize, f64::NAN);
+    let mut total = yamc_tallies::origins::OriginTally::new(origins.by_tally.len());
+    let mut merged = Vec::new();
+    if let Some(all) = mpi_ctx.gather_f64(&flat, 0) {
+        total.add_flat(&all);
+        merged = total.to_flat();
+    }
+    let mut n = [merged.len() as u64];
+    mpi_ctx.broadcast_u64(&mut n, 0);
+    merged.resize(n[0] as usize, f64::NAN);
+    mpi_ctx.broadcast_f64(&mut merged, 0);
+    let mut out = yamc_tallies::origins::OriginTally::new(origins.by_tally.len());
+    out.add_flat(&merged);
+    out
+}
+
 fn sum_weight_window_maps(
     mpi_ctx: &crate::mpi_context::MpiContext,
     mut maps: Vec<crate::ww_maps::WeightWindowMap>,

@@ -1355,7 +1355,15 @@ impl PyTransportResults {
     /// - ``mean_log_below``: over the checks at or below the window, the mean
     ///   ``ln(lower / w)``: how many e-folds too light particles arrive, as
     ///   when they scatter back from deeper, lighter voxels. Large values
-    ///   mean many particles are made only to be rouletted.
+    ///   mean many particles are made only to be rouletted;
+    /// - ``score_origins``: per tally that scored (by its name, ``"id N"`` or
+    ///   ``"tally N"``), where its scores came from: ``second_moment_share``
+    ///   and ``mean_share``, per bin, the shares of the tally's second moment
+    ///   (the sum over histories of the squared score, which sets its error)
+    ///   and of its mean that came from particles whose weight roulette last
+    ///   raised in that bin. A bin with a far larger share of the second
+    ///   moment than of the mean is where the tally's large, rare scores are
+    ///   drawn (see ``scores_from_roulette_survivors`` in ``diagnose()``).
     ///
     /// ``windows.to_vtkhdf(path, results=results)`` writes them beside the
     /// windows for ParaView.
@@ -1381,6 +1389,16 @@ impl PyTransportResults {
                 "mean_log_below",
                 map.mean_log_distance(yamc::ww_maps::Side::Below),
             )?;
+            if !map.score_origins.is_empty() {
+                let origins = PyDict::new(py);
+                for o in &map.score_origins {
+                    let shares = PyDict::new(py);
+                    shares.set_item("second_moment_share", o.second_moment_share.clone())?;
+                    shares.set_item("mean_share", o.mean_share.clone())?;
+                    origins.set_item(&o.tally, shares)?;
+                }
+                entry.set_item("score_origins", origins)?;
+            }
             let particle = match map.particle {
                 yamc::track::ParticleType::Neutron => "neutron",
                 yamc::track::ParticleType::Photon => "photon",
@@ -1415,7 +1433,10 @@ impl PyTransportResults {
     /// ``no_window_collisions``, ``splits_capped`` and
     /// ``mesh_short_of_geometry``, and, from a run with
     /// ``weight_window_maps=True``, ``arrive_too_heavy``, ``arrive_too_light``
-    /// and ``unchecked_heavy_crossings``, which say where. Last,
+    /// and ``unchecked_heavy_crossings``, which say where, and
+    /// ``scores_from_roulette_survivors`` for each tally much of whose second
+    /// moment came from particles that roulette raised in a few window bins
+    /// though they made little of its mean (a lottery drawn there). Last,
     /// ``tally_unscored`` for each tally a run with windows never scored
     /// (windows that roulette particles away on the way to it), and
     /// ``tally_undersampled`` for each tally whose scored bins show signs of

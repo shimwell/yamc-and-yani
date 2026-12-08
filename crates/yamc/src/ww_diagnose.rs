@@ -961,11 +961,12 @@ pub fn check_tallies(
             (
                 "With weight windows this usually means particles reach it too heavy and too \
                  rarely.",
-                "See where particles arrive heavy (unchecked_heavy_crossings, arrive_too_heavy, \
-                 from a run with weight_window_maps=True) and check the windows at voxel \
-                 crossings there (entry checks are the default under surface tracking; a lower \
-                 crossing_factor, or exit checks too, act sooner); run longer; and do not trust \
-                 these bins until the checks pass.",
+                "Run with weight_window_maps=True to see where its large scores came from \
+                 (scores_from_roulette_survivors) and where particles arrive heavy \
+                 (unchecked_heavy_crossings, arrive_too_heavy). Where they arrive heavy, check \
+                 the windows at voxel crossings (entry checks are the default under surface \
+                 tracking; a lower crossing_factor, or exit checks too, act sooner). Run longer, \
+                 and do not trust these bins until the checks pass.",
             )
         } else {
             (
@@ -1159,6 +1160,153 @@ pub fn check_run(
     out
 }
 
+/// A window bin's roulette survivors are a lottery for a tally when their
+/// share of its second moment is at least this many times their share of its
+/// mean: their scores are that much more variable than the tally's.
+pub const LOTTERY_RATIO: f64 = 5.0;
+/// The share of a tally's second moment such bins must carry, together,
+/// before a run reports them; at [`LOTTERY_WARN_SHARE`] it warns.
+pub const LOTTERY_SHARE: f64 = 0.25;
+/// See [`LOTTERY_SHARE`].
+pub const LOTTERY_WARN_SHARE: f64 = 0.5;
+
+/// Where a run's tallies drew their large scores (see
+/// [`yamc_tallies::origins`]): per tally, the window bins whose roulette
+/// survivors carry far more of its second moment than of its mean, when
+/// together they carry at least [`LOTTERY_SHARE`] of it. `windows` in the
+/// order the run numbered the origins in; `labels` name the tallies.
+pub fn check_score_origins(
+    origins: &yamc_tallies::origins::OriginTally,
+    windows: &[&WeightWindowBounds],
+    labels: &[String],
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    // Where each window's bins start among the origins.
+    let mut starts = Vec::with_capacity(windows.len());
+    let mut next = 0usize;
+    for w in windows {
+        starts.push(next);
+        next += w.n_groups() * w.num_voxels();
+    }
+    let window_of = |origin: u32| -> Option<(usize, usize)> {
+        let o = origin as usize;
+        let i = starts.iter().rposition(|&s| s <= o)?;
+        let local = o - starts[i];
+        (local < windows[i].n_groups() * windows[i].num_voxels()).then_some((i, local))
+    };
+    for (t, by_origin) in origins.by_tally.iter().enumerate() {
+        let m1: f64 = by_origin.values().map(|v| v[0]).sum();
+        let m2: f64 = by_origin.values().map(|v| v[1]).sum();
+        if m1 <= 0.0 || m2 <= 0.0 {
+            continue;
+        }
+        let unrouletted = by_origin
+            .get(&yamc_tallies::origins::NO_ORIGIN)
+            .map_or(0.0, |v| v[1] / m2);
+        // The lottery bins, per window: (local bin, share of the second
+        // moment, share of the mean).
+        let mut per_window: Vec<Vec<(usize, f64, f64)>> = vec![Vec::new(); windows.len()];
+        for (&origin, &[a, b]) in by_origin {
+            let Some((w, local)) = window_of(origin) else {
+                continue;
+            };
+            let (share2, share1) = (b / m2, a / m1);
+            if share2 > 0.0 && share2 >= LOTTERY_RATIO * share1.max(0.0) {
+                per_window[w].push((local, share2, share1));
+            }
+        }
+        let share2: f64 = per_window.iter().flatten().map(|x| x.1).sum();
+        if share2 < LOTTERY_SHARE {
+            continue;
+        }
+        let share1: f64 = per_window.iter().flatten().map(|x| x.2).sum();
+        let n_bins: usize = per_window.iter().map(Vec::len).sum();
+        // The window carrying most of it names the finding and lists its bins.
+        let Some(main) = (0..windows.len()).max_by(|&a, &b| {
+            let s = |w: usize| per_window[w].iter().map(|x| x.1).sum::<f64>();
+            s(a).total_cmp(&s(b))
+        }) else {
+            continue;
+        };
+        let ww = windows[main];
+        let k = kind(ww.particle);
+        let label = labels
+            .get(t)
+            .cloned()
+            .unwrap_or_else(|| format!("tally {t}"));
+        let (worst, worst_share, _) = per_window[main]
+            .iter()
+            .copied()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, 0.0, 0.0));
+        let nv = ww.num_voxels();
+        let (group, voxel) = (worst / nv, worst % nv);
+        let shape = ww.mesh.shape();
+        let (ll, width) = (ww.mesh.lower_left(), ww.mesh.width());
+        let ijk = [
+            voxel % shape[0],
+            (voxel / shape[0]) % shape[1],
+            voxel / (shape[0] * shape[1]),
+        ];
+        let centre: [f64; 3] = std::array::from_fn(|a| ll[a] + (ijk[a] as f64 + 0.5) * width[a]);
+        let energy = match &ww.energy_bins {
+            Some(e) if e.len() > group + 1 => {
+                format!(", between {:.3e} and {:.3e} eV", e[group], e[group + 1])
+            }
+            _ => String::new(),
+        };
+        let others = if per_window.iter().filter(|v| !v.is_empty()).count() > 1 {
+            format!(
+                " ({:.0}% from these {k} bins, the rest from the other windows'),",
+                100.0 * per_window[main].iter().map(|x| x.1).sum::<f64>()
+            )
+        } else {
+            ",".to_string()
+        };
+        let severity = if share2 >= LOTTERY_WARN_SHARE {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        let mut f = Finding::new(
+            "scores_from_roulette_survivors",
+            severity,
+            Some(ww.particle),
+        )
+        .message(format!(
+            "tally {label:?}: {:.0}% of its second moment (which sets its error) came from \
+                 particles whose weight roulette last raised in {n_bins} window bins{others} \
+                 though they made only {:.1}% of its mean. Roulette gives a survivor the \
+                 window's weight: right on average there, but far too heavy for the few that go \
+                 on to score, so the tally is a lottery drawn there. The worst bin, with {:.0}%, \
+                 is the {k} window around ({:.1}, {:.1}, {:.1}) cm{energy}.",
+            100.0 * share2,
+            100.0 * share1,
+            100.0 * worst_share,
+            centre[0],
+            centre[1],
+            centre[2],
+        ))
+        .suggest(
+            "The particles there that go on to score are worth far more than the rest, \
+                 and the windows cannot tell them apart. If they differ by where they are or \
+                 their energy, a finer window mesh or more energy groups there separates them; \
+                 if only by where they head (the mouth of a duct, a streaming path), windows \
+                 that ignore direction cannot, and the tally stays a lottery: run longer and do \
+                 not trust its error until its checks pass.",
+        )
+        .value("second_moment_share", share2)
+        .value("mean_share", share1)
+        .value("bins", n_bins as f64)
+        .value("unrouletted_share", unrouletted)
+        .value("worst_bin_share", worst_share)
+        .bins_by(per_window[main].iter().map(|x| (x.0, x.1)).collect());
+        f.tally = Some(label);
+        out.push(f);
+    }
+    out
+}
+
 /// Per-voxel findings from one window's map.
 fn check_map(ww: &WeightWindowBounds, m: &WeightWindowMap) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -1320,6 +1468,47 @@ mod tests {
 
     fn codes(f: &[Finding]) -> Vec<&str> {
         f.iter().map(|f| f.code.as_str()).collect()
+    }
+
+    #[test]
+    fn a_tally_drawn_from_a_few_roulette_survivors_is_named_with_the_bin() {
+        use yamc_tallies::origins::{OriginTally, NO_ORIGIN};
+        // Two windows of four bins each: the photon's bins are origins 4..8.
+        let neutron = window(vec![1.0; 4], None);
+        let mut photon = window(vec![1.0; 4], None);
+        photon.particle = ParticleType::Photon;
+        let labels = ["detector".to_string(), "flux".to_string()];
+        let mut origins = OriginTally::new(2);
+        // Tally 0: the unrouletted tracks make 90% of the mean and 20% of the
+        // second moment; photon bin 2 (origin 6) 5% and 70%: a lottery.
+        // Neutron bin 1 5% and 10%, not one.
+        origins.by_tally[0].insert(NO_ORIGIN, [0.90, 0.20]);
+        origins.by_tally[0].insert(6, [0.05, 0.70]);
+        origins.by_tally[0].insert(1, [0.05, 0.10]);
+        // Tally 1: second moment in proportion to the mean everywhere.
+        origins.by_tally[1].insert(NO_ORIGIN, [0.5, 0.5]);
+        origins.by_tally[1].insert(6, [0.5, 0.5]);
+        let f = check_score_origins(&origins, &[&neutron, &photon], &labels);
+        assert_eq!(codes(&f), ["scores_from_roulette_survivors"]);
+        let f = &f[0];
+        assert_eq!(f.severity, Severity::Warning);
+        assert_eq!(f.particle, Some(ParticleType::Photon));
+        assert_eq!(f.tally.as_deref(), Some("detector"));
+        assert_eq!(f.bins, [2]);
+        assert!((f.values["second_moment_share"] - 0.70).abs() < 1e-12);
+        assert!((f.values["mean_share"] - 0.05).abs() < 1e-12);
+        assert!((f.values["unrouletted_share"] - 0.20).abs() < 1e-12);
+        // The worst bin's centre: voxel 2 of a 4 cm row of 1 cm voxels.
+        assert!(f.message.contains("(2.5, 0.5, 0.5) cm"), "{}", f.message);
+        // Below a quarter of the second moment it is not reported, and below
+        // a half it is only information.
+        origins.by_tally[0].insert(6, [0.05, 0.20]);
+        origins.by_tally[0].insert(NO_ORIGIN, [0.90, 0.70]);
+        assert!(check_score_origins(&origins, &[&neutron, &photon], &labels).is_empty());
+        origins.by_tally[0].insert(6, [0.05, 0.40]);
+        origins.by_tally[0].insert(NO_ORIGIN, [0.90, 0.50]);
+        let f = check_score_origins(&origins, &[&neutron, &photon], &labels);
+        assert_eq!(f[0].severity, Severity::Info);
     }
 
     #[test]

@@ -830,6 +830,55 @@ above ``max_split``). ``results.diagnose()`` reports them, and a tally whose
 bins look under-sampled (``tally_undersampled``), which is how a duct's
 heavy, rare contributions show.
 
+### Where a tally's large scores came from
+
+Roulette gives a particle that survives it the window's weight. Where the
+window is right for the particles there, that costs nothing. Where it is right
+on average but far too high for the few that go on to score (those that head
+down a duct, or reach a detector by a path the rest do not take), the
+survivors carry a weight far above what their path is worth, and the tally is
+a lottery: rare, large scores carry its mean and its error, and a run can read
+low with an error too small to show it.
+
+A run with ``weight_window_maps=True`` traces this. Each track remembers the
+window bin in which roulette last raised its weight (a split copy, and a photon
+a neutron made, take their parent's), each score is credited to it, and per
+tally the run adds up, over histories, the score from each bin and its product
+with the history's whole score in the tally. The second sums split the tally's
+second moment (the sum over histories of the squared score, which sets its
+error) among the bins, and the first its mean. A bin with a far larger share
+of the second moment than of the mean is where the lottery is drawn:
+
+<!-- doctest: skip -->
+```python
+import numpy as np
+
+results = model.simulate_transport(max_runtime=60, weight_window_maps=True)
+for f in results.diagnose():
+    if f["code"] == "scores_from_roulette_survivors":
+        print(f["message"])  # which tally, what share, and where
+maps = results.weight_window_maps
+assert maps is not None
+entry = maps["photon"]
+shares = entry["score_origins"]["detector"]  # per tally that scored
+second = np.reshape(shares["second_moment_share"], entry["shape"])
+mean = np.reshape(shares["mean_share"], entry["shape"])
+```
+
+``results.diagnose()`` reports ``scores_from_roulette_survivors`` for a tally
+when the bins whose share of its second moment is at least five times their
+share of its mean carry a quarter of it or more (a warning at a half), naming
+the worst bin's place and energy. What the bins do not hold came from
+particles no roulette raised (``unrouletted_share`` in its ``values``).
+``windows.to_vtkhdf(path, results=results)`` writes both shares per tally
+beside the windows, as ``second_moment_share <tally>`` and ``mean_share
+<tally>``.
+
+On a coupled offset duct (photons at a detector behind 150 cm of concrete),
+52% of the photon detector's second moment came from photons that roulette
+raised in two bins, though they made 6% of its mean: one in the duct at 51 cm
+for photons of 30 to 100 keV, which scatter off its walls and fly on along it.
+
 ## Checks before a run
 
 Windows that cannot work as set are caught before any transport. A bound that
@@ -971,11 +1020,13 @@ run, come first, then those from what the windows did:
 | ``arrive_too_light`` | in these bins particles arrive far below their window and are rouletted | expected behind a steep window; costly when kills far outnumber copies |
 | ``unchecked_heavy_crossings`` | particles crossed into these bins far too heavy with no check there (a duct, a void) | entry checks: the default under surface tracking, with ``crossing_factor`` at most ``max_split`` |
 | ``tally_unscored`` | a tally scored nothing in a run with windows | check the windows on the way to it against the source weight, and the generation report; compare a short run without windows |
-| ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where particles arrive heavy (above); do not trust those bins until the checks pass |
+| ``tally_undersampled`` | a tally's scored bins have a variance of the variance above 0.10, or its large-score tail is too slow | find where its large scores came from and where particles arrive heavy (above and below); do not trust those bins until the checks pass |
+| ``scores_from_roulette_survivors`` | much of a tally's second moment came from particles that roulette last raised in a few window bins, though they made little of its mean: the tally is a lottery drawn there | a finer window mesh or more energy groups there, if the particles that go on to score differ by where they are or their energy; if only by where they head (a duct mouth), run longer and do not trust the error |
 
-``arrive_too_heavy``, ``arrive_too_light`` and ``unchecked_heavy_crossings``
-come only from a run with ``weight_window_maps=True``, and a run without maps
-points at them in its ``suggest``. A ``tally_undersampled`` finding names its
+``arrive_too_heavy``, ``arrive_too_light``, ``unchecked_heavy_crossings`` and
+``scores_from_roulette_survivors`` come only from a run with
+``weight_window_maps=True``, and a run without maps points at them in its
+``suggest``. A ``tally_undersampled`` finding names its
 tally in ``tally``, and its ``bins`` index that tally's ``mean``. It is also the
 one finding a run without windows gives: there, too few particles reach the
 tally at all, and the finding suggests generating windows.
