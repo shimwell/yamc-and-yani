@@ -1308,14 +1308,27 @@ pub fn check_score_origins(
             centre[1],
             centre[2],
         ))
-        .suggest(
-            "The particles there that go on to score are worth far more than the rest, \
-                 and the windows cannot tell them apart. If they differ by where they are or \
-                 their energy, a finer window mesh or more energy groups there separates them; \
-                 if only by where they head (the mouth of a duct, a streaming path), windows \
-                 that ignore direction cannot, and the tally stays a lottery: run longer and do \
-                 not trust its error until its checks pass.",
-        )
+        .suggest(match ww.lobe(worst) {
+            Some(lobe) => format!(
+                "The particles there that go on to score are worth far more than the rest, \
+                 and the windows cannot tell them apart, though that bin's windows depend on \
+                 direction (a lobe of concentration {:.0} toward ({:.2}, {:.2}, {:.2})). A \
+                 longer generation sharpens the lobe; if the particles differ by where they \
+                 are or their energy, a finer window mesh or more energy groups there \
+                 separates them. Until then, run longer and do not trust the tally's error \
+                 until its checks pass.",
+                lobe.concentration, lobe.mean[0], lobe.mean[1], lobe.mean[2],
+            ),
+            None => "The particles there that go on to score are worth far more than the \
+                 rest, and the windows cannot tell them apart. If they differ by where they \
+                 are or their energy, a finer window mesh or more energy groups there \
+                 separates them. If by where they head (the mouth of a duct, a streaming \
+                 path), windows generated from the tallies' importances learn it: the bin \
+                 gets a direction lobe once enough scores credit it, so a longer generation \
+                 gives one. Until then, run longer and do not trust the tally's error until \
+                 its checks pass."
+                .to_string(),
+        })
         .value("second_moment_share", share2)
         .value("mean_share", share1)
         .value("bins", n_bins as f64)
@@ -1484,6 +1497,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            direction_lobes: None,
         }
     }
 
@@ -1521,6 +1535,28 @@ mod tests {
         assert!((f.values["unrouletted_share"] - 0.20).abs() < 1e-12);
         // The worst bin's centre: voxel 2 of a 4 cm row of 1 cm voxels.
         assert!(f.message.contains("(2.5, 0.5, 0.5) cm"), "{}", f.message);
+        // Without a lobe in the bin it says how to get one; with one, it
+        // names it.
+        assert!(
+            f.suggest.contains("a longer generation gives one"),
+            "{}",
+            f.suggest
+        );
+        let mut lobes = vec![None; 4];
+        lobes[2] = Some(crate::variance_reduction::DirectionLobe {
+            mean: [1.0, 0.0, 0.0],
+            concentration: 40.0,
+            scale: 1.5,
+        });
+        photon.direction_lobes = Some(lobes);
+        let f = check_score_origins(&origins, &[&neutron, &photon], &labels);
+        assert!(
+            f[0].suggest
+                .contains("a lobe of concentration 40 toward (1.00, 0.00, 0.00)"),
+            "{}",
+            f[0].suggest
+        );
+        photon.direction_lobes = None;
         // Below a quarter of the second moment it is not reported, and below
         // a half it is only information.
         origins.by_tally[0].insert(6, [0.05, 0.20]);

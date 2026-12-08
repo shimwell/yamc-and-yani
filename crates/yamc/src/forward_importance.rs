@@ -187,4 +187,7 @@ pub struct ImportanceRequest {
     /// Per tally of the run, the slot its scores are credited to and the
     /// weight each bin's scores are credited with.
     pub credit: Vec<Option<(usize, Vec<f64>)>>,
+    /// Whether to estimate the importances by direction too, for windows
+    /// that depend on direction.
+    pub by_direction: bool,
 }

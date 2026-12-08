@@ -760,6 +760,12 @@ def test_chosen_mesh_refines_under_the_probe_windows():
     assert importance["tallies"] == ["flux"]
     assert 0 < importance["n_histories"] <= 400_000
     assert importance["known_share"] > 0.5
+    # The importance is estimated by direction too: the report counts the
+    # bins that got a lobe (a rod along z, its flux tally spread along it).
+    lobes = importance["lobes"]
+    assert lobes["bins"] == sum(lobe is not None for lobe in windows.direction_lobes)
+    if lobes["bins"]:
+        assert 1 <= lobes["median_concentration"] <= lobes["max_concentration"] <= 1000
 
 
 @requires_data
@@ -2008,3 +2014,105 @@ def test_local_windows_serve_their_target():
     glob = model.generate_weight_windows(yamc.WeightWindowGeneratorDeGVR(**common), total_particles=3000, seed=1)
     (a, ae), (b, be) = target_flux(glob, 5), target_flux(local, 5)
     assert abs(a - b) < 4.0 * math.hypot(ae, be), (a, ae, b, be)
+
+
+# --------------------------------------------------------------------------
+# Direction lobes: windows by direction, and emission into the lobe
+# --------------------------------------------------------------------------
+
+
+def test_direction_lobes_round_trip_and_are_checked(tmp_path):
+    mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[2, 1, 1], shape=[2, 1, 1])
+    windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5, 0.1], energy_bins=None)
+    assert windows.direction_lobes is None
+    windows.direction_lobes = [((0.0, 0.6, 0.8), 12.0, 1.5), None]
+    path = tmp_path / "lobes.arrow"
+    windows.to_arrow(str(path))
+    back = yamc.WeightWindowBounds.from_arrow(str(path)).direction_lobes
+    assert back[1] is None
+    mean, concentration, scale = back[0]
+    assert mean == pytest.approx((0.0, 0.6, 0.8))
+    assert (concentration, scale) == pytest.approx((12.0, 1.5))
+    windows.direction_lobes = [((1.0, 0.0, 0.0), 20.0, 1.0), None]
+    with pytest.raises(ValueError, match="unit mean"):
+        windows.direction_lobes = [((0.0, 0.0, 2.0), 5.0, 1.0), None]
+    with pytest.raises(ValueError, match="one per bin"):
+        windows.direction_lobes = [None]
+    # A failed set keeps the lobes it had.
+    assert windows.direction_lobes[0][0] == pytest.approx((1.0, 0.0, 0.0))
+
+
+@requires_photon_data
+def test_a_source_is_not_sent_into_its_lobe():
+    """Photons from an isotropic point source in a void, a detector cube to
+    one side, under windows too wide to split or roulette. A lobe toward the
+    detector on the source's window bin leaves the source alone: sent into
+    the lobe, a point source's particles lost 4x on the photon offset duct
+    of the benchmark suite, so only prompt photons are. The run is the one
+    without the lobe, history for history (to the rounding of summing the
+    threads' scores in another order)."""
+    world = yamc.Sphere(radius=200.0, boundary="vacuum")
+    det_box = (
+        yamc.Plane(axis="x", offset=90.0).above & yamc.Plane(axis="x", offset=110.0).below
+        & yamc.Plane(axis="y", offset=-10.0).above & yamc.Plane(axis="y", offset=10.0).below
+        & yamc.Plane(axis="z", offset=-10.0).above & yamc.Plane(axis="z", offset=10.0).below
+    )
+    detector = yamc.Cell(region=det_box, name="detector")
+    void = yamc.Cell(region=world.below & ~det_box, name="void")
+    src = yamc.PhotonSource(position=(0, 0, 0), energy=yamc.sources.Discrete([1.0e6], [1.0]))
+    tally = yamc.Tally(scores=["flux"], cells=detector, particle="photon", name="detector")
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-200, -200, -200], upper_right=[200, 200, 200], shape=[1, 1, 1]
+    )
+
+    def run(lobe):
+        windows = yamc.WeightWindowBounds(
+            mesh=mesh, lower_bounds=[1e-9], upper_bounds=[1e9], particle="photon", energy_bins=None
+        )
+        windows.direction_lobes = [lobe]
+        model = yamc.Model(
+            geometry=yamc.Geometry([detector, void]), source=src, tallies=[tally],
+            variance_reduction=[windows],
+        )
+        return model.simulate_transport(total_particles=20_000, seed=3)["detector"]
+
+    even = run(None)
+    aimed = run(((1.0, 0.0, 0.0), 50.0, 1.0))
+    assert even.mean[0] > 0
+    assert aimed.mean[0] == pytest.approx(even.mean[0], rel=1e-9)
+    assert aimed.standard_deviation[0] == pytest.approx(even.standard_deviation[0], rel=1e-6)
+
+
+@requires_photon_data
+def test_photons_a_neutron_makes_are_sent_into_their_lobe_unbiased():
+    """Prompt photons are emitted evenly over directions. With a lobe on the
+    photon window, they head along it more often, their weights lowered to
+    match, and the photon flux in each half of the rod stays the same."""
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    cyl = yamc.Cylinder(axis="z", radius=3.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    z1 = yamc.Plane(axis="z", offset=20.0, boundary="vacuum")
+    rod = yamc.Cell(region=cyl.below & z0.above & z1.below, material=mat)
+    src = yamc.NeutronSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([14.1e6], [1.0]))
+    halves = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 20], shape=[1, 1, 2])
+    tally = yamc.Tally(scores=["flux"], mesh=halves, particle="photon", name="photons")
+    one = yamc.RegularRectangularMesh(lower_left=[-3, -3, 0], upper_right=[3, 3, 20], shape=[1, 1, 1])
+
+    def run(lobe):
+        photons = yamc.WeightWindowBounds(
+            mesh=one, lower_bounds=[1e-9], upper_bounds=[1e9], particle="photon", energy_bins=None
+        )
+        photons.direction_lobes = [lobe]
+        model = yamc.Model(
+            geometry=yamc.Geometry([rod]), source=src, tallies=[tally],
+            transport_secondary_photons=True, variance_reduction=[photons],
+        )
+        return model.simulate_transport(total_particles=20_000, seed=5)["photons"]
+
+    even = run(None)
+    aimed = run(((0.0, 0.0, 1.0), 10.0, 1.0))
+    for b in range(2):
+        sigma = math.hypot(even.standard_deviation[b], aimed.standard_deviation[b])
+        assert abs(even.mean[b] - aimed.mean[b]) < 4 * sigma, (b, even.mean[b], aimed.mean[b])
+    assert list(even.mean) != list(aimed.mean)
