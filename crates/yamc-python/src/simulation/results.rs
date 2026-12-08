@@ -1467,16 +1467,20 @@ impl PyTransportResults {
     /// Provenance of the run(s) behind these results: a list of dicts
     /// with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
     /// ``data_libraries``, ``data_releases``, ``material_slots``,
-    /// ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
-    /// ``mpi_rank``. One
-    /// entry per ``simulate_transport`` run; concatenated by
-    /// ``combine_results``.
+    /// ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+    /// ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
+    /// run; concatenated by ``combine_results``.
     ///
     /// ``material_slots`` maps each geometry material's id to the first slot
     /// of the geometry's material store holding it, which is how
     /// ``combine_results`` tells which material a material filter's id names.
     /// ``cell_slots`` does the same for cells: each geometry cell's id mapped
     /// to its slot in the geometry's cell list.
+    ///
+    /// ``weight_windows`` maps each particle with weight windows
+    /// (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
+    /// ran under (see ``WeightWindowBounds.fingerprint``); empty for a run
+    /// without windows.
     ///
     /// ``data_releases`` maps each library keyword the run downloaded data
     /// from, and the absolute path of each local release folder it read data
@@ -1511,6 +1515,7 @@ impl PyTransportResults {
                 d.set_item("data_releases", data_releases_dict(py, &run.data_releases)?)?;
                 d.set_item("material_slots", run.material_slots.clone())?;
                 d.set_item("cell_slots", run.cell_slots.clone())?;
+                d.set_item("weight_windows", run.weight_windows.clone())?;
                 d.set_item("compute", run.compute.clone())?;
                 d.set_item("yamc_version", run.yamc_version.clone())?;
                 d.set_item("mpi_size", run.mpi_size)?;

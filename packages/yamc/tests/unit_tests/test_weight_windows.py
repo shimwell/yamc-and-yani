@@ -454,6 +454,37 @@ def test_weight_window_maps_add_up_to_the_run_totals(tmp_path):
 
 
 @requires_data
+def test_a_run_records_which_windows_it_used(tmp_path):
+    """A run's provenance holds the fingerprint of each particle's windows, as
+    the windows report it, through saving and loading and combining; windows
+    of the same shape from another generation are refused beside its maps."""
+    model, windows, _ = _rod_with_falling_windows()
+    assert len(windows.fingerprint) == 64
+    loaded = yamc.WeightWindowBounds.from_arrow(windows.to_arrow())
+    assert loaded.fingerprint == windows.fingerprint
+
+    results = model.simulate_transport(total_particles=50, seed=1, weight_window_maps=True)
+    assert results.runs[0]["weight_windows"] == {"neutron": windows.fingerprint}
+    other = model.simulate_transport(total_particles=50, seed=2)
+    combined = yamc.combine_results(results, other)
+    assert [r["weight_windows"] for r in combined.runs] == [{"neutron": windows.fingerprint}] * 2
+
+    # Another set of the same shape, a bound apart, is other windows.
+    bounds = list(windows.lower_bounds)
+    bounds[3] *= 2.0
+    regenerated = yamc.WeightWindowBounds(mesh=windows.mesh, lower_bounds=bounds, ratio=5.0)
+    assert regenerated.fingerprint != windows.fingerprint
+    pytest.importorskip("h5py")
+    windows.to_vtkhdf(str(tmp_path / "used.vtkhdf"), results=results)
+    with pytest.raises(ValueError, match="not the ones the run used"):
+        regenerated.to_vtkhdf(str(tmp_path / "other.vtkhdf"), results=results)
+
+    # A run without windows records none.
+    bare = yamc.Model(geometry=model.geometry, source=model.source, tallies=model.tallies)
+    assert bare.simulate_transport(total_particles=10, seed=1).runs[0]["weight_windows"] == {}
+
+
+@requires_data
 def test_maps_say_where_each_tallys_scores_came_from(tmp_path):
     """Windows rising threefold per voxel roulette particles on the way into
     the rod. The maps credit each tally's scores to the bins where roulette
@@ -1896,6 +1927,38 @@ def test_importance_windows_are_global():
     rod = model.geometry.cells[0]
     with pytest.raises(ValueError, match="global"):
         yamc.WeightWindowGeneratorDeGVR(mesh=_mesh(), targets=[rod], importance=True)
+
+
+@requires_photon_data
+def test_a_particle_rouletted_as_it_enters_material_ends_its_step():
+    """Photons from a source in a void enter an iron slab whose windows sit
+    thirty times above their weight, so most are rouletted as they enter it.
+    One killed there used to go on to collide, banking fluorescence and
+    bremsstrahlung photons of weight zero, which the weight floor then killed
+    at their first check. A killed particle now ends its step, so nothing
+    reaches the floor."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-10, -10, 0], upper_right=[10, 10, 24], shape=[1, 1, 12]
+    )
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    side = yamc.Cylinder(axis="z", radius=10.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    face = yamc.Plane(axis="z", offset=3.0)
+    z1 = yamc.Plane(axis="z", offset=24.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(region=side.below & z0.above & face.below, name="gap"),
+        yamc.Cell(region=side.below & face.above & z1.below, material=mat, name="slab"),
+    ]
+    src = yamc.PhotonSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([2.0e6], [1.0]))
+    tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="photon")
+    windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[30.0] * 12, particle="photon")
+    model = yamc.Model(
+        geometry=yamc.Geometry(cells), source=src, tallies=[tally], variance_reduction=[windows]
+    )
+    s = model.simulate_transport(total_particles=4000, seed=1).weight_window_stats
+    assert s["roulette_kills"] > 1000
+    assert s["weight_floor_roulettes"] == 0
 
 
 def _rod_with_a_void_gap(far_tally=False, **ww):

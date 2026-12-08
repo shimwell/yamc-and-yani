@@ -701,6 +701,11 @@ pub(crate) fn transport_particle<T: Tracker>(
         let in_void = cell_material.is_none();
         if !in_void {
             check_after_surface_crossing(ctx, particle, cell, rng, particle_bank, tracker);
+            // Rouletted away there, it ends here: flown on, it would collide
+            // with weight zero and bank secondaries of weight zero.
+            if !particle.alive {
+                continue;
+            }
         }
         let crossing = next_crossing_check(ctx, particle, dist_collision, !in_void);
         let dist_crossing = crossing.map_or(f64::INFINITY, |(_, c)| c.distance);

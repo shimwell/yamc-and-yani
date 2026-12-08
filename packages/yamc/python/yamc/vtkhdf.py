@@ -527,8 +527,10 @@ def weight_windows_to_vtkhdf(
             ``"m"``, ``"mm"`` or ``"km"``. The bounds are written unchanged.
 
     Raises:
-        ValueError: ``results`` has no map for these windows, or one of a
-            different shape.
+        ValueError: ``results`` has no map for these windows' particle, or
+            its run used other windows: their fingerprints differ (see
+            ``WeightWindowBounds.fingerprint``), or for results that predate
+            fingerprints, the map's shape does.
     """
     _h5py = _require_h5py()
     scale = _length_scale(length_units)
@@ -581,6 +583,12 @@ def _weight_window_map_arrays(results, windows, shape):
         raise ValueError(
             f"these results carry no weight-window map for {particle}s: run with "
             "simulate_transport(..., weight_window_maps=True) using these windows"
+        )
+    used = {run.get("weight_windows", {}).get(particle) for run in results.runs} - {None}
+    if used and windows.fingerprint not in used:
+        raise ValueError(
+            f"these {particle} windows are not the ones the run used (their fingerprints "
+            "differ, see WeightWindowBounds.fingerprint): write the windows the run used"
         )
     entry = maps[particle]
     if tuple(entry["shape"]) != tuple(shape):
