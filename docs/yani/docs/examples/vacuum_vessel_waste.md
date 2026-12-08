@@ -154,7 +154,7 @@ print({k: f"{v[-1]:.3g}" for k, v in series.items()})
 ```
 
 ```text
-{'Ni63': '204', 'Ni59': '1.42e+03', 'C14': '305', 'Mo93': '118', 'Nb93_m1': '104', 'Nb91': '71', 'other': '14.4'}
+{'Ni63': '204', 'Ni59': '1.42e+03', 'C14': '305', 'Mo93': '118', 'Nb93_m1': '104', 'Nb91': '71.1', 'other': '14.4'}
 ```
 
 Ni63 (half-life 100 years) is what the vessel waits on: its decay sets when
