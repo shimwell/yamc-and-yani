@@ -465,21 +465,24 @@ pub(crate) fn on_surface(particle: &yamc_particle::particle::Particle) -> Option
 /// - A reflective surface: the particle turns back into `cell`, mirrored in
 ///   the surface's normal where it meets it, and sits [`SURFACE_TOLERANCE`]
 ///   along its new direction, on the surface for its next boundary query.
+/// - A periodic plane: the particle re-enters through the plane paired with
+///   it, moved by the pair's [`Wrap`](crate::geometry::periodic::Wrap), and
+///   sits `SURFACE_TOLERANCE` inside it.
 /// - A transmission surface: the particle moves `SURFACE_TOLERANCE` past the
 ///   surface, and the `previous_cell_index` / `current_cell_index` hints are
 ///   set so the next [`find_or_lose_cell`] starts from the right place.
 ///
-/// Returns whether the particle was reflected. Hot path: fires at every
-/// boundary a particle reaches.
+/// Hot path: fires at every boundary a particle reaches.
 #[inline(always)]
 pub(crate) fn handle_surface_crossing<T: Tracker>(
     particle: &mut yamc_particle::particle::Particle,
+    geometry: &GeometryKind,
     cell_index: usize,
     cell: &crate::geometry::cell::Cell,
     boundary_hit: &BoundaryHit,
     end_position: [f64; 3],
     tracker: &mut T,
-) -> bool {
+) -> Turn {
     match boundary_hit.boundary {
         BoundaryType::Vacuum => {
             tracker.record_termination(
@@ -491,7 +494,7 @@ pub(crate) fn handle_surface_crossing<T: Tracker>(
                 TrackEventType::Leak,
             );
             particle.alive = false;
-            false
+            Turn::None
         }
         BoundaryType::Reflective => {
             tracker.record_surface_crossing(
@@ -523,7 +526,33 @@ pub(crate) fn handle_surface_crossing<T: Tracker>(
             } else {
                 cell_index as u32
             };
-            true
+            Turn::Reflected
+        }
+        BoundaryType::Periodic => {
+            tracker.record_surface_crossing(
+                end_position,
+                particle.direction,
+                particle.energy,
+                particle.weight,
+                cell.cell_id,
+            );
+            particle.move_by(boundary_hit.distance);
+            let from = boundary_hit
+                .surface_id
+                .expect("geometry construction gives every periodic plane an id");
+            let wrap = geometry
+                .wrap(from)
+                .expect("geometry construction pairs every periodic plane");
+            particle.position = wrap.apply(particle.position);
+            particle.direction = wrap.turn(particle.direction);
+            let to = yamc_particle::particle::surface_id_to_u32(Some(wrap.to));
+            particle.last_surface_id = to;
+            particle.move_by(SURFACE_TOLERANCE);
+            particle.on_surface_id = to;
+            // Far from where it left: located afresh.
+            particle.previous_cell_index = yamc_particle::particle::NO_CELL;
+            particle.current_cell_index = yamc_particle::particle::NO_CELL;
+            Turn::Wrapped(wrap.to)
         }
         BoundaryType::Transmission => {
             tracker.record_surface_crossing(
@@ -542,9 +571,20 @@ pub(crate) fn handle_surface_crossing<T: Tracker>(
             // otherwise invalidate cache to trigger find_cell_index (CSG).
             particle.current_cell_index =
                 yamc_particle::particle::cell_index_to_u32(boundary_hit.next_cell_index);
-            false
+            Turn::None
         }
     }
+}
+
+/// How a boundary sent a particle back into the problem, if it did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Turn {
+    /// It crossed into the next cell, or left the problem.
+    None,
+    /// A mirror turned it back into its cell.
+    Reflected,
+    /// It re-entered through this periodic plane.
+    Wrapped(usize),
 }
 
 /// `direction` mirrored in a surface with unit `normal`, renormalised so
@@ -557,9 +597,10 @@ pub(crate) fn reflect(direction: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
     r.map(|x| x / norm)
 }
 
-/// Reflections in a row without a collision after which a particle is taken
-/// as lost: one in a void closed by mirrors would otherwise bounce forever.
-pub(crate) const MAX_REFLECTIONS: u32 = 10_000;
+/// Turns (reflections and periodic moves) in a row without a collision after
+/// which a particle is taken as lost: one in a void closed by mirrors or
+/// periodic planes would otherwise fly forever.
+pub(crate) const MAX_TURNS: u32 = 10_000;
 
 /// Run a single particle through the transport loop until it dies (or
 /// is killed by the cell-finding fallback, vacuum boundary, or photon
@@ -593,8 +634,8 @@ pub(crate) fn transport_particle<T: Tracker>(
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
-    // Reflections since the last collision (see `MAX_REFLECTIONS`).
-    let mut reflections = 0u32;
+    // Turns since the last collision (see `MAX_TURNS`).
+    let mut turns = 0u32;
     while particle.alive {
         let cell_index = match find_or_lose_cell(
             particle,
@@ -843,28 +884,34 @@ pub(crate) fn transport_particle<T: Tracker>(
                         welford_worker,
                     );
                 }
-                let reflected = handle_surface_crossing(
+                let turn = handle_surface_crossing(
                     particle,
+                    geometry,
                     cell_index,
                     cell,
                     &boundary_hit,
                     end_position,
                     tracker,
                 );
-                if reflected {
-                    // A mirror scores the particle leaving it as well as the
-                    // one arriving, so its net current is zero.
+                if turn != Turn::None {
+                    // The particle coming back in crosses a surface too: the
+                    // mirror again (so its net current is zero), or the
+                    // periodic plane it re-enters through.
                     if let Some(surface_scoring) = ctx.surface_scoring {
+                        let (surface_id, point) = match turn {
+                            Turn::Wrapped(to) => (Some(to), particle.position),
+                            _ => (boundary_hit.surface_id, end_position),
+                        };
                         surface_scoring.score_crossing(
                             particle,
-                            boundary_hit.surface_id,
-                            end_position,
+                            surface_id,
+                            point,
                             ctx.tallies,
                             welford_worker,
                         );
                     }
-                    reflections += 1;
-                    if reflections > MAX_REFLECTIONS {
+                    turns += 1;
+                    if turns > MAX_TURNS {
                         handle_lost_particle(
                             particle,
                             ctx.geometry.cells(),
@@ -873,8 +920,8 @@ pub(crate) fn transport_particle<T: Tracker>(
                             ctx.max_lost,
                         );
                     }
-                // A reflected particle stays on this side of a window face on
-                // the surface, so it is not checked as entering the next bin.
+                // A turned particle does not enter the bin beyond a window
+                // face on the surface, so it is not checked as entering it.
                 } else if let Some((index, check)) = crossing.filter(|_| crossing_on_surface)
                     && particle.alive
                 {
@@ -955,7 +1002,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 }
                 importance_flight(ctx, particle, welford_worker, dist_collision);
                 particle.move_by(dist_collision);
-                reflections = 0;
+                turns = 0;
                 let material = cell_material.unwrap().as_ref();
 
                 // Score collision-estimator tallies at the collision site,
@@ -1541,9 +1588,11 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                         segment.apply(particle);
                     }
                     importance_flight(ctx, particle, welford_worker, boundary_hit.distance);
-                    // Hybrid tracking refuses reflective surfaces up front.
+                    // Hybrid tracking refuses reflective and periodic surfaces
+                    // up front.
                     handle_surface_crossing(
                         particle,
+                        geometry,
                         cell_index,
                         cell,
                         &boundary_hit,

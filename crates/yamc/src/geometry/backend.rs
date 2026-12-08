@@ -211,14 +211,26 @@ impl GeometryKind {
         }
     }
 
-    /// True when any surface of the geometry is reflective. Delta tracking
-    /// and the GPU kernel cannot reflect and reject such models up front.
-    pub fn has_reflective_surfaces(&self) -> bool {
+    /// True when any surface of the geometry is reflective or periodic,
+    /// sending a particle back into the problem. Delta tracking and the GPU
+    /// kernel cannot, and reject such models up front.
+    pub fn has_returning_surfaces(&self) -> bool {
+        use crate::geo::BoundaryType::{Periodic, Reflective};
         self.cells().iter().any(|c| {
             c.cached_surfaces
                 .iter()
-                .any(|(s, _)| s.boundary == crate::geo::BoundaryType::Reflective)
+                .any(|(s, _)| matches!(s.boundary, Reflective | Periodic))
         })
+    }
+
+    /// Where a particle leaving through periodic surface `surface_id`
+    /// re-enters the geometry.
+    pub fn wrap(&self, surface_id: usize) -> Option<&crate::geometry::periodic::Wrap> {
+        match self {
+            GeometryKind::Csg(g) => g.wraps.iter().find(|w| w.from == surface_id),
+            #[cfg(feature = "mesh")]
+            GeometryKind::Mesh(_) => None,
+        }
     }
 
     /// Number of configurations (see
