@@ -50,9 +50,10 @@ eurofer = yani.materials.fusion["Eurofer97"]
 displacement threshold energy. yani has them for most metals, from ASTM E521
 and the OECD-NEA, but not for the light elements and metalloids the steel holds
 as traces (boron, nitrogen, oxygen, silicon, phosphorus and sulphur), and it
-does not guess them, so they are given here. Together they are well under 0.1%
-of the steel, so a value anywhere from 10 to 100 eV moves the total by about
-half a percent.
+does not guess them. Without them the iron dpa is still reported, but the
+material total, which weights every element, is refused, so they are given
+here. Together they are well under 0.1% of the steel, so a value anywhere from
+10 to 100 eV moves the total by about half a percent.
 
 ```python
 schedule = yani.PulseSchedule(
