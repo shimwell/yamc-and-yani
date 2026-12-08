@@ -1892,6 +1892,38 @@ def test_importance_windows_are_global():
         yamc.WeightWindowGeneratorDeGVR(mesh=_mesh(), targets=[rod], importance=True)
 
 
+@requires_photon_data
+def test_a_particle_rouletted_as_it_enters_material_ends_its_step():
+    """Photons from a source in a void enter an iron slab whose windows sit
+    thirty times above their weight, so most are rouletted as they enter it.
+    One killed there used to go on to collide, banking fluorescence and
+    bremsstrahlung photons of weight zero, which the weight floor then killed
+    at their first check. A killed particle now ends its step, so nothing
+    reaches the floor."""
+    mesh = yamc.RegularRectangularMesh(
+        lower_left=[-10, -10, 0], upper_right=[10, 10, 24], shape=[1, 1, 12]
+    )
+    mat = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
+    mat.read_nuclear_data({"Fe56": str(FE56)}, photon_data={"Fe": str(FE_PHOTON)})
+    side = yamc.Cylinder(axis="z", radius=10.0, boundary="vacuum")
+    z0 = yamc.Plane(axis="z", offset=0.0, boundary="vacuum")
+    face = yamc.Plane(axis="z", offset=3.0)
+    z1 = yamc.Plane(axis="z", offset=24.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(region=side.below & z0.above & face.below, name="gap"),
+        yamc.Cell(region=side.below & face.above & z1.below, material=mat, name="slab"),
+    ]
+    src = yamc.PhotonSource(position=(0, 0, 0.5), energy=yamc.sources.Discrete([2.0e6], [1.0]))
+    tally = yamc.Tally(scores=["flux"], name="flux", mesh=mesh, particle="photon")
+    windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[30.0] * 12, particle="photon")
+    model = yamc.Model(
+        geometry=yamc.Geometry(cells), source=src, tallies=[tally], variance_reduction=[windows]
+    )
+    s = model.simulate_transport(total_particles=4000, seed=1).weight_window_stats
+    assert s["roulette_kills"] > 1000
+    assert s["weight_floor_roulettes"] == 0
+
+
 def _rod_with_a_void_gap(far_tally=False, **ww):
     """An aluminium rod with a 20 cm void gap in it, windows falling fivefold
     per 5 cm voxel along it: a neutron crossing the gap has no collision there
