@@ -68,12 +68,12 @@ print({name: round(values[-1], 1) for name, values in gas.items()})
 ```
 
 ```text
-after 1 years: He   263 appm, H  1132 appm
-after 2 years: He   527 appm, H  2264 appm
-after 3 years: He   791 appm, H  3396 appm
-after 4 years: He  1055 appm, H  4527 appm
-after 5 years: He  1319 appm, H  5656 appm
-{'H': 5656.5, 'H1': 5546.5, 'H2': 108.6, 'H3': 1.4, 'He': 1318.5, 'He3': 0.2, 'He4': 1318.3}
+after 1 years: He   272 appm, H  1133 appm
+after 2 years: He   542 appm, H  2266 appm
+after 3 years: He   810 appm, H  3398 appm
+after 4 years: He  1076 appm, H  4530 appm
+after 5 years: He  1342 appm, H  5660 appm
+{'H': 5660.1, 'H1': 5548.7, 'H2': 109.9, 'H3': 1.5, 'He': 1341.9, 'He3': 0.2, 'He4': 1341.6}
 ```
 
 ```python
@@ -90,7 +90,7 @@ fig.savefig("first_wall_gas_production.png", dpi=150)
 
 ![Hydrogen and helium made in a Eurofer first wall against full-power years](../images/first_wall_gas_production.png)
 
-The steel makes about 260 appm of helium and 1,100 appm of hydrogen a year at
+The steel makes about 270 appm of helium and 1,100 appm of hydrogen a year at
 this flux, almost all of it He4 and H1 from (n,α) and (n,p) on iron. Both grow
 linearly because the iron hardly burns up. The helium is what matters: a few
 hundred appm is where Eurofer's fracture toughness is expected to suffer at
