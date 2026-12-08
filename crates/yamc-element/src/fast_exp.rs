@@ -285,13 +285,15 @@ static TABLE: [u64; 256] = [
 /// j) ln 2 / 128 + r` with `|r| <= ln 2 / 256`, so `e^x = 2^k 2^(j/128) e^r`,
 /// `2^(j/128)` from the table and `e^r` its Taylor polynomial to `r^5`
 /// (truncation below 1e-18). Plain multiplies and adds, so the bits are the
-/// same on every platform. Outside `|x| < 708` (overflow, the subnormal
-/// range, the -900 the photon data store for a zero cross section,
-/// infinities, NaN) it is `f64::exp`.
+/// same on every platform. Below -746, where `e^x` rounds to zero (it does
+/// from -745.14), it is zero: the photon data store -900 for a zero cross
+/// section, below every pair production threshold, and the library's
+/// underflow path costs twice the table method. Elsewhere outside `|x| <
+/// 708` (overflow, the subnormal range, infinities, NaN) it is `f64::exp`.
 #[inline(always)]
 pub fn exp(x: f64) -> f64 {
-    if !(x.abs() < 708.0) {
-        return x.exp();
+    if !(-708.0..708.0).contains(&x) {
+        return if x < -746.0 { 0.0 } else { x.exp() };
     }
     let kd = x * INV_LN2_N + SHIFT;
     let ki = kd.to_bits();
@@ -341,6 +343,11 @@ mod tests {
         assert_eq!(exp(0.0), 1.0);
         assert_eq!(exp(-0.0), 1.0);
         assert_eq!(exp(-900.0), 0.0);
+        assert_eq!(exp(-746.5), 0.0);
+        assert_eq!(exp(-746.5), (-746.5_f64).exp());
+        // The subnormal range still goes to the platform exp.
+        assert_eq!(exp(-745.0), (-745.0_f64).exp());
+        assert!(exp(-745.0) > 0.0);
         assert_eq!(exp(f64::NEG_INFINITY), 0.0);
         assert_eq!(exp(f64::INFINITY), f64::INFINITY);
         assert_eq!(exp(800.0), f64::INFINITY);

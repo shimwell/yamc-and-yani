@@ -279,7 +279,8 @@ impl LnGridIndex {
         let (Some(&lo), Some(&hi)) = (grid.first(), grid.last()) else {
             return Self::default();
         };
-        if !(hi > lo) || grid.len() >= u32::MAX as usize {
+        if lo.partial_cmp(&hi) != Some(std::cmp::Ordering::Less) || grid.len() >= u32::MAX as usize
+        {
             return Self::default();
         }
         let mut index = Self {
