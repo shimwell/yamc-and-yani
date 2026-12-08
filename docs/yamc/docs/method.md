@@ -389,9 +389,29 @@ Electrons and positrons are not transported. By default their energy is
 converted to bremsstrahlung photons using thick-target bremsstrahlung (TTB)
 yields from [Seltzer and Berger 1986](#references); the photons start at the
 electron's position and direction and the rest of the energy is deposited
-locally; the [bremsstrahlung benchmark](ttb_benchmark.md) measures the error
-against full electron transport. With `electron_treatment="local"` all of it
-is deposited locally.
+locally. With `electron_treatment="local"` all of it is deposited locally.
+
+What TTB gets right and wrong, measured for 1 to 14 MeV electrons in C, Fe, W
+and Pb against transporting the electrons in full:
+
+- **How many photons.** The incident electron's photons are counted to within
+  3%.
+- **Delta rays.** The bremsstrahlung of secondary electrons is left out. It is
+  a few percent of the photons for light elements at 1 MeV and about 10% for
+  heavy ones at 14 MeV, so the radiated energy is low by up to about 10%.
+- **Hard photons.** Photons above half the electron's energy are too few, by
+  up to about 30% for heavy elements at high energy. TTB takes the average
+  radiative loss off the electron at every step, where a real electron keeps
+  near its starting energy for longer and loses it in rare, hard emissions.
+- **Direction.** This is the largest error. All the photons go forward, which
+  is close for light elements at high energy, but in heavy elements below
+  about 5 MeV the photons are nearly isotropic, a third or more of them going
+  backward. A tally that depends on where the photons go, such as the dose
+  behind a high-Z shield or its albedo, inherits that error.
+
+[`crates/yamc/examples/ttb_thick_target.rs`](https://github.com/fusion-neutronics/yamc-and-yani/tree/main/crates/yamc/examples/ttb_thick_target.rs)
+prints the TTB photons of one electron in a material: their number, energy and
+spectrum.
 
 Photons below `photon_cutoff_energy` (default 1 keV) are killed.
 
