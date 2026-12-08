@@ -907,9 +907,12 @@ than 30 scores credited, gets no lobe.
 A lobe acts in two ways.
 
 - **The window depends on the direction.** A particle heading into the lobe
-  meets a window lower by the importance there, one heading away a window at
-  most twice the bin's average. Splitting and roulette then follow what the
-  particle's path is worth.
+  meets a lower bound lowered by the importance there, so it is not rouletted
+  up to a weight far above what its path is worth; one heading away meets a
+  window raised, at most twofold. Toward the lobe the upper bound stays: copies
+  split from a particle head the same way until their next collision, and
+  along a duct, where the lobe points, they reach the tally together, the time
+  of many particles for the variance of one.
 - **Prompt photons head into the lobe.** A photon a reaction emits evenly
   over directions (a capture photon, for one) in a bin with a lobe is sent
   into it more often, its weight divided by the lobe's importance toward the

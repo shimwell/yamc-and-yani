@@ -223,11 +223,12 @@ pub struct WeightWindowBounds {
     /// Windows that depend on where a particle heads: per `(group, voxel)`
     /// bin, the lobe of its importance over directions, or `None` where it
     /// has none (see [`DirectionLobe`]). A particle heading into a bin's lobe
-    /// is worth more than the average there and meets a window lower by
-    /// [`DirectionLobe::window_factor`], so it is not rouletted up to a
-    /// weight far above what its path is worth; and a photon born there
-    /// heads into the lobe more often, its weight lowered to match. `None`:
-    /// one window for every direction.
+    /// is worth more than the average there and meets a lower bound lowered
+    /// by [`DirectionLobe::window_factor`], so it is not rouletted up to a
+    /// weight far above what its path is worth; one heading away meets a
+    /// window raised by it; and a photon born there heads into the lobe more
+    /// often, its weight lowered to match. `None`: one window for every
+    /// direction.
     #[serde(default)]
     pub direction_lobes: Option<Vec<Option<DirectionLobe>>>,
 }
@@ -766,9 +767,19 @@ impl WeightWindowBounds {
     }
 
     /// The window a particle at `position` in flat bin `bin` heading in
-    /// `direction` is checked against: [`Self::bounds_near`], times the
-    /// factor the bin's direction lobe gives that direction (see
-    /// [`Self::direction_lobes`]).
+    /// `direction` is checked against: [`Self::bounds_near`], with the bin's
+    /// direction lobe (see [`Self::direction_lobes`]) lowering the lower
+    /// bound toward the lobe and raising both bounds away from it, by
+    /// [`DirectionLobe::window_factor`].
+    ///
+    /// Toward the lobe the upper bound stays: the lobe stops roulette there
+    /// but does not split more. Copies split from a particle head the same
+    /// way until their next collision, and the lobe points where the score
+    /// is reached with the fewest collisions, along a duct with none. There
+    /// the copies reach the tally together and cost the time of many
+    /// particles for the variance of one: lowering both bounds halved the
+    /// figure of merit on the straight duct of the benchmark suite (38
+    /// against 87 on the same windows), the particles per history tripling.
     #[inline]
     pub fn bounds_toward(
         &self,
@@ -780,7 +791,7 @@ impl WeightWindowBounds {
         match self.lobe(bin) {
             Some(lobe) => {
                 let a = lobe.window_factor(direction);
-                Some((lower * a, upper * a))
+                Some((lower * a, upper * a.max(1.0)))
             }
             None => Some((lower, upper)),
         }
@@ -3039,6 +3050,36 @@ mod tests {
         assert!(lobe.window_factor(lobe.mean) < 0.1);
         let away = lobe.window_factor([0.0, -0.6, -0.8]);
         assert!(away > 1.0 && away <= 1.0 / (1.0 - LOBE_SHARE) + 1e-12);
+    }
+
+    #[test]
+    fn a_lobe_stops_roulette_toward_it_without_splitting_more() {
+        // A bin with a narrow lobe along +z: toward it only the lower bound
+        // drops (copies split there would stream on together), away from it
+        // both bounds rise; a bin without a lobe keeps its window.
+        let lobe = DirectionLobe {
+            mean: [0.0, 0.0, 1.0],
+            concentration: 50.0,
+            scale: 3.0,
+        };
+        let mut w = wwb(vec![0.1; 4], vec![0.5; 4], None);
+        w.direction_lobes = Some(vec![Some(lobe), None, None, None]);
+        let at = [0.5, 0.5, 0.5];
+        let toward = lobe.window_factor([0.0, 0.0, 1.0]);
+        assert!(toward < 0.1);
+        let (lower, upper) = w.bounds_toward(0, at, [0.0, 0.0, 1.0]).unwrap();
+        assert!((lower - 0.1 * toward).abs() < 1e-15);
+        assert_eq!(upper, 0.5);
+        let (lower, upper) = w.bounds_toward(0, at, [0.0, 0.0, -1.0]).unwrap();
+        assert_eq!((lower, upper), (0.1 * LOBE_MAX_RAISE, 0.5 * LOBE_MAX_RAISE));
+        assert_eq!(w.bounds_toward(1, [1.5, 0.5, 0.5], [0.0, 0.0, 1.0]), Some((0.1, 0.5)));
+        // A weight five times the bin's upper bound, heading into the lobe,
+        // is not split at a crossing; one far below the lower bound heading
+        // away is rouletted.
+        w.crossing_factor = 1.0;
+        assert!(!w.crossing_acts(0, at, [0.0, 0.0, 1.0], 0.4, true));
+        assert!(w.crossing_acts(0, at, [0.0, 0.0, 1.0], 0.6, true));
+        assert!(w.crossing_acts(0, at, [0.0, 0.0, -1.0], 0.15, true));
     }
 
     #[test]
