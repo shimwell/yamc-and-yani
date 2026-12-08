@@ -200,7 +200,7 @@ impl Material {
         }
         cache.micro.clear();
         let macro_xs = self.sum_photon_xs(energy, |micro| cache.micro.push(micro));
-        cache.material = self as *const Material;
+        cache.material = address(self);
         cache.energy = energy;
         cache.macro_xs = macro_xs;
         macro_xs
@@ -262,7 +262,7 @@ impl Material {
         &'c yamc_element::photon::ElementMicroXS,
     ) {
         debug_assert!(
-            std::ptr::eq(cache.material, self) && cache.micro.len() == self.cached_elements.len(),
+            cache.material == address(self) && cache.micro.len() == self.cached_elements.len(),
             "sample_element needs the cache cached_photon_xs filled for this material"
         );
         let cutoff = rng.random_range(0.0..macro_xs_total);
@@ -297,10 +297,10 @@ impl Material {
 /// Woodcock fictitious collision, or a return to the material at the same
 /// energy reads them instead of interpolating every element again. Holds no
 /// borrow: the material is remembered by address only, to tell whether the
-/// cached values are its own.
+/// cached values are its own, so each rayon worker can keep one for its run.
 #[derive(Debug)]
 pub struct PhotonXsCache {
-    material: *const Material,
+    material: usize,
     energy: f64,
     macro_xs: MacroPhotonXS,
     micro: Vec<yamc_element::photon::ElementMicroXS>,
@@ -309,7 +309,8 @@ pub struct PhotonXsCache {
 impl Default for PhotonXsCache {
     fn default() -> Self {
         Self {
-            material: std::ptr::null(),
+            // No material lives at address 0.
+            material: 0,
             // NaN equals no energy, so a new cache holds nothing.
             energy: f64::NAN,
             macro_xs: MacroPhotonXS::default(),
@@ -322,6 +323,12 @@ impl PhotonXsCache {
     /// Whether the cache holds `material`'s cross sections at `energy`.
     #[inline]
     fn holds(&self, material: &Material, energy: f64) -> bool {
-        self.energy == energy && std::ptr::eq(self.material, material)
+        self.energy == energy && self.material == address(material)
     }
+}
+
+/// A material's address, its identity for [`PhotonXsCache`].
+#[inline]
+fn address(material: &Material) -> usize {
+    material as *const Material as usize
 }

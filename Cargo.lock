@@ -7317,6 +7317,7 @@ dependencies = [
  "arrow-array",
  "once_cell",
  "rand 0.10.1",
+ "smallvec",
  "yamc-nuclide",
  "yamc-test-cache",
 ]
