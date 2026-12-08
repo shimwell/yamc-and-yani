@@ -569,6 +569,7 @@ mod tests {
             data_releases: BTreeMap::new(),
             material_slots: BTreeMap::new(),
             cell_slots: BTreeMap::new(),
+            weight_windows: BTreeMap::new(),
             compute: "cpu".into(),
             yamc_version: "test".into(),
             mpi_size: 1,

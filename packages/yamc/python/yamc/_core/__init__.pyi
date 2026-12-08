@@ -9041,16 +9041,20 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``cell_slots``, ``compute``, ``yamc_version``, ``mpi_size`` and
-        ``mpi_rank``. One
-        entry per ``simulate_transport`` run; concatenated by
-        ``combine_results``.
+        ``cell_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+        ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
+        run; concatenated by ``combine_results``.
         
         ``material_slots`` maps each geometry material's id to the first slot
         of the geometry's material store holding it, which is how
         ``combine_results`` tells which material a material filter's id names.
         ``cell_slots`` does the same for cells: each geometry cell's id mapped
         to its slot in the geometry's cell list.
+        
+        ``weight_windows`` maps each particle with weight windows
+        (``"neutron"``, ``"photon"``) to the ``fingerprint`` of the windows it
+        ran under (see ``WeightWindowBounds.fingerprint``); empty for a run
+        without windows.
         
         ``data_releases`` maps each library keyword the run downloaded data
         from, and the absolute path of each local release folder it read data
@@ -9520,6 +9524,15 @@ class WeightWindowBounds:
     def particle(self) -> builtins.str:
         r"""
         Particle type these windows apply to (``"neutron"`` or ``"photon"``).
+        """
+    @property
+    def fingerprint(self) -> builtins.str:
+        r"""
+        A SHA-256 hex digest of everything that decides what these windows do:
+        the mesh, particle, energy bins, bounds and settings. A run records
+        the fingerprint of each particle's windows in ``results.runs`` (its
+        ``weight_windows``), so results can be traced to the windows behind
+        them; ``to_arrow`` and ``from_arrow`` keep it.
         """
     @property
     def survival_factor(self) -> builtins.float:
