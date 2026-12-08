@@ -436,6 +436,10 @@ impl PyMaterial {
     /// transmutation stepper -- keep full precision. ``density`` then reports the
     /// sum of the values. This replaces the old ``Material(comp, density="sum")``.
     ///
+    /// An empty dict is a material holding nothing yet: a ``Processing``
+    /// destination such as a tank that only receives what is extracted, with
+    /// a volume and no made-up composition.
+    ///
     /// Args:
     ///     atom_densities (dict[str, float]): nuclide name -> atoms/barn-cm.
     ///     name (Optional[str]): Name for the material.
@@ -477,11 +481,6 @@ impl PyMaterial {
                 input_order.push(nuclide.clone());
             }
             densities.insert(nuclide, value);
-        }
-        if densities.is_empty() {
-            return Err(PyValueError::new_err(
-                "from_atom_densities requires at least one nuclide",
-            ));
         }
         // "sum" mode stores composition values as absolute atom densities.
         let mut internal =

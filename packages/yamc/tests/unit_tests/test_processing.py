@@ -8,6 +8,7 @@ reads like any other material's.
 """
 
 import os
+import re
 
 import pytest
 
@@ -70,6 +71,23 @@ def test_extracted_manganese_lands_in_a_tank_outside_the_run():
     assert _density(processed, 1, "Mn56", 1) < 0.5 * _density(plain, 1, "Mn56", 1)
     assert _density(processed, 9, "Mn56", 1) > 0.0
     assert processed.get_source_rates(9) == [0.0, 0.0, 0.0]
+    assert processed.get_material(9, 1).contact_dose() > 0.0
+
+
+def test_an_empty_tank_holds_only_what_it_receives():
+    tank = yamc.Material.from_atom_densities({}, volume=4.0, id=9)
+    processing = yamc.Processing()
+    processing.add_transfer(
+        _iron(), "Mn", rate=(1, "h"), rate_units="half-time", destination=tank, steps=[0]
+    )
+    processed = yamc.transmute([_iron()], _schedule(), processing=processing)
+
+    assert processed.get_material_nuclides(9, 0) == {}
+    received = processed.get_material_nuclides(9, 1)
+    assert received.get("Mn56", 0.0) > 0.0
+    # Manganese and what it decays to; no filler composition.
+    elements = {re.match(r"[A-Z][a-z]?", n).group() for n in received}
+    assert elements <= {"Mn", "Fe", "Cr", "V", "Ti"}, received
     assert processed.get_material(9, 1).contact_dose() > 0.0
 
 
