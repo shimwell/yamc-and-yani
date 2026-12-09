@@ -94,8 +94,7 @@ def test_calculate_volume_uses_analytic_values():
     moderator = _dummy_material("moderator")
     mesh = yamc.MeshGeometry.from_arrow(TWO_REGION_ARROW, {"fuel": fuel, "moderator": moderator})
 
-    # samples/bounding_box/seed are accepted for signature compatibility but ignored
-    volumes = mesh.calculate_volume(samples=12345, seed=99)
+    volumes = mesh.calculate_volume()
 
     assert isinstance(volumes, dict)
     assert len(volumes) == mesh.num_volumes
@@ -207,7 +206,7 @@ def test_calculate_volume_gives_a_shared_material_the_total():
         ],
     )
     geometry = yamc.Geometry([cell])
-    geometry.calculate_volume(samples=200_000, seed=3)
+    geometry.calculate_volume(samples_per_cell=200_000, seed=3)
 
     fuel, moderator = geometry.cells[1:]
     assert fuel.volume == pytest.approx(0.5, rel=0.2)

@@ -241,7 +241,7 @@ def test_a_clipped_body_has_the_volume_left_inside_its_host():
     cell = next(c for c in geometry.cells if c.name == "ball")
     assert cell.volume is None and cell.material.volume is None
 
-    result = geometry.calculate_volume(samples=400_000, seed=3)[cell.id]
+    result = geometry.calculate_volume(samples_per_cell=400_000, seed=3)[cell.id]
     half_ball = 2.0 / 3.0 * math.pi * 5.0**3
     assert result.volume == pytest.approx(half_ball, abs=4 * result.std_dev)
     cell = next(c for c in geometry.cells if c.name == "ball")

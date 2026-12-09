@@ -659,13 +659,31 @@ result = cell.calculate_volume(samples=1_000_000)
 print(f"Volume: {result.volume:.2f} +/- {result.std_dev:.2f} cm^3")
 
 # All cells in geometry
-volumes = geometry.calculate_volume(samples=1_000_000)
+volumes = geometry.calculate_volume(samples_per_cell=1_000_000)
 for cell_id, result in volumes.items():
     print(f"Cell {cell_id}: {result.volume:.2f} cm^3")
+
+# Every cell to 0.5%, or ten minutes, whichever comes first
+volumes = geometry.calculate_volume(relative_error=0.005, max_runtime=(10, "min"))
 ```
 
-Volume calculation assumes cells do not overlap: an overlap is counted in
-every cell that holds it. ``Geometry.check_overlaps`` looks for overlapping
+The run stops on ``samples`` (``samples_per_cell`` on a geometry),
+``max_runtime`` or ``relative_error``, whichever is met first, and with none
+of them takes 100,000 samples per volume. Each ``VolumeResult`` says why it
+stopped (``stop_reason``) and how many points it took (``samples``). A
+geometry samples each cell either in the whole box, where one point serves
+every cell, or in the cell's own bounding box, where a small cell is hit far
+more often; the split is chosen from the box volumes. A cell no sample lands
+in reports a volume of 0 with ``stop_reason="no_hits"`` and, as ``std_dev``,
+the 95% upper bound on its volume (3 / samples of its box); with only a
+``relative_error``, such a cell stops after 100,000 samples. The result does
+not depend on the number of threads, so a run stopped by a count or a
+precision target is reproducible; one stopped by ``max_runtime`` is not. A
+cell sampled in its own box is seeded from its id, so its volume does not
+change when other cells do.
+
+Volume calculation assumes cells do not overlap: a point in two cells counts
+for the first one found. ``Geometry.check_overlaps`` looks for overlapping
 cells, and for gaps inside the vacuum boundary that no cell holds. It tests
 each sampled point against every cell that could hold it, in the geometry's
 box and in each cell's own box, so an overlap with a small cell is found too.
@@ -694,15 +712,13 @@ for name, vol in zip(mesh_geom.volume_names, mesh_geom.volume_measures):
     print(f"{name}: {vol:.2f} cm^3")
 ```
 
-For consistency with the CSG API, ``MeshGeometry.calculate_volume()`` is
-also available. It returns the same dict-of-VolumeResult shape as
-``Geometry.calculate_volume()`` but with exact values (``std_dev=0``)
-computed from the analytic measures, so the same calling code works
-for both CSG and mesh geometries.
+``MeshGeometry.calculate_volume()`` takes no arguments and returns the same
+dict-of-VolumeResult shape as ``Geometry.calculate_volume()``, with the exact
+values (``std_dev=0``).
 
 <!-- doctest: skip -->
 ```python
-volumes = mesh_geom.calculate_volume()  # samples= and bounding_box= are ignored
+volumes = mesh_geom.calculate_volume()
 for vol_id, result in volumes.items():
     print(f"Volume {vol_id}: {result.volume:.2f} cm^3 (exact)")
 ```

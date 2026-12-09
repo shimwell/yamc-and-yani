@@ -8,10 +8,20 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PySequence};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-/// Result of a volume calculation: the `volume`, its `std_dev`, the number of
-/// `num_hits` sampled inside the cell, and `stop_reason`: ``"analytical"``
-/// for an exact volume (``std_dev`` 0, no samples), ``"samples"`` for one
-/// estimated from the sample count asked for.
+/// Result of a volume calculation.
+///
+/// Attributes:
+///     volume: The volume (cm³).
+///     std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+///         95% upper bound on the volume instead: ``3 / samples`` of the box
+///         sampled.
+///     num_hits: Samples that landed inside.
+///     samples: Points drawn in the box this volume was sampled in.
+///     stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+///         nothing sampled), ``"samples"`` (the sample count was taken),
+///         ``"relative_error"`` (the target was reached), ``"max_runtime"``
+///         (time ran out) or ``"no_hits"`` (no sample landed inside: the
+///         volume is 0, below ``std_dev``).
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "VolumeResult", from_py_object)]
 #[derive(Clone)]
@@ -23,6 +33,8 @@ pub struct PyVolumeResult {
     #[pyo3(get)]
     pub num_hits: u64,
     #[pyo3(get)]
+    pub samples: u64,
+    #[pyo3(get)]
     pub stop_reason: &'static str,
 }
 
@@ -31,8 +43,8 @@ pub struct PyVolumeResult {
 impl PyVolumeResult {
     fn __repr__(&self) -> String {
         format!(
-            "VolumeResult(volume={}, std_dev={}, num_hits={}, stop_reason='{}')",
-            self.volume, self.std_dev, self.num_hits, self.stop_reason
+            "VolumeResult(volume={}, std_dev={}, num_hits={}, samples={}, stop_reason='{}')",
+            self.volume, self.std_dev, self.num_hits, self.samples, self.stop_reason
         )
     }
 }
@@ -44,19 +56,48 @@ impl PyVolumeResult {
             volume,
             std_dev: 0.0,
             num_hits: 0,
+            samples: 0,
             stop_reason: "analytical",
         }
     }
 
-    /// A volume estimated from a fixed sample count.
+    /// A sampled volume.
     pub fn sampled(r: &yamc::stochastic_volume::VolumeResult) -> Self {
         Self {
             volume: r.volume,
             std_dev: r.std_dev,
             num_hits: r.num_hits,
-            stop_reason: "samples",
+            samples: r.samples,
+            stop_reason: r.stop_reason.as_str(),
         }
     }
+}
+
+/// The stop conditions of a volume call, checked.
+pub fn stop_conditions(
+    samples: Option<u64>,
+    max_runtime: Option<&Bound<'_, PyAny>>,
+    relative_error: Option<f64>,
+) -> PyResult<yamc::stochastic_volume::StopConditions> {
+    if samples == Some(0) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "samples must be positive",
+        ));
+    }
+    if let Some(r) = relative_error
+        && !(r > 0.0 && r.is_finite())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "relative_error must be a positive number, got {r}"
+        )));
+    }
+    Ok(yamc::stochastic_volume::StopConditions {
+        samples,
+        max_runtime: max_runtime
+            .map(crate::distribution::parse_duration)
+            .transpose()?,
+        relative_error,
+    })
 }
 
 /// One pair of overlapping cells found by :meth:`Geometry.check_overlaps`:
@@ -135,15 +176,11 @@ impl PyOverlapReport {
     }
 }
 
-/// A single volume: `exact` where known, else a single-bin stochastic
-/// estimate.
-///
-/// Resolves the bounding box (user-provided or `default_bbox`), runs
-/// [`calculate_stochastic_volumes`](yamc::stochastic_volume::calculate_stochastic_volumes)
-/// with the given classifier, and returns a [`PyVolumeResult`].
+/// A single volume: `exact` where known, else sampled in `bounding_box`
+/// (or `default_bbox`) until `stop`.
 pub fn compute_single_volume(
     exact: Option<f64>,
-    samples: u64,
+    stop: yamc::stochastic_volume::StopConditions,
     bounding_box: Option<&PyBoundingBox>,
     seed: Option<u64>,
     default_bbox: yamc::geo::BoundingBox,
@@ -154,27 +191,16 @@ pub fn compute_single_volume(
         return Ok(PyVolumeResult::analytical(volume));
     }
     let bbox = match bounding_box {
-        Some(py_bbox) => yamc::geo::BoundingBox::new(py_bbox.lower_left(), py_bbox.upper_right()),
-        None => {
-            if !default_bbox.is_finite() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "{} bounding box is infinite. Provide an explicit bounding_box.",
-                    label
-                )));
-            }
-            default_bbox
-        }
+        Some(b) => yamc::geo::BoundingBox::new(b.lower_left(), b.upper_right()),
+        None => default_bbox,
     };
-    let seed = seed.unwrap_or(1);
-    let results =
-        yamc::stochastic_volume::calculate_stochastic_volumes(samples, &bbox, seed, 1, |point| {
-            if contains(point) {
-                Some(0)
-            } else {
-                None
-            }
-        });
-    Ok(PyVolumeResult::sampled(&results[0]))
+    if !bbox.is_finite() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{label} bounding box is infinite. Provide an explicit bounding_box."
+        )));
+    }
+    let r = yamc::stochastic_volume::estimate_volume(&bbox, stop, seed.unwrap_or(1), contains);
+    Ok(PyVolumeResult::sampled(&r))
 }
 
 /// A CSG geometry: a list of cells defining the simulation domain.
@@ -512,10 +538,28 @@ impl PyGeometry {
     /// total of those cells. When every cell's volume is exact, nothing is
     /// sampled.
     ///
+    /// Each sampled cell is sampled either in the whole box, where one point
+    /// serves every cell, or in its own bounding box, where a small cell is
+    /// hit far more often; the split is chosen from the box volumes. Each
+    /// cell stops on the first condition met. With none given, each cell
+    /// takes 100,000 samples.
+    ///
+    /// Cells are assumed not to overlap: a point in two cells counts for the
+    /// one found first. :meth:`check_overlaps` looks for overlaps.
+    ///
     /// Args:
-    ///     samples: Number of random points to sample (default 100,000)
-    ///     bounding_box: Optional BoundingBox to sample within. Defaults to the geometry's bounding box.
-    ///     seed: Optional RNG seed for reproducibility (default 1)
+    ///     samples_per_cell: Samples each cell takes.
+    ///     max_runtime: Wall-time limit for the whole call: seconds, or a
+    ///         ``(value, unit)`` tuple. A run stopped by time is not
+    ///         reproducible.
+    ///     relative_error: Relative standard deviation every cell is to
+    ///         reach, such as 0.01. Alone, a cell that no sample lands in
+    ///         stops after 100,000 samples with ``stop_reason="no_hits"``.
+    ///     bounding_box: Optional BoundingBox to sample within. Defaults to
+    ///         the geometry's bounding box.
+    ///     seed: Optional RNG seed (default 1). The result does not depend
+    ///         on the thread count, and a cell sampled in its own box keeps
+    ///         its volume when other cells change.
     ///
     /// Returns:
     ///     Dictionary mapping cell id -> VolumeResult
@@ -523,49 +567,64 @@ impl PyGeometry {
     /// Raises:
     ///     ValueError: If sampling is needed, the bounding box is infinite
     ///         and none is given.
-    #[pyo3(signature = (samples=100_000, bounding_box=None, seed=None))]
+    #[pyo3(signature = (samples_per_cell=None, max_runtime=None, relative_error=None, bounding_box=None, seed=None))]
     pub fn calculate_volume(
         &mut self,
-        samples: u64,
+        py: Python<'_>,
+        samples_per_cell: Option<u64>,
+        #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))]
+        max_runtime: Option<&Bound<'_, PyAny>>,
+        relative_error: Option<f64>,
         bounding_box: Option<&PyBoundingBox>,
         seed: Option<u64>,
     ) -> pyo3::PyResult<HashMap<u32, PyVolumeResult>> {
+        let stop = stop_conditions(samples_per_cell, max_runtime, relative_error)?;
         let exact: Vec<Option<f64>> = self.inner.cells.iter().map(|c| c.exact_volume()).collect();
-        let mut results: Vec<PyVolumeResult> = Vec::with_capacity(exact.len());
-        if exact.iter().all(Option::is_some) {
-            results.extend(exact.iter().map(|v| PyVolumeResult::analytical(v.unwrap())));
-        } else {
+        // The cells to sample, by index.
+        let sampled: Vec<usize> = (0..exact.len()).filter(|&i| exact[i].is_none()).collect();
+        let mut results: Vec<PyVolumeResult> = exact
+            .iter()
+            .map(|v| PyVolumeResult::analytical(v.unwrap_or(0.0)))
+            .collect();
+        if !sampled.is_empty() {
             let bbox = match bounding_box {
-                Some(py_bbox) => {
-                    yamc::geo::BoundingBox::new(py_bbox.lower_left(), py_bbox.upper_right())
-                }
-                None => {
-                    let b = self.inner.bounding_box();
-                    if !b.is_finite() {
-                        return Err(pyo3::exceptions::PyValueError::new_err(
-                            "Geometry bounding box is infinite. Provide an explicit bounding_box.",
-                        ));
-                    }
-                    b
-                }
+                Some(b) => yamc::geo::BoundingBox::new(b.lower_left(), b.upper_right()),
+                None => self.inner.bounding_box(),
             };
+            if !bbox.is_finite() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Geometry bounding box is infinite. Provide an explicit bounding_box.",
+                ));
+            }
             let geometry = &self.inner;
-            // Points in exact cells count for none: their volumes are known.
-            let sampled = yamc::stochastic_volume::calculate_stochastic_volumes(
-                samples,
-                &bbox,
-                seed.unwrap_or(1),
-                exact.len(),
-                |point| {
-                    geometry
-                        .find_cell_index(point)
-                        .filter(|&i| exact[i].is_none())
-                },
-            );
-            results.extend(exact.iter().zip(&sampled).map(|(e, r)| match e {
-                Some(v) => PyVolumeResult::analytical(*v),
-                None => PyVolumeResult::sampled(r),
-            }));
+            let mut unit_of = vec![None; exact.len()];
+            let units: Vec<yamc::stochastic_volume::Unit> = sampled
+                .iter()
+                .enumerate()
+                .map(|(u, &i)| {
+                    unit_of[i] = Some(u);
+                    yamc::stochastic_volume::Unit {
+                        key: geometry.cells[i].cell_id.unwrap_or(i as u32),
+                        own_box: geometry
+                            .cell_bounds_in(i, 0)
+                            .map(|b| b.intersection(&bbox))
+                            .filter(|b| b.is_finite()),
+                    }
+                })
+                .collect();
+            let estimates = py.detach(|| {
+                yamc::stochastic_volume::estimate_volumes(
+                    &bbox,
+                    &units,
+                    stop,
+                    seed.unwrap_or(1),
+                    |p| geometry.find_cell_index(p).and_then(|i| unit_of[i]),
+                    |u, p| geometry.find_cell_index(p) == Some(sampled[u]),
+                )
+            });
+            for (&i, r) in sampled.iter().zip(&estimates) {
+                results[i] = PyVolumeResult::sampled(r);
+            }
         }
 
         // Total volume of the cells holding each material slot.

@@ -849,30 +849,13 @@ impl PyMeshGeometry {
         self.inner.mesh.topology.volume_measures.clone()
     }
 
-    /// Compute the volume of every mesh volume.
-    ///
-    /// Mesh geometries already know their volumes analytically (via the
-    /// divergence theorem applied to their bounding triangles when the
-    /// mesh is loaded), so this method is exact: ``std_dev`` is always 0
-    /// and no stochastic sampling is performed. The signature matches
-    /// :meth:`Geometry.calculate_volume` so the same call works on both
-    /// CSG and mesh geometries.
-    ///
-    /// Args:
-    ///     samples: Ignored (kept for signature compatibility).
-    ///     bounding_box: Ignored (kept for signature compatibility).
-    ///     seed: Ignored (kept for signature compatibility).
+    /// The volume of every mesh volume, exact: the divergence theorem over
+    /// its bounding triangles, worked out when the mesh is loaded. Nothing
+    /// is sampled, so ``std_dev`` is 0.
     ///
     /// Returns:
     ///     dict[int, VolumeResult]: Mapping volume_id -> VolumeResult.
-    #[pyo3(signature = (samples=0, bounding_box=None, seed=None))]
-    pub fn calculate_volume(
-        &self,
-        samples: u64,
-        bounding_box: Option<&PyBoundingBox>,
-        seed: Option<u64>,
-    ) -> HashMap<u32, crate::geometry::PyVolumeResult> {
-        let _ = (samples, bounding_box, seed);
+    pub fn calculate_volume(&self) -> HashMap<u32, crate::geometry::PyVolumeResult> {
         let measures = &self.inner.mesh.topology.volume_measures;
         let mut out = HashMap::with_capacity(measures.len());
         for (i, &v) in measures.iter().enumerate() {
