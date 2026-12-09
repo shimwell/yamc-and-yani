@@ -1292,9 +1292,21 @@ impl PhotonInteraction {
     /// (non-radiative). Transition probabilities are stored as a cumulative
     /// distribution (CDF).
     ///
+    /// Only what can matter to transport is followed. A vacancy whose binding
+    /// energy is below `photon_cutoff` is dropped with all it would cascade
+    /// into, and a transition below it still opens its vacancies but emits
+    /// nothing: every particle it would have made carries less energy than the
+    /// cutoff, so no photon of it would be transported and no electron of it
+    /// could radiate a bremsstrahlung photon that would. Its energy stays at
+    /// the site, as it would have. A heavy atom's K vacancy cascades through
+    /// about a dozen transitions down to its outer shells, nearly all of them
+    /// below a keV.
+    ///
     /// # Arguments
     /// * `shell_idx` - Index into `self.shells` for the initial vacancy
     /// * `energy` - Incident photon energy in eV (used for threshold check)
+    /// * `photon_cutoff` - Photon transport cutoff in eV; `0.0` follows the
+    ///   whole cascade
     /// * `rng` - Random number generator
     ///
     /// # Returns
@@ -1303,6 +1315,7 @@ impl PhotonInteraction {
         &self,
         shell_idx: usize,
         energy: f64,
+        photon_cutoff: f64,
         rng: &mut R,
     ) -> RelaxationProducts {
         let mut secondaries = RelaxationProducts::new();
@@ -1322,6 +1335,9 @@ impl PhotonInteraction {
             n_holes -= 1;
             let i_hole = holes[n_holes];
             let shell = &self.shells[i_hole];
+            if shell.binding_energy < photon_cutoff {
+                continue;
+            }
 
             if shell.transitions.is_empty() {
                 // No transitions -- assume fluorescent photon from captured free
@@ -1340,20 +1356,23 @@ impl PhotonInteraction {
                 .unwrap_or(shell.transitions.len() - 1);
             let transition = &shell.transitions[i_trans];
 
-            let dir = isotropic_direction(rng);
-
             // Push primary vacancy (electron that filled the hole)
             if transition.primary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
                 holes[n_holes] = transition.primary_subshell as usize;
                 n_holes += 1;
             }
+            // Non-radiative (Auger/Coster-Kronig): the emitted electron's vacancy
+            let auger = transition.secondary_subshell != -1;
+            if auger && transition.secondary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
+                holes[n_holes] = transition.secondary_subshell as usize;
+                n_holes += 1;
+            }
+            if transition.energy < photon_cutoff {
+                continue;
+            }
 
-            if transition.secondary_subshell != -1 {
-                // Non-radiative (Auger/Coster-Kronig): emit electron
-                if transition.secondary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
-                    holes[n_holes] = transition.secondary_subshell as usize;
-                    n_holes += 1;
-                }
+            let dir = isotropic_direction(rng);
+            if auger {
                 secondaries.push((transition.energy, dir, false));
             } else {
                 // Radiative: emit fluorescent photon
@@ -2602,7 +2621,7 @@ mod tests {
         let mut max_photon_energy = 0.0_f64;
 
         for _ in 0..n {
-            let secondaries = fe.atomic_relaxation(k_shell_idx, energy, &mut rng);
+            let secondaries = fe.atomic_relaxation(k_shell_idx, energy, 0.0, &mut rng);
 
             for &(e, dir, is_photon) in &secondaries {
                 assert!(e > 0.0, "Secondary energy must be positive, got {e}");
@@ -2652,11 +2671,62 @@ mod tests {
         );
 
         // Test threshold: if incident energy < binding energy, no relaxation
-        let low_energy_secondaries = fe.atomic_relaxation(k_shell_idx, 1.0, &mut rng);
+        let low_energy_secondaries = fe.atomic_relaxation(k_shell_idx, 1.0, 0.0, &mut rng);
         assert!(
             low_energy_secondaries.is_empty(),
             "No relaxation when energy < binding energy"
         );
+    }
+
+    /// Pruning the cascade at the photon cutoff keeps what the full cascade
+    /// emits at or above it, in distribution: the same mean number of
+    /// photons and of electrons per cascade, and the same mean energy in each.
+    #[test]
+    fn test_atomic_relaxation_cutoff_keeps_what_transport_sees() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
+        let (k_shell, energy, cutoff, n) = (0, 100_000.0, 1000.0, 40_000);
+        // (photons, electrons, photon energy, electron energy) per cascade
+        let tally = |c: f64, seed: u64| {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut t = [0.0_f64; 4];
+            for _ in 0..n {
+                for &(e, _, is_photon) in &fe.atomic_relaxation(k_shell, energy, c, &mut rng) {
+                    assert!(
+                        e >= c,
+                        "a pruned cascade emitted {e} eV, below its {c} eV cutoff"
+                    );
+                    if e < cutoff {
+                        continue;
+                    }
+                    let i = if is_photon { 0 } else { 1 };
+                    t[i] += 1.0;
+                    t[i + 2] += e;
+                }
+            }
+            t.map(|x| x / n as f64)
+        };
+        let full = tally(0.0, 7);
+        let pruned = tally(cutoff, 8);
+        // Fe's K cascade emits a K x-ray or a KLL Auger electron above a keV
+        // and, below it, everything its L vacancies relax into.
+        assert!(
+            full[0] > 0.05 && full[1] > 0.5,
+            "Fe K cascades above a keV: {full:?}"
+        );
+        for (i, what) in ["photons", "electrons", "photon eV", "electron eV"]
+            .iter()
+            .enumerate()
+        {
+            let rel = (pruned[i] - full[i]).abs() / full[i];
+            assert!(
+                rel < 0.04,
+                "{what} per cascade above the cutoff: full {} pruned {}",
+                full[i],
+                pruned[i]
+            );
+        }
     }
 
     #[test]
