@@ -3153,7 +3153,8 @@ class MeshGeometry:
     def tetrahedra(self) -> builtins.list[builtins.list[builtins.int]]:
         r"""
         All tet connectivity as a list of ``[v0, v1, v2, v3]`` vertex indices,
-        in the order ``Model.set_tet_density_factors`` takes its factors.
+        in the order the per-tet fields (``tet_density_factors``,
+        ``tet_temperatures``, ``tet_materials``) take their values.
         """
     @property
     def tet_volume_ids(self) -> builtins.list[typing.Optional[builtins.int]]:
@@ -3188,17 +3189,54 @@ class MeshGeometry:
         Inside a tet every macroscopic cross section is ``f * Σ_material``, so
         it needs no extra nuclear data, and heating and reaction-rate scores
         follow the scaled density. A :class:`Model` built from this geometry
-        starts from these factors, the way it starts from copies of its
-        materials; change them between runs with
-        ``Model.set_tet_density_factors``, as ``Model.set_material_density``
-        does for a material. Needs ``tracking_mode="hybrid"`` (or
-        ``"woodcock"``). Not saved by :meth:`to_arrow`.
+        reads the fields the geometry holds each time it runs, so changing
+        them between runs needs no new model and keeps the loaded nuclear
+        data. The per-tet fields need ``tracking_mode="hybrid"`` (or
+        ``"woodcock"``), and :meth:`to_arrow` saves them.
         
         Set it to one non-negative factor per tet (a list, a numpy array or
         any iterable of numbers), or to ``None`` to clear it.
         """
     @tet_density_factors.setter
     def tet_density_factors(self, value: typing.Iterable[builtins.float] | None) -> None: ...
+    @property
+    def tet_temperatures(self) -> typing.Optional[builtins.list[builtins.float]]:
+        r"""
+        The temperature of each tet in K, parallel to ``tetrahedra``, or
+        ``None`` (every tet at its material's temperature). ``nan`` leaves a
+        tet at its material's temperature.
+        
+        A tet between two temperatures of the nuclear data takes its material's
+        cross sections at one or the other at each collision, with the
+        probabilities that interpolate linearly between them, so each library
+        temperature in use costs one set of cross-section tables per material.
+        A temperature outside the range the data covers is an error when the
+        model runs. Read each run, as ``tet_density_factors`` is.
+        
+        Set it to one temperature per tet (a list, a numpy array or any
+        iterable of numbers), or to ``None`` to clear it.
+        """
+    @tet_temperatures.setter
+    def tet_temperatures(self, value: typing.Iterable[builtins.float] | None) -> None: ...
+    @property
+    def tet_materials(self) -> typing.Optional[builtins.list[typing.Optional[Material]]]:
+        r"""
+        The material of each tet in place of its volume's, parallel to
+        ``tetrahedra``, or ``None`` (every tet takes its volume's). A ``None``
+        entry keeps that tet's volume's material.
+        
+        For a material state that varies through a volume, e.g. a breeder's
+        composition from a CFD solve, binned into a few materials. Each
+        material keeps one set of cross-section tables however many tets it
+        fills, and ``tet_density_factors`` and ``tet_temperatures`` apply to
+        it as to a volume's own. The model reads a copy of each material made
+        when this is set, as it does of the geometry's own. Read each run, as
+        ``tet_density_factors`` is. :meth:`to_arrow` saves each material by
+        its name, so they need names, and :meth:`from_arrow` looks the names up
+        in its ``materials``.
+        """
+    @tet_materials.setter
+    def tet_materials(self, value: typing.Iterable[Material | None] | None) -> None: ...
     @property
     def mesh_report(self) -> dict[str, typing.Any] | None:
         r"""
@@ -4190,23 +4228,6 @@ class Model:
         Args:
             material: A material used in this model.
             density: The new density, in ``material.density_units``.
-        """
-    def set_tet_density_factors(self, factors: typing.Iterable[builtins.float] | None) -> None:
-        r"""
-        Scale the density of each tet of a mesh geometry, for the next run.
-        
-        For per-element density feedback, e.g. from a thermal solve on the same
-        tet mesh. The model starts from ``MeshGeometry.tet_density_factors``;
-        this changes the model's copy, as ``set_material_density`` does for a
-        material, and leaves the geometry as it is. Inside a tet every macroscopic cross section is
-        ``f * Σ_material``, so this needs no extra nuclear data. Heating and
-        reaction-rate scores follow the scaled density. Needs
-        ``tracking_mode="hybrid"`` (or ``"woodcock"``).
-        
-        Args:
-            factors: One non-negative factor per tet, in the order of
-                ``MeshGeometry.tetrahedra`` (a list, a numpy array or any
-                iterable of numbers), or ``None`` to clear them.
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""

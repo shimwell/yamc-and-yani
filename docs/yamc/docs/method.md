@@ -804,7 +804,8 @@ perturbed, and photon data carries no covariance: a photon inherits its
 neutron's ratios times the change to the cross section of the reaction that
 made it. The ratios are carried through every tracking mode, survival biasing,
 weight windows and MPI. GPU runs, overlay, mesh, per-nuclide and surface
-tallies, and per-tet density factors are refused.
+tallies, and per-tet fields (density factors, temperatures, materials) are
+refused.
 
 A transmutation with the "independent" method takes its uncertainty from its
 one transport: the replica weights above give each replica's rates, the

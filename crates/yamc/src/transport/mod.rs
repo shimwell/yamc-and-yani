@@ -1486,9 +1486,9 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         // stay on Woodcock. Σ_local uses the cheap smooth total XS (not
         // the per-step-expensive URR worst-case `total_xs_majorant`); the
         // decision is a heuristic and only needs a rough cross section.
-        // A cell with per-tet density factors has no single local Σ_t to
-        // surface-step against, so it always takes the Woodcock step.
-        let surface_step = if hybrid && geometry.cell_max_density_factor(cell_index).is_none() {
+        // A cell with per-tet fields has no single local Σ_t to surface-step
+        // against, so it always takes the Woodcock step.
+        let surface_step = if hybrid && !geometry.cell_has_tet_fields(cell_index) {
             let sigma_local = if is_photon {
                 cell_material.map_or(0.0, |m| {
                     m.as_ref()
@@ -1883,14 +1883,14 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         particle.previous_cell_index = pre_flight_cell_idx as u32;
         particle.current_cell_index = post_idx as u32;
         cell_index = post_idx;
-        // Per-tet density factor at the delta-collision point (1 unless set):
-        // the local cross sections are `f · Σ_material`.
-        let density_factor = geometry.density_factor(cell_index, particle.position);
+        // The material at the delta-collision point and its density factor:
+        // the cell's own and 1, unless the tet there carries per-tet fields
+        // (the local cross sections are then `f · Σ` of the tet's material,
+        // at one of the two library temperatures bracketing the tet's).
         let new_cell = &geometry.cells()[cell_index];
-        let new_material_id = geometry
-            .material_for(new_cell)
-            .and_then(|m| m.get_material_id());
-        let new_cell_material = geometry.material_for(new_cell);
+        let (new_cell_material, density_factor) =
+            geometry.material_at(cell_index, particle.position, || rng.random());
+        let new_material_id = new_cell_material.and_then(|m| m.get_material_id());
 
         if is_photon {
             // Photon total XS at the landing point (None in vacuum).

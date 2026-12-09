@@ -982,7 +982,7 @@ print(mesh_geom.volume_measures)  # analytical volume per volume [cm^3]
 
 A mesh with tet-meshed volumes also exposes the tets, for passing to another
 code, tallying (``Tally(mesh=mesh_geom)``, see [Tallies](tallies.md)) or
-setting per-tet data such as density factors (see
+setting per-tet fields: density factors, temperatures and materials (see
 [Changing materials between runs](models.md#changing-materials-between-runs)):
 
 <!-- doctest: skip -->
@@ -991,7 +991,8 @@ vertices = mesh_geom.vertices              # [x, y, z] per vertex [cm]
 tets = mesh_geom.tetrahedra                # four vertex indices per tet
 tet_names = mesh_geom.tet_volume_names     # volume name of each tet, None outside every volume
 tet_volumes = mesh_geom.tet_volumes        # cm3 per tet
-mesh_geom.tet_density_factors = factors    # one per tet: the model starts from these
+mesh_geom.tet_density_factors = factors    # one per tet, read by the model each run
+mesh_geom.tet_temperatures = temperatures  # K per tet, nan for the material's own
 ```
 
 Plotting works the same as CSG geometry:

@@ -173,9 +173,20 @@ values. A density change reuses the microscopic cross sections, so it costs
 far less than a new model. A temperature change loads the data at the new
 temperature.
 
-On a tet-meshed ``MeshGeometry`` the density can also vary tet by tet, as for a
-liquid breeder whose density follows its temperature. Each factor scales every
-macroscopic cross section in its tet, so no extra nuclear data is needed:
+On a tet-meshed ``MeshGeometry`` the material state can also vary tet by tet,
+as for a liquid breeder whose density and temperature come from a thermal or
+CFD solve. Three per-tet fields live on the geometry, each one value per tet in
+the order of ``geometry.tetrahedra``:
+
+- ``tet_density_factors``: each factor scales every macroscopic cross section
+  in its tet, so no extra nuclear data is needed.
+- ``tet_temperatures`` (K, ``nan`` for the material's own): a tet between two
+  temperatures of the nuclear data takes its material's cross sections at one
+  or the other at each collision, with the probabilities that interpolate
+  between them, so each library temperature in use costs one set of tables
+  per material.
+- ``tet_materials`` (a ``Material`` or ``None`` for the volume's own): a few
+  materials binned from a varying composition, each with one set of tables.
 
 <!-- doctest: skip -->
 ```python
@@ -183,18 +194,23 @@ import numpy as np
 
 in_breeder = np.array(geometry.tet_volume_names) == "breeder"
 geometry.tet_density_factors = np.where(in_breeder, density_at_each_tet / breeder.density, 1.0)
+geometry.tet_temperatures = np.where(in_breeder, temperature_at_each_tet, np.nan)
 
-# the model starts from the geometry's factors, as from copies of its materials
 model = yamc.Model(geometry=geometry, source=source, tallies=tallies, tracking_mode="hybrid")
 results = model.simulate_transport()
 
-# then change the model's copy between runs, as set_material_density does
-model.set_tet_density_factors(new_factors)  # one per tet, in the order of geometry.tetrahedra
-model.set_tet_density_factors(None)         # back to the materials' own densities
+# the model reads the geometry's fields each run: change them there
+geometry.tet_temperatures = new_temperatures
+geometry.tet_density_factors = None  # back to the materials' own densities
+results = model.simulate_transport()
 ```
 
-Per-tet factors need ``tracking_mode="hybrid"`` or ``"woodcock"``. Heating and
-reaction-rate scores follow the scaled density.
+Changing a field between runs needs no new model and keeps the loaded nuclear
+data. The per-tet fields need ``tracking_mode="hybrid"`` or ``"woodcock"``.
+Heating and reaction-rate scores follow each tet's material, density and
+temperature, and ``geometry.to_arrow`` saves the fields with the mesh (each
+per-tet material by its name, which ``from_arrow`` looks up in its
+``materials``).
 [Coupling to a heat solve](examples/thermal_coupling.md) runs this loop with
 FEniCSx.
 
