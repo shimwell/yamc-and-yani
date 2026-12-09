@@ -156,6 +156,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         compton_relax_map,
         profile_tail_slope,
         profile_negative_mass,
+        profile_pz,
     ) = read_compton(dir)?;
 
     // Expected fluorescence energy banked per Compton event: the event ionizes
@@ -218,6 +219,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         incoherent_form_factor,
         electron_pdf,
         binding_energy: binding_energy_cp,
+        profile_pz,
         profile_pdf,
         profile_cdf,
         profile_tail_slope,
@@ -371,12 +373,14 @@ fn read_compton(
         Vec<Vec<ComptonRelaxTarget>>,
         Vec<f64>,
         Vec<f64>,
+        Vec<f64>,
     ),
     Box<dyn Error>,
 > {
     let path = dir.join("compton.arrow");
     if !path.exists() {
         return Ok((
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -447,6 +451,7 @@ fn read_compton(
             compton_relax_map,
             Vec::new(),
             Vec::new(),
+            pz,
         ));
     };
 
@@ -492,6 +497,7 @@ fn read_compton(
         compton_relax_map,
         profile_tail_slope,
         profile_negative_mass,
+        pz,
     ))
 }
 
