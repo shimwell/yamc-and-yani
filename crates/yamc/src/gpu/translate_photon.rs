@@ -239,10 +239,7 @@ fn material_element_triples(materials: &[Arc<Material>], n_void: usize) -> Vec<M
             m.cached_element_atom_densities.clone()
         } else if !elements.is_empty() {
             let atoms_per_bcm = m.get_atoms_per_barn_cm().unwrap_or_else(|e| panic!("{e}"));
-            elements
-                .iter()
-                .map(|(name, _)| atoms_per_bcm.get(name).copied().unwrap_or(0.0))
-                .collect()
+            m.photon_element_atom_densities(&atoms_per_bcm)
         } else {
             Vec::new()
         };

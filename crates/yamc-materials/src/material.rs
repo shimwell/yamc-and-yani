@@ -370,11 +370,15 @@ pub struct Material {
     /// element in the global photon element store. Parallel to sorted nuclide keys.
     /// Populated by `init_photon_data()` when `transport_secondary_photons` is enabled.
     pub element_indices: Vec<(String, usize)>,
-    /// Cached Arc references to photon elements, parallel to `element_indices`.
-    /// Populated once during `init_photon_data()` to avoid RwLock + Arc clone
-    /// on every `get_element_by_index()` call in the hot path.
+    /// The material's photon elements, one entry per element under its symbol
+    /// however many of its nuclides the material holds, so a photon's cross
+    /// sections interpolate each element once. Populated once during
+    /// `init_photon_data()` to avoid RwLock + Arc clone on every
+    /// `get_element_by_index()` call in the hot path.
     pub cached_elements: Vec<(String, Arc<yamc_element::photon::PhotonInteraction>)>,
-    /// Atom densities (atoms/barn-cm) aligned 1:1 with `cached_elements`.
+    /// Atom densities (atoms/barn-cm) aligned 1:1 with `cached_elements`, each
+    /// the sum over the element's nuclides (see
+    /// [`Material::photon_element_atom_densities`]).
     /// Populated after `calculate_macroscopic_xs` + `init_photon_data` so the
     /// photon hot path avoids a `HashMap<String, _>` lookup per collision.
     pub cached_element_atom_densities: Vec<f64>,
