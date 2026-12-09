@@ -553,11 +553,8 @@ impl Material {
 
             // Build element atom density cache for the photon hot path
             if !self.cached_elements.is_empty() {
-                self.cached_element_atom_densities = self
-                    .cached_elements
-                    .iter()
-                    .map(|(name, _)| atoms_per_bcm_map.get(name).copied().unwrap_or(0.0))
-                    .collect();
+                self.cached_element_atom_densities =
+                    self.photon_element_atom_densities(&atoms_per_bcm_map);
             }
             // Cache the results in the material
             self.macroscopic_xs_neutron = macro_xs.clone();

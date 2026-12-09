@@ -9,7 +9,8 @@ impl Material {
     ///
     /// For each nuclide in the material, determines the corresponding element
     /// and loads photon interaction data from the global element cache (or from
-    /// the provided path map). Populates `self.element_indices`.
+    /// the provided path map). Populates `self.element_indices`, one entry per
+    /// nuclide, and `self.cached_elements`, one entry per element.
     ///
     /// This should be called once during setup when `transport_secondary_photons=true`.
     ///
@@ -38,11 +39,9 @@ impl Material {
         for nuclide_name in &nuclide_names {
             let element_sym = element_symbol_from_nuclide(nuclide_name);
 
-            // Check if we already loaded this element
-            if let Some((idx, arc)) = seen_elements.get(&element_sym) {
+            // An element already loaded for another of its nuclides
+            if let Some((idx, _)) = seen_elements.get(&element_sym) {
                 self.element_indices.push((nuclide_name.clone(), *idx));
-                self.cached_elements
-                    .push((nuclide_name.clone(), Arc::clone(arc)));
                 continue;
             }
 
@@ -57,22 +56,35 @@ impl Material {
             let element_data = get_or_load_element(&element_sym, path)?;
             let idx = element_data.index;
 
-            seen_elements.insert(element_sym, (idx, Arc::clone(&element_data)));
+            seen_elements.insert(element_sym.clone(), (idx, Arc::clone(&element_data)));
             self.element_indices.push((nuclide_name.clone(), idx));
-            self.cached_elements
-                .push((nuclide_name.clone(), element_data));
+            self.cached_elements.push((element_sym, element_data));
         }
 
         // Build element atom density cache if atom densities are already available
         if let Some(ref atoms_per_bcm) = self.cached_atoms_per_barn_cm {
-            self.cached_element_atom_densities = self
-                .cached_elements
-                .iter()
-                .map(|(name, _)| atoms_per_bcm.get(name).copied().unwrap_or(0.0))
-                .collect();
+            self.cached_element_atom_densities = self.photon_element_atom_densities(atoms_per_bcm);
         }
 
         Ok(())
+    }
+
+    /// The atom density (atoms/barn-cm) of each element in
+    /// [`cached_elements`](Material::cached_elements), in its order: the sum
+    /// over the element's nuclides in `atoms_per_bcm`.
+    pub fn photon_element_atom_densities(&self, atoms_per_bcm: &HashMap<String, f64>) -> Vec<f64> {
+        use yamc_element::element::element_symbol_from_nuclide;
+        // Summed in nuclide name order, so the sums do not depend on the map's.
+        let mut nuclides: Vec<(&String, &f64)> = atoms_per_bcm.iter().collect();
+        nuclides.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut densities = vec![0.0; self.cached_elements.len()];
+        for (nuclide, &density) in nuclides {
+            let symbol = element_symbol_from_nuclide(nuclide);
+            if let Some(k) = self.cached_elements.iter().position(|(s, _)| *s == symbol) {
+                densities[k] += density;
+            }
+        }
+        densities
     }
 
     /// Initialize thick-target bremsstrahlung data for this material.
