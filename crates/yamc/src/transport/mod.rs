@@ -632,15 +632,17 @@ pub(crate) fn transport_particle<T: Tracker>(
     particle_bank: &mut ParticleBank,
     particle_idx: usize,
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    // A photon's cross sections at its current energy in its current
+    // material, which its collision and any return to the material at the
+    // same energy read rather than recompute. One per worker thread, so it
+    // is allocated once, and a photon starting at the energy and in the
+    // material of the last one finds them ready.
+    photon_xs: &mut PhotonXsCache,
 ) {
     let geometry = ctx.geometry;
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
-    // A photon's cross sections at its current energy in its current
-    // material, which its collision and any return to the material at the
-    // same energy read rather than recompute.
-    let mut photon_xs = PhotonXsCache::default();
     // Turns since the last collision (see `MAX_TURNS`).
     let mut turns = 0u32;
     // The history's split copies as of this walk's last collision: copies
@@ -725,7 +727,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 photon_macro_xs: None,
                 dist_collision: distance,
             },
-            None => sample_distance_to_collision(particle, cell_material, &mut photon_xs, rng),
+            None => sample_distance_to_collision(particle, cell_material, photon_xs, rng),
         };
 
         // Neutron-specific: debug collision logging and URR handling
@@ -1057,7 +1059,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                             particle,
                             material,
                             macro_xs,
-                            &photon_xs,
+                            photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
                             rng,
@@ -1400,6 +1402,11 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
     particle_bank: &mut ParticleBank,
     particle_idx: usize,
     welford_worker: &mut yamc_tallies::welford::WelfordWorkerState,
+    // A photon's cross sections at its current energy in its current
+    // material: fictitious collisions at one energy, the hybrid step's local
+    // cross section and the real collision all read one evaluation. One per
+    // worker thread (see `transport_particle`).
+    photon_xs: &mut PhotonXsCache,
 ) {
     let geometry = ctx.geometry;
     // Any tally taking the true track-length path along flight segments?
@@ -1407,10 +1414,6 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
     // entirely when no eligible mesh tally exists, keeping analog
     // Woodcock bit-identical.
     let any_tl_mesh = ctx.woodcock_tl_mesh_eligible.iter().any(|&b| b);
-    // A photon's cross sections at its current energy in its current
-    // material: fictitious collisions at one energy, the hybrid step's local
-    // cross section and the real collision all read one evaluation.
-    let mut photon_xs = PhotonXsCache::default();
     // Resolve the initial cell once before the loop. Subsequent
     // iterations carry `cell_index` forward from the post-flight lookup,
     // avoiding a second `find_or_lose_cell` per loop body.
@@ -1489,7 +1492,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
             let sigma_local = if is_photon {
                 cell_material.map_or(0.0, |m| {
                     m.as_ref()
-                        .cached_photon_xs(particle.energy, &mut photon_xs)
+                        .cached_photon_xs(particle.energy, photon_xs)
                         .total
                 })
             } else {
@@ -1511,7 +1514,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 collision_data,
                 photon_macro_xs,
                 dist_collision,
-            } = sample_distance_to_collision(particle, cell_material, &mut photon_xs, rng);
+            } = sample_distance_to_collision(particle, cell_material, photon_xs, rng);
 
             // Mirror surface tracking's URR cache bookkeeping (neutrons):
             // the sampled band is stored on the particle for a consistent
@@ -1664,7 +1667,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             material,
                             material_id,
                             &macro_xs,
-                            &photon_xs,
+                            photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
                             rng,
@@ -1891,8 +1894,8 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
 
         if is_photon {
             // Photon total XS at the landing point (None in vacuum).
-            let photon_macro_xs = new_cell_material
-                .map(|m| m.as_ref().cached_photon_xs(particle.energy, &mut photon_xs));
+            let photon_macro_xs =
+                new_cell_material.map(|m| m.as_ref().cached_photon_xs(particle.energy, photon_xs));
 
             // Delta-tracking flux estimator (TrackLength tallies) at the
             // delta-collision point -- scored for vacuum and material
@@ -1943,7 +1946,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 new_material,
                 new_material_id,
                 &photon_macro_xs,
-                &photon_xs,
+                photon_xs,
                 particle_bank,
                 ctx.photon_cutoff_energy,
                 rng,
@@ -3428,7 +3431,7 @@ mod tests {
         ];
 
         let (banked, auger) =
-            bank_fluorescence_collect_auger(secondaries, &particle, cutoff, &mut bank, false);
+            bank_fluorescence_collect_auger(&secondaries, &particle, cutoff, &mut bank, false);
 
         // Only the above-cutoff photon contributes banked energy + a particle.
         assert_eq!(banked, 5000.0);
@@ -3462,7 +3465,7 @@ mod tests {
         let particle = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         let mut bank = ParticleBank::new();
         let (banked, auger) = bank_fluorescence_collect_auger(
-            vec![(1000.0, [1.0, 0.0, 0.0], true)],
+            &[(1000.0, [1.0, 0.0, 0.0], true)],
             &particle,
             1000.0,
             &mut bank,

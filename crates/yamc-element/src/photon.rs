@@ -559,6 +559,15 @@ pub(crate) const PLANCK_C: f64 = 1.2398419839593942e4;
 /// Maximum stack depth for atomic relaxation cascade.
 const MAX_STACK_SIZE: usize = 7;
 
+/// The particles one atomic relaxation cascade emits, `(energy, direction,
+/// is_photon)`. Held inline up to 16, about the longest cascade of a heavy
+/// atom's K vacancy, so a collision that relaxes an atom does not allocate.
+pub type RelaxationProducts = smallvec::SmallVec<[(f64, [f64; 3], bool); 16]>;
+
+/// The Auger electrons of one relaxation cascade, `(energy, direction)`,
+/// inline like [`RelaxationProducts`].
+pub type AugerElectrons = smallvec::SmallVec<[(f64, [f64; 3]); 16]>;
+
 /// Reduced screening radii for pair production, indexed by atomic number Z.
 /// Index 0 is unused (Z=0 does not exist); indices 1-99 correspond to Z=1-99.
 /// From PENELOPE-2011 (Salvat, Fernandez-Varea, Sempau).
@@ -1289,8 +1298,8 @@ impl PhotonInteraction {
         shell_idx: usize,
         energy: f64,
         rng: &mut R,
-    ) -> Vec<(f64, [f64; 3], bool)> {
-        let mut secondaries = Vec::new();
+    ) -> RelaxationProducts {
+        let mut secondaries = RelaxationProducts::new();
 
         if !self.has_atomic_relaxation || self.shells[shell_idx].binding_energy > energy {
             return secondaries;

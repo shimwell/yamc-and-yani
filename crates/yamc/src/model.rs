@@ -5417,6 +5417,7 @@ impl Model {
                                     FastRng::new(0),
                                     tracker,
                                     neighbor_lists,
+                                    yamc_materials::PhotonXsCache::default(),
                                 )
                             },
                             |(
@@ -5424,6 +5425,7 @@ impl Model {
                                 mut thread_rng,
                                 mut thread_tracker,
                                 mut thread_neighbors,
+                                mut thread_photon_xs,
                             ),
                              local_particle_idx| {
                                 let rng = &mut thread_rng;
@@ -5764,6 +5766,7 @@ impl Model {
                                                 &mut particle_bank,
                                                 particle_idx,
                                                 &mut welford_worker,
+                                                &mut thread_photon_xs,
                                             );
                                         }
                                         TrackingMode::Woodcock | TrackingMode::Hybrid => {
@@ -5789,6 +5792,7 @@ impl Model {
                                                 &mut particle_bank,
                                                 particle_idx,
                                                 &mut welford_worker,
+                                                &mut thread_photon_xs,
                                             );
                                         }
                                     }
@@ -5812,10 +5816,16 @@ impl Model {
                                 // Lock automatically released at end of scope.
 
                                 // Return state for the next iteration
-                                (particle_bank, thread_rng, thread_tracker, thread_neighbors)
+                                (
+                                    particle_bank,
+                                    thread_rng,
+                                    thread_tracker,
+                                    thread_neighbors,
+                                    thread_photon_xs,
+                                )
                             },
                         )
-                        .map(|(bank, _, tracker, _)| (tracker.into_storage(), bank.ww_counts()))
+                        .map(|(bank, _, tracker, _, _)| (tracker.into_storage(), bank.ww_counts()))
                         .reduce(
                             || (TrackStorage::new(), WeightWindowCounts::default()),
                             |(mut a, mut wa), (b, wb)| {
