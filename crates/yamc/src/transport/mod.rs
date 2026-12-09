@@ -3012,6 +3012,13 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 18,
                                 incoming_energy,
                             );
+                            replica::apply_nubar(
+                                r,
+                                state,
+                                cell.material_idx,
+                                nuclide_name,
+                                incoming_energy,
+                            );
                         }
                         particle_bank.bank_secondary(fission_n);
                     }
@@ -3243,6 +3250,15 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         nuclide_name,
                         18,
                     );
+                    if let (Some(r), Some(state)) = (ctx.replica, particle.replica.as_mut()) {
+                        replica::apply_nubar(
+                            r,
+                            state,
+                            cell.material_idx,
+                            nuclide_name,
+                            particle.energy,
+                        );
+                    }
                     let (fission_mt, fission_neutrons) = sample_fission_event(
                         nuclide,
                         material.temperature(),

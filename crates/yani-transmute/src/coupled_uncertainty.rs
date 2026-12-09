@@ -584,7 +584,16 @@ impl CoupledReplicas {
                 "decay photon line energy and intensity, and continuum normalisation".to_string(),
             );
         }
-        if !self.cross_sections {
+        if self.cross_sections {
+            // Its transports rerun on perturbed cross sections, and the
+            // perturbed nuclides keep the nominal nubar. Independent mode's
+            // replica weights move it.
+            info.not_perturbed.push(
+                "fission multiplicity (MF=31), which each replica's own transports hold at \
+                 nominal"
+                    .to_string(),
+            );
+        } else {
             info.not_perturbed
                 .insert(0, "activation cross section (MF=33)".to_string());
         }
