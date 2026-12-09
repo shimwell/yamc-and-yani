@@ -19,7 +19,7 @@ use std::sync::Arc;
 use yamc_element::photon::{
     isotropic_direction, ElementMicroXS, PhotonInteraction, MASS_ELECTRON_EV,
 };
-use yamc_materials::material::{CollisionData, MacroPhotonXS, Material, UrrMacroXs};
+use yamc_materials::material::{CollisionData, MacroPhotonXS, Material, PhotonXsCache, UrrMacroXs};
 use yamc_nuclide::nuclide::{Nuclide, ReactionType};
 use yamc_nuclide::reaction::Reaction;
 use yamc_nuclide::reaction_product::AngleEnergyDistribution;
@@ -185,7 +185,9 @@ pub(crate) struct TransportCtx<'a> {
 /// photons).
 ///
 /// Photon path: pulls the photon macroscopic XS from the cell material
-/// and samples `-ln(ξ) / Σ_t`. Neutron path: defers to
+/// through `photon_xs` (reused when it already holds this material at this
+/// energy, and left holding every element's microscopic XS for the
+/// collision) and samples `-ln(ξ) / Σ_t`. Neutron path: defers to
 /// [`Material::sample_collision_data`], which fuses the energy-grid
 /// lookup, distance sample, interacting-nuclide pick, and URR random
 /// into a single function for cache-locality reasons.
@@ -200,13 +202,14 @@ pub(crate) struct TransportCtx<'a> {
 pub(crate) fn sample_distance_to_collision<'a>(
     particle: &yamc_particle::particle::Particle,
     cell_material: Option<&'a Arc<Material>>,
+    photon_xs: &mut PhotonXsCache,
     rng: &mut FastRng,
 ) -> CollisionSampling<'a> {
     if particle.particle_type == ParticleType::Photon {
         match cell_material {
             Some(material_arc) => {
                 let material = material_arc.as_ref();
-                let xs = material.calculate_photon_xs(particle.energy);
+                let xs = material.cached_photon_xs(particle.energy, photon_xs);
                 let dist_collision = if xs.total > 0.0 {
                     -rng.random().ln() / xs.total
                 } else {
@@ -634,6 +637,10 @@ pub(crate) fn transport_particle<T: Tracker>(
     // Each nuclide's URR-perturbed total from the current flight, which the
     // nuclide selection at its collision reads rather than recomputes.
     let mut urr_totals: Vec<f64> = Vec::new();
+    // A photon's cross sections at its current energy in its current
+    // material, which its collision and any return to the material at the
+    // same energy read rather than recompute.
+    let mut photon_xs = PhotonXsCache::default();
     // Turns since the last collision (see `MAX_TURNS`).
     let mut turns = 0u32;
     // The history's split copies as of this walk's last collision: copies
@@ -718,7 +725,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                 photon_macro_xs: None,
                 dist_collision: distance,
             },
-            None => sample_distance_to_collision(particle, cell_material, rng),
+            None => sample_distance_to_collision(particle, cell_material, &mut photon_xs, rng),
         };
 
         // Neutron-specific: debug collision logging and URR handling
@@ -1050,6 +1057,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                             particle,
                             material,
                             macro_xs,
+                            &photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
                             rng,
@@ -1230,6 +1238,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
     material: &Material,
     material_id: Option<u32>,
     photon_macro_xs: &yamc_materials::MacroPhotonXS,
+    photon_xs: &PhotonXsCache,
     particle_bank: &mut ParticleBank,
     photon_cutoff_energy: f64,
     rng: &mut FastRng,
@@ -1269,6 +1278,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
         particle,
         material,
         photon_macro_xs,
+        photon_xs,
         particle_bank,
         photon_cutoff_energy,
         rng,
@@ -1397,6 +1407,10 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
     // entirely when no eligible mesh tally exists, keeping analog
     // Woodcock bit-identical.
     let any_tl_mesh = ctx.woodcock_tl_mesh_eligible.iter().any(|&b| b);
+    // A photon's cross sections at its current energy in its current
+    // material: fictitious collisions at one energy, the hybrid step's local
+    // cross section and the real collision all read one evaluation.
+    let mut photon_xs = PhotonXsCache::default();
     // Resolve the initial cell once before the loop. Subsequent
     // iterations carry `cell_index` forward from the post-flight lookup,
     // avoiding a second `find_or_lose_cell` per loop body.
@@ -1474,7 +1488,9 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
         let surface_step = if hybrid && geometry.cell_max_density_factor(cell_index).is_none() {
             let sigma_local = if is_photon {
                 cell_material.map_or(0.0, |m| {
-                    m.as_ref().calculate_photon_xs(particle.energy).total
+                    m.as_ref()
+                        .cached_photon_xs(particle.energy, &mut photon_xs)
+                        .total
                 })
             } else {
                 cell_material.map_or(0.0, |m| m.as_ref().lookup_xs_by_mt(1, particle.energy))
@@ -1495,7 +1511,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 collision_data,
                 photon_macro_xs,
                 dist_collision,
-            } = sample_distance_to_collision(particle, cell_material, rng);
+            } = sample_distance_to_collision(particle, cell_material, &mut photon_xs, rng);
 
             // Mirror surface tracking's URR cache bookkeeping (neutrons):
             // the sampled band is stored on the particle for a consistent
@@ -1648,6 +1664,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                             material,
                             material_id,
                             &macro_xs,
+                            &photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
                             rng,
@@ -1874,8 +1891,8 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
 
         if is_photon {
             // Photon total XS at the landing point (None in vacuum).
-            let photon_macro_xs =
-                new_cell_material.map(|m| m.as_ref().calculate_photon_xs(particle.energy));
+            let photon_macro_xs = new_cell_material
+                .map(|m| m.as_ref().cached_photon_xs(particle.energy, &mut photon_xs));
 
             // Delta-tracking flux estimator (TrackLength tallies) at the
             // delta-collision point -- scored for vacuum and material
@@ -1926,6 +1943,7 @@ pub(crate) fn transport_particle_woodcock<T: Tracker>(
                 new_material,
                 new_material_id,
                 &photon_macro_xs,
+                &photon_xs,
                 particle_bank,
                 ctx.photon_cutoff_energy,
                 rng,
@@ -3559,7 +3577,7 @@ mod tests {
         let mut p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         p.particle_type = ParticleType::Photon;
         let mut rng = FastRng::new(1);
-        let out = sample_distance_to_collision(&p, None, &mut rng);
+        let out = sample_distance_to_collision(&p, None, &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         assert!(out.photon_macro_xs.is_none());
         assert!(out.collision_data.is_none());
@@ -3569,7 +3587,7 @@ mod tests {
     fn sample_distance_void_neutron_is_infinite() {
         let p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2.0e6);
         let mut rng = FastRng::new(1);
-        let out = sample_distance_to_collision(&p, None, &mut rng);
+        let out = sample_distance_to_collision(&p, None, &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         assert!(out.collision_data.is_none());
         assert!(out.photon_macro_xs.is_none());
@@ -3586,7 +3604,8 @@ mod tests {
         let mut p = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         p.particle_type = ParticleType::Photon;
         let mut rng = FastRng::new(42);
-        let out = sample_distance_to_collision(&p, Some(&mat), &mut rng);
+        let out =
+            sample_distance_to_collision(&p, Some(&mat), &mut PhotonXsCache::default(), &mut rng);
         assert_eq!(out.dist_collision, f64::INFINITY);
         let xs = out.photon_macro_xs.expect("photon path returns Some(xs)");
         assert_eq!(xs.total, 0.0);
