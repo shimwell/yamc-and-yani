@@ -288,20 +288,22 @@ fn activate_cells(
             None => {
                 let b = cell_box(&model.geometry, cell)?;
                 let g = &model.geometry;
-                let v = crate::stochastic_volume::calculate_stochastic_volumes(
-                    VOLUME_SAMPLES,
+                let v = crate::stochastic_volume::estimate_volume(
                     &b,
+                    crate::stochastic_volume::StopConditions {
+                        samples: Some(VOLUME_SAMPLES),
+                        ..Default::default()
+                    },
                     settings.seed.wrapping_add(cell as u64),
-                    1,
-                    |p| (g.find_cell_index(p) == Some(cell)).then_some(0),
+                    |p| g.find_cell_index(p) == Some(cell),
                 );
-                if v[0].num_hits == 0 {
+                if v.num_hits == 0 {
                     return Err(format!(
                         "cell {} is too thin to estimate its volume; give it a volume",
                         describe(g, cell)
                     ));
                 }
-                v[0].volume
+                v.volume
             }
         };
         let mut m = (**material).clone();

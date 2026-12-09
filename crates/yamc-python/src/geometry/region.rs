@@ -123,23 +123,34 @@ impl PyRegion {
     /// otherwise estimated by stochastic sampling.
     ///
     /// Args:
-    ///     samples: Number of random points to sample (default 100,000)
+    ///     samples: Samples to take.
+    ///     max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+    ///         tuple. A run stopped by time is not reproducible.
+    ///     relative_error: Relative standard deviation to reach, such as
+    ///         0.01. Alone, a volume no sample lands in stops after 100,000
+    ///         samples with ``stop_reason="no_hits"``.
     ///     bounding_box: Optional BoundingBox to sample within. Defaults to the region's bounding box.
     ///     seed: Optional RNG seed for reproducibility (default 1)
     ///
+    /// The first condition met stops the run; with none given, it takes
+    /// 100,000 samples.
+    ///
     /// Returns:
-    ///     VolumeResult with volume, std_dev, and num_hits
-    #[pyo3(signature = (samples=100_000, bounding_box=None, seed=None))]
+    ///     VolumeResult with volume, std_dev, num_hits, samples and stop_reason
+    #[pyo3(signature = (samples=None, max_runtime=None, relative_error=None, bounding_box=None, seed=None))]
     pub fn calculate_volume(
         &self,
-        samples: u64,
+        samples: Option<u64>,
+        #[gen_stub(override_type(type_repr = "float | tuple[float, str] | None"))]
+        max_runtime: Option<&Bound<'_, PyAny>>,
+        relative_error: Option<f64>,
         bounding_box: Option<&PyBoundingBox>,
         seed: Option<u64>,
     ) -> pyo3::PyResult<crate::geometry::PyVolumeResult> {
         let region = &self.region;
         crate::geometry::compute_single_volume(
             region.exact_volume(),
-            samples,
+            crate::geometry::stop_conditions(samples, max_runtime, relative_error)?,
             bounding_box,
             seed,
             region.bounding_box(),

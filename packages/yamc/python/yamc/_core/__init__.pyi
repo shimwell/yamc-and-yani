@@ -453,7 +453,7 @@ class Cell:
         Returns:
             True if the point is inside the cell, False otherwise
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
+    def calculate_volume(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
         The volume of this cell: exact where its region has a provable closed
         form and it hosts no bodies, otherwise estimated by stochastic sampling.
@@ -464,12 +464,20 @@ class Cell:
         the space the cell's own material occupies.
         
         Args:
-            samples: Number of random points to sample (default 100,000)
+            samples: Samples to take.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            relative_error: Relative standard deviation to reach, such as
+                0.01. Alone, a volume no sample lands in stops after 100,000
+                samples with ``stop_reason="no_hits"``.
             bounding_box: Optional BoundingBox to sample within. Defaults to the cell's region bounding box.
             seed: Optional RNG seed for reproducibility (default 1)
         
+        The first condition met stops the run; with none given, it takes
+        100,000 samples.
+        
         Returns:
-            VolumeResult with volume, std_dev, and num_hits
+            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
@@ -1644,7 +1652,7 @@ class Geometry:
         Returns:
             BoundingBox object with lower_left and upper_right coordinates
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
+    def calculate_volume(self, samples_per_cell: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
         r"""
         Volumes of all cells: exact where a cell's region has a provable
         closed form, otherwise estimated by stochastic sampling.
@@ -1655,10 +1663,28 @@ class Geometry:
         total of those cells. When every cell's volume is exact, nothing is
         sampled.
         
+        Each sampled cell is sampled either in the whole box, where one point
+        serves every cell, or in its own bounding box, where a small cell is
+        hit far more often; the split is chosen from the box volumes. Each
+        cell stops on the first condition met. With none given, each cell
+        takes 100,000 samples.
+        
+        Cells are assumed not to overlap: a point in two cells counts for the
+        one found first. :meth:`check_overlaps` looks for overlaps.
+        
         Args:
-            samples: Number of random points to sample (default 100,000)
-            bounding_box: Optional BoundingBox to sample within. Defaults to the geometry's bounding box.
-            seed: Optional RNG seed for reproducibility (default 1)
+            samples_per_cell: Samples each cell takes.
+            max_runtime: Wall-time limit for the whole call: seconds, or a
+                ``(value, unit)`` tuple. A run stopped by time is not
+                reproducible.
+            relative_error: Relative standard deviation every cell is to
+                reach, such as 0.01. Alone, a cell that no sample lands in
+                stops after 100,000 samples with ``stop_reason="no_hits"``.
+            bounding_box: Optional BoundingBox to sample within. Defaults to
+                the geometry's bounding box.
+            seed: Optional RNG seed (default 1). The result does not depend
+                on the thread count, and a cell sampled in its own box keeps
+                its volume when other cells change.
         
         Returns:
             Dictionary mapping cell id -> VolumeResult
@@ -3360,21 +3386,11 @@ class MeshGeometry:
                 volume, including where volumes touch, so tagging them vacuum
                 would kill particles inside the model.
         """
-    def calculate_volume(self, samples: builtins.int = 0, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> builtins.dict[builtins.int, VolumeResult]:
+    def calculate_volume(self) -> builtins.dict[builtins.int, VolumeResult]:
         r"""
-        Compute the volume of every mesh volume.
-        
-        Mesh geometries already know their volumes analytically (via the
-        divergence theorem applied to their bounding triangles when the
-        mesh is loaded), so this method is exact: ``std_dev`` is always 0
-        and no stochastic sampling is performed. The signature matches
-        :meth:`Geometry.calculate_volume` so the same call works on both
-        CSG and mesh geometries.
-        
-        Args:
-            samples: Ignored (kept for signature compatibility).
-            bounding_box: Ignored (kept for signature compatibility).
-            seed: Ignored (kept for signature compatibility).
+        The volume of every mesh volume, exact: the divergence theorem over
+        its bounding triangles, worked out when the mesh is loaded. Nothing
+        is sampled, so ``std_dev`` is 0.
         
         Returns:
             dict[int, VolumeResult]: Mapping volume_id -> VolumeResult.
@@ -5599,7 +5615,7 @@ class Region:
         Returns:
             BoundingBox object containing the region
         """
-    def calculate_volume(self, samples: builtins.int = 100000, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
+    def calculate_volume(self, samples: typing.Optional[builtins.int] = None, max_runtime: float | tuple[float, str] | None = None, relative_error: typing.Optional[builtins.float] = None, bounding_box: typing.Optional[BoundingBox] = None, seed: typing.Optional[builtins.int] = None) -> VolumeResult:
         r"""
         The volume of this region: exact where it has a provable closed form
         (a sphere, torus, cylinder or cone closed by planes across its axis, a
@@ -5607,12 +5623,20 @@ class Region:
         otherwise estimated by stochastic sampling.
         
         Args:
-            samples: Number of random points to sample (default 100,000)
+            samples: Samples to take.
+            max_runtime: Wall-time limit: seconds, or a ``(value, unit)``
+                tuple. A run stopped by time is not reproducible.
+            relative_error: Relative standard deviation to reach, such as
+                0.01. Alone, a volume no sample lands in stops after 100,000
+                samples with ``stop_reason="no_hits"``.
             bounding_box: Optional BoundingBox to sample within. Defaults to the region's bounding box.
             seed: Optional RNG seed for reproducibility (default 1)
         
+        The first condition met stops the run; with none given, it takes
+        100,000 samples.
+        
         Returns:
-            VolumeResult with volume, std_dev, and num_hits
+            VolumeResult with volume, std_dev, num_hits, samples and stop_reason
         """
     def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> builtins.list[builtins.list[builtins.int]]:
         r"""
@@ -9421,10 +9445,20 @@ class UnstructuredMesh:
 @typing.final
 class VolumeResult:
     r"""
-    Result of a volume calculation: the `volume`, its `std_dev`, the number of
-    `num_hits` sampled inside the cell, and `stop_reason`: ``"analytical"``
-    for an exact volume (``std_dev`` 0, no samples), ``"samples"`` for one
-    estimated from the sample count asked for.
+    Result of a volume calculation.
+    
+    Attributes:
+        volume: The volume (cm³).
+        std_dev: Its standard deviation. For ``stop_reason="no_hits"``, the
+            95% upper bound on the volume instead: ``3 / samples`` of the box
+            sampled.
+        num_hits: Samples that landed inside.
+        samples: Points drawn in the box this volume was sampled in.
+        stop_reason: ``"analytical"`` for an exact volume (``std_dev`` 0,
+            nothing sampled), ``"samples"`` (the sample count was taken),
+            ``"relative_error"`` (the target was reached), ``"max_runtime"``
+            (time ran out) or ``"no_hits"`` (no sample landed inside: the
+            volume is 0, below ``std_dev``).
     """
     @property
     def volume(self) -> builtins.float: ...
@@ -9432,6 +9466,8 @@ class VolumeResult:
     def std_dev(self) -> builtins.float: ...
     @property
     def num_hits(self) -> builtins.int: ...
+    @property
+    def samples(self) -> builtins.int: ...
     @property
     def stop_reason(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
