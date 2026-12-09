@@ -202,7 +202,15 @@ generation's CPU time by 40% to 47% behind the steel and water layers and by
 three 30-second runs of each set of windows), and the time to a relative
 error of 1% by 19% to 40%. Behind the coupled offset duct, where runs
 are dominated by a few histories, it cost 15% less on average for the same
-figure of merit within the runs' spread.
+figure of merit within the runs' spread. The probe measures those means
+itself only until they are good to a fifth (95% of the scored bins at a
+relative error of 0.2), within a quarter of its importance pass: behind the
+steel and water layers that took 2.7 s rather than 9.7 s, and over four
+generations of each it cut the generation's CPU time by a quarter (1,028 s to
+782 s on average) and the time to a relative error of 1% by 17%, for the
+same figure of merit (0.97 times it over six 30-second runs of each set of
+windows). The labyrinth's flux map never gets there and is measured for the
+whole quarter.
 A probe whose flux passes a budget cut short, a ``total_particles`` of a few
 thousand say, leaves too little for the importance pass to start from (in
 4,000-history generations of a rod it resolved an importance in 2% to 30% of
@@ -464,10 +472,11 @@ credited to the bins on the scoring track's ledger:
   weighted by the inverse of its bin's mean. On the mesh the generation
   picks, the probe's importance pass has already measured those means
   ([The window mesh](#the-window-mesh)), so the pass credits from its start
-  (``generation["importance"]["tally_means_from_probe"]``); otherwise a
-  first quarter of the pass's budget measures them under the same windows
-  (not for a single tally of one bin, whose one weight the windows' scaling
-  removes, so the whole budget credits its scores). Every bin of every tally
+  (``generation["importance"]["tally_means_from_probe"]``); otherwise up to
+  a first quarter of the pass's budget measures them under the same windows,
+  stopping once 95% of the scored bins have a relative error of 0.2, as
+  weights need no better (not for a single tally of one bin, whose one weight
+  the windows' scaling removes, so the whole budget credits its scores). Every bin of every tally
   then counts for the same relative error: the objective FW-CADIS sets for a
   set of tallies, here with their own cells or mesh, energy bins and dose
   responses, and no deterministic solver. A detector cell's tally gives

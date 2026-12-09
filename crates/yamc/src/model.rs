@@ -1598,12 +1598,16 @@ impl Model {
                     means
                 }
                 None => {
-                    // A quarter of the budget measures each tally bin's mean
-                    // under the same windows; the rest credits the scores by
-                    // its inverse.
+                    // Up to a quarter of the budget measures each tally bin's
+                    // mean under the same windows; the rest credits the scores
+                    // by its inverse. The means only weigh the scores, so the
+                    // measuring stops once they are good to a fifth.
                     let mut first = self.scaled_density_copy(1.0)?;
                     first.tallies = fresh;
-                    first.convergence_targets = Vec::new();
+                    first.convergence_targets = vec![yamc_tallies::ConvergenceTarget::new(
+                        yamc_tallies::ConvergenceMetric::BinRelativeError,
+                        IMPORTANCE_TALLY_MEAN_RELATIVE_ERROR,
+                    )];
                     first.variance_reduction = pass.variance_reduction.clone();
                     first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
                     Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
@@ -7764,6 +7768,16 @@ struct BinCredit {
 /// each bin of the model's tallies, whose inverse weighs the bin's scores in
 /// the rest (see `Model::importance_windows`).
 const IMPORTANCE_TALLY_MEAN_SHARE: f64 = 0.25;
+
+/// The relative error at which measuring the tally bins' means stops, within
+/// [`IMPORTANCE_TALLY_MEAN_SHARE`] of the budget (95% of the scored bins, as
+/// [`yamc_tallies::ConvergenceMetric::BinRelativeError`] counts them). Behind
+/// the steel and water layers of the benchmark suite, stopping there cut an
+/// adapted mesh's probe's measuring from 9.7 s to 2.7 s and the generation's
+/// CPU time by a quarter, for the same figure of merit; a tally whose bins
+/// never get there (a 3,204-bin flux map of a labyrinth) is measured for the
+/// whole share as before.
+const IMPORTANCE_TALLY_MEAN_RELATIVE_ERROR: f64 = 0.2;
 
 /// The furthest an importance window may move from its reference window,
 /// either way. At full tokamak depth a pass of 2e5 histories credited some
