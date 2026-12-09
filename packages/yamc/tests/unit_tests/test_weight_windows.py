@@ -779,7 +779,8 @@ def test_chosen_mesh_refines_under_the_probe_windows():
     """With tallies to credit and a probe whose flux passes converged, the
     chosen mesh runs no flux passes of its own: the probe's windows stand in
     for them and the importance pass refines under them. The report's flux
-    passes are the probe's."""
+    passes are the probe's, and the tally means the pass weighed its scores
+    by (five bins here) are the probe's too."""
     model = _al_rod(10.0, [1, 1, 5])
     windows = model.generate_weight_windows(relative_error=0.3, total_particles=400_000, seed=1)
     g = windows.generation
@@ -791,6 +792,7 @@ def test_chosen_mesh_refines_under_the_probe_windows():
     assert importance["tallies"] == ["flux"]
     assert 0 < importance["n_histories"] <= 400_000
     assert importance["known_share"] > 0.5
+    assert importance["tally_means_from_probe"] is True
     # The importance is estimated by direction too: the report counts the
     # bins that got a lobe (a rod along z, its flux tally spread along it).
     lobes = importance["lobes"]
@@ -838,7 +840,7 @@ def test_chosen_mesh_keeps_its_flux_passes_after_a_cut_short_probe():
     """A particle budget too small for the probe's flux passes to converge
     leaves its windows too thin to stand in for the chosen mesh's: the chosen
     mesh runs its own flux passes, and the importance pass shares the budget
-    among its stages."""
+    among its stages, measuring the tally means itself."""
     model, _ = _degvr_rod_model()
     windows = model.generate_weight_windows(total_particles=3000, seed=1)
     g = windows.generation
@@ -849,6 +851,7 @@ def test_chosen_mesh_keeps_its_flux_passes_after_a_cut_short_probe():
     assert g["importance"]["tallies"] == ["flux"]
     assert 0 < g["importance"]["n_histories"] <= 3000
     assert g["importance"]["known_share"] > 0.5
+    assert g["importance"]["tally_means_from_probe"] is False
 
 
 @requires_data

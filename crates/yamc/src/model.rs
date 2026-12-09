@@ -1573,6 +1573,8 @@ impl Model {
             s
         };
         let mut credited = Vec::new();
+        // Whether the plan's tally means weighed the scores.
+        let mut means_from_plan = false;
         // The model's tallies as every sub-pass that ran them estimated them.
         let mut estimates: Vec<crate::ww_diagnose::TallyEstimate> = Vec::new();
         // The indices of the credited tallies, as `credited` names them.
@@ -1593,21 +1595,49 @@ impl Model {
             pass.tallies = self.fresh_tallies().ok_or("tallies could not be copied")?;
             pass.convergence_targets = Vec::new();
         } else if let Some(fresh) = self.fresh_tallies() {
-            // A quarter of the budget measures each tally bin's mean under
-            // the same windows; the rest credits the scores by its inverse.
-            let mut first = self.scaled_density_copy(1.0)?;
-            first.tallies = fresh;
-            first.convergence_targets = Vec::new();
-            first.variance_reduction = pass.variance_reduction.clone();
-            first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
-            Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
-            credit = first
+            // Means an earlier pass measured, when they cover every tally.
+            let planned: Option<Vec<Vec<f64>>> = plan.tally_means.and_then(|ests| {
+                self.tallies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let label = Self::tally_label(i, t);
+                        ests.iter()
+                            .find(|e| e.tally == label && e.mean.len() == t.num_bins())
+                            .map(|e| e.mean.clone())
+                    })
+                    .collect()
+            });
+            means_from_plan = planned.is_some();
+            let means: Vec<Vec<f64>> = match planned {
+                Some(means) => {
+                    Self::pool_estimates(
+                        &mut estimates,
+                        plan.tally_means.unwrap_or_default().to_vec(),
+                    );
+                    means
+                }
+                None => {
+                    // A quarter of the budget measures each tally bin's mean
+                    // under the same windows; the rest credits the scores by
+                    // its inverse.
+                    let mut first = self.scaled_density_copy(1.0)?;
+                    first.tallies = fresh;
+                    first.convergence_targets = Vec::new();
+                    first.variance_reduction = pass.variance_reduction.clone();
+                    first.simulate_transport(&budget(IMPORTANCE_TALLY_MEAN_SHARE))?;
+                    Self::pool_estimates(&mut estimates, Self::tally_estimates(&first.tallies));
+                    first.tallies.iter().map(|t| t.get_mean()).collect()
+                }
+            };
+            credit = self
                 .tallies
                 .iter()
-                .map(|t| {
-                    let mean = summed_over_emitters(t, t.get_mean());
-                    // A bin the first pass left unscored counts as the
-                    // tally's least-scored one.
+                .zip(means)
+                .map(|(t, mean)| {
+                    let mean = summed_over_emitters(t, mean);
+                    // A bin the pass that measured the means left unscored
+                    // counts as the tally's least-scored one.
                     let floor = mean
                         .iter()
                         .copied()
@@ -1837,6 +1867,7 @@ impl Model {
                 unresolved_raised: vec![0; particles.len()],
                 credit: Vec::new(),
                 estimates,
+                means_from_plan,
             }),
             Some(p) => Ok(ImportanceWindows {
                 windows: p.windows,
@@ -1850,6 +1881,7 @@ impl Model {
                 unresolved_raised: p.unresolved_raised,
                 credit: p.credit,
                 estimates,
+                means_from_plan,
             }),
         }
     }
@@ -2702,6 +2734,10 @@ impl Model {
             ImportancePlan {
                 guide: Some(probe_windows.as_slice()),
                 guide_only: true,
+                // The probe's importance pass ran the model's tallies under
+                // windows of its own: their means are what a first sub-pass
+                // here would measure again, so the pass credits from the start.
+                tally_means: Some(probe_report.tally_estimates.as_slice()),
                 target: Some(WINDOW_MESH_IMPORTANCE_TARGET),
                 floor_secs: Some(WINDOW_MESH_IMPORTANCE_FLOOR * probe_seconds),
                 cap_secs: Some(WINDOW_MESH_IMPORTANCE_CAP * probe_seconds),
@@ -3002,6 +3038,7 @@ impl Model {
                 unresolved_raised,
                 credit,
                 estimates,
+                means_from_plan,
             } = self.importance_windows(
                 generator, settings, &targets, &single, &grouped, &births, cap, plan,
             )?;
@@ -3028,6 +3065,7 @@ impl Model {
                 importance_peaks_lowered: peaks_lowered,
                 importance_troughs_raised: troughs_raised,
                 importance_unresolved_raised: unresolved_raised,
+                importance_tally_means_from_probe: means_from_plan,
                 fine_energy_bins: fine.into_iter().map(|f| f.energy_bins).collect(),
                 window_relative_error: windows
                     .iter()
@@ -3214,6 +3252,7 @@ impl Model {
         let mut importance_peaks_lowered = Vec::new();
         let mut importance_troughs_raised = Vec::new();
         let mut importance_unresolved_raised = Vec::new();
+        let mut importance_tally_means_from_probe = false;
         let mut importance_credit = Vec::new();
         if generator.importance {
             // As long as the two passes took, for each group the importance
@@ -3235,6 +3274,7 @@ impl Model {
                 unresolved_raised,
                 credit,
                 estimates,
+                means_from_plan,
             } = self.importance_windows(
                 generator,
                 settings,
@@ -3255,6 +3295,7 @@ impl Model {
             importance_peaks_lowered = peaks_lowered;
             importance_troughs_raised = troughs_raised;
             importance_unresolved_raised = unresolved_raised;
+            importance_tally_means_from_probe = means_from_plan;
             if !fell_back {
                 window_relative_error = imp_windows
                     .iter()
@@ -3280,6 +3321,7 @@ impl Model {
             importance_peaks_lowered,
             importance_troughs_raised,
             importance_unresolved_raised,
+            importance_tally_means_from_probe,
             fine_energy_bins: if flux_groups_chosen {
                 fine.into_iter().map(|f| f.energy_bins).collect()
             } else if generator.auto_energy_groups {
@@ -3529,6 +3571,7 @@ impl Model {
             importance_peaks_lowered: Vec::new(),
             importance_troughs_raised: Vec::new(),
             importance_unresolved_raised: Vec::new(),
+            importance_tally_means_from_probe: false,
             window_relative_error: vec![window_relative_error],
             source_scale: vec![scale],
             mesh: None,
@@ -3728,6 +3771,7 @@ impl Model {
             importance_peaks_lowered: Vec::new(),
             importance_troughs_raised: Vec::new(),
             importance_unresolved_raised: Vec::new(),
+            importance_tally_means_from_probe: false,
             window_relative_error: vec![neutron_error, photon_error],
             source_scale: vec![scale, scale],
             local: Some(local),
@@ -7289,6 +7333,11 @@ pub struct DeGVRReport {
     /// Empty without an importance pass.
     #[serde(default)]
     pub importance_unresolved_raised: Vec<usize>,
+    /// Whether the importance pass weighed its tally scores by the means an
+    /// adapted mesh's probe measured, in place of a first sub-pass measuring
+    /// them (see [`Model::generate_weight_windows_on_adapted_mesh`]).
+    #[serde(default)]
+    pub importance_tally_means_from_probe: bool,
     /// How the window mesh was chosen, when the generation chose it (see
     /// [`Model::generate_weight_windows_on_adapted_mesh`]); `None` for a mesh
     /// the generator was given.
@@ -7648,6 +7697,9 @@ struct ImportanceWindows {
     /// The model's tallies as the pass estimated them, pooled over its
     /// sub-passes; empty when it ran none of them.
     estimates: Vec<crate::ww_diagnose::TallyEstimate>,
+    /// Whether the plan's tally means (the probe's) weighed the scores, in
+    /// place of a first sub-pass measuring them.
+    means_from_plan: bool,
 }
 
 /// The windows `Model::windows_from_importance` builds from an importance
@@ -7685,6 +7737,10 @@ struct ImportancePlan<'a> {
     /// With `guide_only`: the pass's time limit (seconds), within the
     /// generation's.
     cap_secs: Option<f64>,
+    /// The model's tallies as an earlier pass estimated them (an adapted
+    /// mesh's probe's importance pass): when they cover every tally, their
+    /// means weigh the scores, and no first sub-pass measures them.
+    tally_means: Option<&'a [crate::ww_diagnose::TallyEstimate]>,
 }
 
 /// The importance pass's time limit when a guide stands in for the flux
