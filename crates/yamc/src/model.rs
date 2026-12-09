@@ -5,6 +5,7 @@ use crate::mpi_context::MpiContext;
 use crate::track::{HistorySelection, NoOpTracker, RealTracker, TrackStorage, Tracker};
 use crate::util::fast_rng::FastRng;
 use crate::variance_reduction::{SurvivalBiasing, VarianceReduction};
+use crossbeam_utils::CachePadded;
 use rand::RngExt;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -41,6 +42,11 @@ use crate::transport::{
 // block; gate the import to match so the default build stays warning-free.
 #[cfg(feature = "debug_runtime")]
 use crate::transport::debug::{get_debug_counters, get_elastic_scatter_count};
+
+/// One rayon thread's Welford accumulators, on its own cache line so the
+/// lock and counts each thread writes at every history share no line with
+/// another thread's.
+type WelfordSlot = CachePadded<parking_lot::Mutex<yamc_tallies::welford::WelfordWorkerState>>;
 
 /// Per-batch and per-event diagnostic counters for photon transport debugging.
 /// Implementation lives in `yamc-physics` so the photon-secondary samplers
@@ -4784,11 +4790,6 @@ impl Model {
             _ => None,
         };
 
-        // Global particle ID counter for tracking (atomic for thread safety)
-        // Arc so the heartbeat thread can read this live progress counter
-        // (workers fetch_add it per particle; the heartbeat only loads it).
-        let global_particle_id = Arc::new(AtomicU64::new(0));
-
         // Collect tracks from all batches
         let all_tracks: Mutex<Vec<TrackStorage>> = Mutex::new(Vec::new());
         // What the weight windows did, summed over this rank's batches.
@@ -4838,6 +4839,16 @@ impl Model {
             .as_ref()
             .map(|p| p.current_num_threads())
             .unwrap_or_else(rayon::current_num_threads);
+        // Histories begun, one counter per rayon thread for the heartbeat to
+        // sum. Each on its own cache line, as the Welford slots below are: one
+        // counter shared by every thread was written at every history, and on
+        // a processor of two core complexes that line crossed between them each
+        // time, which cost several percent of short (photon) histories.
+        let histories_begun: Arc<Vec<CachePadded<AtomicU64>>> = Arc::new(
+            (0..n_rayon_threads)
+                .map(|_| CachePadded::new(AtomicU64::new(0)))
+                .collect(),
+        );
         // Replica sums cost `(2R + 2)` doubles per bin per worker, and with
         // `K` modes `2K + 2R + 2` more. Refuse a run that would not fit rather
         // than let it fail allocating mid-setup.
@@ -4892,67 +4903,63 @@ impl Model {
         let traces_origins = settings.weight_window_maps
             && self.importance_estimation.is_none()
             && !self.weight_windows().is_empty();
-        let welford_workers: Vec<parking_lot::Mutex<yamc_tallies::welford::WelfordWorkerState>> =
-            (0..n_rayon_threads)
-                .map(|_| {
-                    let state =
-                        yamc_tallies::welford::WelfordWorkerState::new(&welford_tally_num_bins)
-                            .with_covariance(&welford_covariance);
-                    let state = match &replica_tallies {
-                        Some(data) => state.with_replicas(
-                            &vec![true; welford_tally_num_bins.len()],
-                            data.replicas,
-                            data.seed,
-                            replica_ctx.as_ref().and_then(|r| r.modes.clone()),
-                        ),
-                        None => state,
-                    };
-                    // A shutdown dose run takes the statistics of each
-                    // history's time-corrected dose, by class, rather than
-                    // of its raw tallies.
-                    let state = match &dose {
-                        Some(d) => state.with_class_folds(
-                            &d.folds.iter().cloned().map(Some).collect::<Vec<_>>(),
-                        )?,
-                        None => state,
-                    };
-                    // A run stopping on convergence at the strict level keeps
-                    // each bin's largest scores for its tail slope.
-                    let state = if until_converged && settings.convergence.needs_tail() {
-                        state.with_bin_tails()
-                    } else {
-                        state
-                    };
-                    let state = match &self.importance_estimation {
-                        Some(request) => {
-                            let importance = yamc_tallies::importance::ImportanceState::new(
-                                request.bins.n_bins(),
-                                request.credit.clone(),
-                            );
-                            let importance = if request.by_direction {
-                                importance.with_directions()
-                            } else {
-                                importance
-                            };
-                            // A shutdown dose pass credits its copies' scores
-                            // by what they add to the time-corrected rows.
-                            let importance =
-                                match dose.as_ref().and_then(|d| d.class_credit.clone()) {
-                                    Some(c) => importance.with_class_credit(c),
-                                    None => importance,
-                                };
-                            state.with_importance(importance)
-                        }
-                        None => state,
-                    };
-                    let state = if traces_origins {
-                        state.with_origins()
-                    } else {
-                        state
-                    };
-                    Ok(parking_lot::Mutex::new(state))
-                })
-                .collect::<Result<_, String>>()?;
+        let welford_workers: Vec<WelfordSlot> = (0..n_rayon_threads)
+            .map(|_| {
+                let state = yamc_tallies::welford::WelfordWorkerState::new(&welford_tally_num_bins)
+                    .with_covariance(&welford_covariance);
+                let state = match &replica_tallies {
+                    Some(data) => state.with_replicas(
+                        &vec![true; welford_tally_num_bins.len()],
+                        data.replicas,
+                        data.seed,
+                        replica_ctx.as_ref().and_then(|r| r.modes.clone()),
+                    ),
+                    None => state,
+                };
+                // A shutdown dose run takes the statistics of each
+                // history's time-corrected dose, by class, rather than
+                // of its raw tallies.
+                let state = match &dose {
+                    Some(d) => state
+                        .with_class_folds(&d.folds.iter().cloned().map(Some).collect::<Vec<_>>())?,
+                    None => state,
+                };
+                // A run stopping on convergence at the strict level keeps
+                // each bin's largest scores for its tail slope.
+                let state = if until_converged && settings.convergence.needs_tail() {
+                    state.with_bin_tails()
+                } else {
+                    state
+                };
+                let state = match &self.importance_estimation {
+                    Some(request) => {
+                        let importance = yamc_tallies::importance::ImportanceState::new(
+                            request.bins.n_bins(),
+                            request.credit.clone(),
+                        );
+                        let importance = if request.by_direction {
+                            importance.with_directions()
+                        } else {
+                            importance
+                        };
+                        // A shutdown dose pass credits its copies' scores
+                        // by what they add to the time-corrected rows.
+                        let importance = match dose.as_ref().and_then(|d| d.class_credit.clone()) {
+                            Some(c) => importance.with_class_credit(c),
+                            None => importance,
+                        };
+                        state.with_importance(importance)
+                    }
+                    None => state,
+                };
+                let state = if traces_origins {
+                    state.with_origins()
+                } else {
+                    state
+                };
+                Ok(CachePadded::new(parking_lot::Mutex::new(state)))
+            })
+            .collect::<Result<_, String>>()?;
 
         // The transmutation tally's per-history statistics, when on, keep a
         // scratch vector per rayon worker the same way; size it for this pool.
@@ -5072,7 +5079,7 @@ impl Model {
                     if panel_active {
                         const HEARTBEAT_SECS: u64 = 60;
                         let panel = Arc::clone(&live_panel);
-                        let counter = Arc::clone(&global_particle_id);
+                        let counter = Arc::clone(&histories_begun);
                         let stop = Arc::clone(&heartbeat_stop);
                         // 0 = uncapped (no total to scale against or cap to).
                         let total = settings.total_particles.unwrap_or(0) as u64;
@@ -5100,7 +5107,9 @@ impl Model {
                                 // uncapped run (total == 0) has nothing to cap
                                 // against, so report the raw scaled count.
                                 let scaled = counter
-                                    .load(std::sync::atomic::Ordering::Relaxed)
+                                    .iter()
+                                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                                    .sum::<u64>()
                                     .saturating_mul(ranks);
                                 let done = if total == 0 {
                                     scaled
@@ -5486,8 +5495,11 @@ impl Model {
                                     dep_tallies.begin_history(global_particle_index);
                                 }
 
+                                // This rayon thread's slot, in the Welford
+                                // pool and the heartbeat's counters.
+                                let thread_idx = rayon::current_thread_index().unwrap_or(0);
                                 // Count the history (progress heartbeat).
-                                global_particle_id
+                                histories_begun[thread_idx]
                                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
                                 // Start with the source particle: a shutdown
@@ -5524,7 +5536,6 @@ impl Model {
                                 // Lock this thread's welford worker slot for the
                                 // duration of this source history. No contention --
                                 // each rayon thread always touches the same slot.
-                                let thread_idx = rayon::current_thread_index().unwrap_or(0);
                                 let mut welford_worker = welford_workers_ref[thread_idx].lock();
 
                                 // Process all particles in the bank (primary + secondaries)
@@ -6314,7 +6325,7 @@ impl Model {
         if any_welford {
             let combined: Option<yamc_tallies::welford::WelfordWorkerState> = welford_workers
                 .into_iter()
-                .map(|m| m.into_inner())
+                .map(|m| CachePadded::into_inner(m).into_inner())
                 .reduce(|a, b| a.combine(b));
             if let Some(mut combined) = combined {
                 self.last_importance = combined.importance.take().map(|state| state.tally);
