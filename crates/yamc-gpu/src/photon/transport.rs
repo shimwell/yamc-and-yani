@@ -1533,9 +1533,12 @@ fn multi_cell_photon_transport_kernel(
                         // primary vacancy always, plus the secondary (Auger)
                         // vacancy for a non-radiative transition -- so deep
                         // high-Z cascades and Auger-branch fluorescence are
-                        // followed in full. Radiative -> push fluorescent X-ray;
+                        // followed down to the photon cutoff: a vacancy bound
+                        // below it is dropped with its subtree, and a
+                        // transition below it samples no direction.
+                        // Radiative -> push fluorescent X-ray;
                         // a shell with no transitions emits a photon at its
-                        // binding energy (CPU:1125-1131). Non-radiative -> the
+                        // binding energy. Non-radiative -> the
                         // Auger electron's KE and direction land in
                         // `auger_ke` / `auger_d*` and are TTB'd by the block at
                         // the bottom of the same hop, so every Auger of the
@@ -1569,84 +1572,89 @@ fn multi_cell_photon_transport_kernel(
                             if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
                                 let ns_idx = elem_slab * ar_shell_stride + i_hole;
                                 let n_trans_s = ar_n_trans[ns_idx as usize];
-                                // One isotropic direction per hole (matches CPU's
-                                // single `isotropic_direction` call per loop pass).
-                                let d_mu_iso = crate::common::pcg32::pcg_next(state);
-                                let r_mu_iso = d_mu_iso.rand;
-                                state = d_mu_iso.state;
-                                let xi_mu_iso =
-                                    (r_mu_iso as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                                let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
-                                let d_ph_iso = crate::common::pcg32::pcg_next(state);
-                                let r_ph_iso = d_ph_iso.rand;
-                                state = d_ph_iso.state;
-                                let xi_ph_iso =
-                                    (r_ph_iso as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                                let phi_iso = xi_ph_iso * std::f64::consts::TAU;
-                                let sin_th_iso = (1.0_f64 - mu_iso * mu_iso).max(0.0_f64).sqrt();
-                                let iso_dx = sin_th_iso * cos_f64(phi_iso);
-                                let iso_dy = sin_th_iso * sin_f64(phi_iso);
-                                let iso_dz = mu_iso;
-                                if n_trans_s > 0u32 {
-                                    let t_off = ns_idx * ar_trans_stride;
-                                    let rt = sample_relax_transition(
-                                        state,
-                                        t_off,
-                                        n_trans_s,
-                                        ar_trans_cum_prob,
-                                        ar_trans_primary,
-                                        ar_trans_secondary,
-                                        ar_trans_energy,
-                                    );
-                                    state = rt.state;
-                                    let primary = rt.primary;
-                                    let secondary = rt.secondary;
-                                    let e_trans = rt.energy;
-                                    // Push primary vacancy (the electron that
-                                    // filled the hole leaves a new vacancy).
-                                    if primary != 4_294_967_295u32
-                                        && primary < ar_ns
-                                        && n_holes < 8u32
-                                    {
-                                        ar_holes[n_holes as usize] = primary;
-                                        n_holes += 1u32;
-                                    }
-                                    if secondary == 4_294_967_295u32 {
-                                        // Radiative: emit fluorescent X-ray.
-                                        if e_trans > photon_cutoff
-                                            && stack_size < PHOTON_CASCADE_STACK_CAP
+                                let be_hole = ar_binding_energy[ns_idx as usize];
+                                // Follow only what transport can see, as the CPU cascade
+                                // does: a vacancy bound below the photon cutoff is dropped
+                                // with all it would cascade into, and a transition below
+                                // the cutoff opens its vacancies but samples no direction
+                                // and emits nothing. `emit` is 1 when this hop emits
+                                // `emit_e`, an Auger electron when `emit_auger` is 1.
+                                let mut emit = 0u32;
+                                let mut emit_auger = 0u32;
+                                let mut emit_e = energy * 0.0_f64;
+                                if be_hole >= photon_cutoff {
+                                    if n_trans_s > 0u32 {
+                                        let t_off = ns_idx * ar_trans_stride;
+                                        let rt = sample_relax_transition(
+                                            state,
+                                            t_off,
+                                            n_trans_s,
+                                            ar_trans_cum_prob,
+                                            ar_trans_primary,
+                                            ar_trans_secondary,
+                                            ar_trans_energy,
+                                        );
+                                        state = rt.state;
+                                        let primary = rt.primary;
+                                        let secondary = rt.secondary;
+                                        let e_trans = rt.energy;
+                                        // The electron that filled the hole leaves a vacancy.
+                                        if primary != 4_294_967_295u32
+                                            && primary < ar_ns
+                                            && n_holes < 8u32
                                         {
-                                            stack_e[stack_size as usize] = e_trans;
-                                            stack_dx[stack_size as usize] = iso_dx;
-                                            stack_dy[stack_size as usize] = iso_dy;
-                                            stack_dz[stack_size as usize] = iso_dz;
-                                            stack_px[stack_size as usize] = px;
-                                            stack_py[stack_size as usize] = py;
-                                            stack_pz[stack_size as usize] = pz;
-                                            stack_depth[stack_size as usize] = current_depth + 1u32;
-                                            stack_size += 1u32;
-                                        }
-                                    } else {
-                                        // Non-radiative: push the secondary
-                                        // (Auger) vacancy so its own cascade is
-                                        // followed too, and hand the Auger
-                                        // electron to the TTB pass at the
-                                        // bottom of this hop.
-                                        if secondary < ar_ns && n_holes < 8u32 {
-                                            ar_holes[n_holes as usize] = secondary;
+                                            ar_holes[n_holes as usize] = primary;
                                             n_holes += 1u32;
                                         }
-                                        auger_ke = e_trans;
+                                        if secondary != 4_294_967_295u32 {
+                                            // Non-radiative: the Auger electron's vacancy
+                                            // cascades too, and the electron goes to the TTB
+                                            // pass at the bottom of this hop.
+                                            emit_auger = 1u32;
+                                            if secondary < ar_ns && n_holes < 8u32 {
+                                                ar_holes[n_holes as usize] = secondary;
+                                                n_holes += 1u32;
+                                            }
+                                        }
+                                        if e_trans >= photon_cutoff {
+                                            emit = 1u32;
+                                            emit_e = e_trans;
+                                        }
+                                    } else {
+                                        // No transition data: a photon at the shell's binding
+                                        // energy (CPU `atomic_relaxation`).
+                                        emit = 1u32;
+                                        emit_e = be_hole;
+                                    }
+                                }
+                                if emit == 1u32 {
+                                    // One isotropic direction per emission.
+                                    let d_mu_iso = crate::common::pcg32::pcg_next(state);
+                                    let r_mu_iso = d_mu_iso.rand;
+                                    state = d_mu_iso.state;
+                                    let xi_mu_iso = (r_mu_iso as f64 + 1.0_f64)
+                                        * (1.0_f64 / 4_294_967_297.0_f64);
+                                    let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
+                                    let d_ph_iso = crate::common::pcg32::pcg_next(state);
+                                    let r_ph_iso = d_ph_iso.rand;
+                                    state = d_ph_iso.state;
+                                    let xi_ph_iso = (r_ph_iso as f64 + 1.0_f64)
+                                        * (1.0_f64 / 4_294_967_297.0_f64);
+                                    let phi_iso = xi_ph_iso * std::f64::consts::TAU;
+                                    let sin_th_iso =
+                                        (1.0_f64 - mu_iso * mu_iso).max(0.0_f64).sqrt();
+                                    let iso_dx = sin_th_iso * cos_f64(phi_iso);
+                                    let iso_dy = sin_th_iso * sin_f64(phi_iso);
+                                    let iso_dz = mu_iso;
+                                    if emit_auger == 1u32 {
+                                        auger_ke = emit_e;
                                         auger_dx = iso_dx;
                                         auger_dy = iso_dy;
                                         auger_dz = iso_dz;
-                                    }
-                                } else {
-                                    // No transition data: emit a photon at the
-                                    // shell binding energy (CPU photon.rs:972-977).
-                                    let be = ar_binding_energy[ns_idx as usize];
-                                    if be > photon_cutoff && stack_size < PHOTON_CASCADE_STACK_CAP {
-                                        stack_e[stack_size as usize] = be;
+                                    } else if emit_e > photon_cutoff
+                                        && stack_size < PHOTON_CASCADE_STACK_CAP
+                                    {
+                                        stack_e[stack_size as usize] = emit_e;
                                         stack_dx[stack_size as usize] = iso_dx;
                                         stack_dy[stack_size as usize] = iso_dy;
                                         stack_dz[stack_size as usize] = iso_dz;
@@ -2960,77 +2968,86 @@ fn multi_cell_photon_transport_kernel(
                                             if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
                                                 let ns_idx = elem_slab * ar_shell_stride + i_hole;
                                                 let n_trans_s = ar_n_trans[ns_idx as usize];
-                                                // One isotropic direction per hole.
-                                                let d_mu_iso =
-                                                    crate::common::pcg32::pcg_next(state);
-                                                let r_mu_iso = d_mu_iso.rand;
-                                                state = d_mu_iso.state;
-                                                let xi_mu_iso = (r_mu_iso as f64 + 1.0_f64)
-                                                    * (1.0_f64 / 4_294_967_297.0_f64);
-                                                let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
-                                                let d_ph_iso =
-                                                    crate::common::pcg32::pcg_next(state);
-                                                let r_ph_iso = d_ph_iso.rand;
-                                                state = d_ph_iso.state;
-                                                let xi_ph_iso = (r_ph_iso as f64 + 1.0_f64)
-                                                    * (1.0_f64 / 4_294_967_297.0_f64);
-                                                let phi_iso = xi_ph_iso * std::f64::consts::TAU;
-                                                let sin_th_iso =
-                                                    (1.0_f64 - mu_iso * mu_iso).max(0.0_f64).sqrt();
-                                                let iso_dx = sin_th_iso * cos_f64(phi_iso);
-                                                let iso_dy = sin_th_iso * sin_f64(phi_iso);
-                                                let iso_dz = mu_iso;
-                                                if n_trans_s > 0u32 {
-                                                    let t_off = ns_idx * ar_trans_stride;
-                                                    let rt = sample_relax_transition(
-                                                        state,
-                                                        t_off,
-                                                        n_trans_s,
-                                                        ar_trans_cum_prob,
-                                                        ar_trans_primary,
-                                                        ar_trans_secondary,
-                                                        ar_trans_energy,
-                                                    );
-                                                    state = rt.state;
-                                                    let primary = rt.primary;
-                                                    let secondary = rt.secondary;
-                                                    let e_trans = rt.energy;
-                                                    if primary != 4_294_967_295u32
-                                                        && primary < ar_ns
-                                                        && n_holes < 8u32
-                                                    {
-                                                        ar_holes[n_holes as usize] = primary;
-                                                        n_holes += 1u32;
-                                                    }
-                                                    if secondary == 4_294_967_295u32 {
-                                                        // Radiative: emit fluorescent x-ray.
-                                                        if e_trans > photon_cutoff
-                                                            && stack_size < PHOTON_CASCADE_STACK_CAP
+                                                let be_hole = ar_binding_energy[ns_idx as usize];
+                                                // Only what transport can see, as in
+                                                // the photoelectric branch: `emit` is
+                                                // 1 when this hop emits a photon of
+                                                // `emit_e`.
+                                                let mut emit = 0u32;
+                                                let mut emit_e = energy * 0.0_f64;
+                                                if be_hole >= photon_cutoff {
+                                                    if n_trans_s > 0u32 {
+                                                        let t_off = ns_idx * ar_trans_stride;
+                                                        let rt = sample_relax_transition(
+                                                            state,
+                                                            t_off,
+                                                            n_trans_s,
+                                                            ar_trans_cum_prob,
+                                                            ar_trans_primary,
+                                                            ar_trans_secondary,
+                                                            ar_trans_energy,
+                                                        );
+                                                        state = rt.state;
+                                                        let primary = rt.primary;
+                                                        let secondary = rt.secondary;
+                                                        let e_trans = rt.energy;
+                                                        // The electron that filled the hole
+                                                        // leaves a vacancy.
+                                                        if primary != 4_294_967_295u32
+                                                            && primary < ar_ns
+                                                            && n_holes < 8u32
                                                         {
-                                                            stack_e[stack_size as usize] = e_trans;
-                                                            stack_dx[stack_size as usize] = iso_dx;
-                                                            stack_dy[stack_size as usize] = iso_dy;
-                                                            stack_dz[stack_size as usize] = iso_dz;
-                                                            stack_px[stack_size as usize] = px;
-                                                            stack_py[stack_size as usize] = py;
-                                                            stack_pz[stack_size as usize] = pz;
-                                                            stack_depth[stack_size as usize] =
-                                                                current_depth + 1u32;
-                                                            stack_size += 1u32;
+                                                            ar_holes[n_holes as usize] = primary;
+                                                            n_holes += 1u32;
                                                         }
-                                                    } else if secondary < ar_ns && n_holes < 8u32 {
-                                                        // Non-radiative: follow the
-                                                        // Auger vacancy's cascade.
-                                                        ar_holes[n_holes as usize] = secondary;
-                                                        n_holes += 1u32;
+                                                        if secondary == 4_294_967_295u32 {
+                                                            // Radiative: a fluorescent x-ray.
+                                                            if e_trans >= photon_cutoff {
+                                                                emit = 1u32;
+                                                                emit_e = e_trans;
+                                                            }
+                                                        } else if secondary < ar_ns
+                                                            && n_holes < 8u32
+                                                        {
+                                                            // Non-radiative: follow the
+                                                            // Auger vacancy's cascade.
+                                                            ar_holes[n_holes as usize] = secondary;
+                                                            n_holes += 1u32;
+                                                        }
+                                                    } else {
+                                                        // No transition data: a photon at
+                                                        // the shell's binding energy (CPU
+                                                        // `atomic_relaxation`).
+                                                        emit = 1u32;
+                                                        emit_e = be_hole;
                                                     }
-                                                } else {
-                                                    // No transitions: emit at binding energy.
-                                                    let be = ar_binding_energy[ns_idx as usize];
-                                                    if be > photon_cutoff
+                                                }
+                                                if emit == 1u32 {
+                                                    // One isotropic direction per emission.
+                                                    let d_mu_iso =
+                                                        crate::common::pcg32::pcg_next(state);
+                                                    let r_mu_iso = d_mu_iso.rand;
+                                                    state = d_mu_iso.state;
+                                                    let xi_mu_iso = (r_mu_iso as f64 + 1.0_f64)
+                                                        * (1.0_f64 / 4_294_967_297.0_f64);
+                                                    let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
+                                                    let d_ph_iso =
+                                                        crate::common::pcg32::pcg_next(state);
+                                                    let r_ph_iso = d_ph_iso.rand;
+                                                    state = d_ph_iso.state;
+                                                    let xi_ph_iso = (r_ph_iso as f64 + 1.0_f64)
+                                                        * (1.0_f64 / 4_294_967_297.0_f64);
+                                                    let phi_iso = xi_ph_iso * std::f64::consts::TAU;
+                                                    let sin_th_iso = (1.0_f64 - mu_iso * mu_iso)
+                                                        .max(0.0_f64)
+                                                        .sqrt();
+                                                    let iso_dx = sin_th_iso * cos_f64(phi_iso);
+                                                    let iso_dy = sin_th_iso * sin_f64(phi_iso);
+                                                    let iso_dz = mu_iso;
+                                                    if emit_e > photon_cutoff
                                                         && stack_size < PHOTON_CASCADE_STACK_CAP
                                                     {
-                                                        stack_e[stack_size as usize] = be;
+                                                        stack_e[stack_size as usize] = emit_e;
                                                         stack_dx[stack_size as usize] = iso_dx;
                                                         stack_dy[stack_size as usize] = iso_dy;
                                                         stack_dz[stack_size as usize] = iso_dz;

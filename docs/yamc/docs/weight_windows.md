@@ -180,10 +180,16 @@ relative error of 0.1. If its flux passes reached their relative error, the
 chosen mesh then runs no flux passes: the probe's windows, read at each
 voxel's centre, stand in for them, both as the windows the importance pass
 runs under and as the windows kept where it resolves no importance. Its
-importance pass first runs three times as long as the probe took, whatever
-the tallies' error, then, under windows rebuilt from what it found, until the
-credited tallies reach 3%, within six times the probe's time and the
-``max_runtime`` left. ``generation["mesh"]["probe_guided"]`` says so, and
+importance pass first runs one and a half times as long as the probe took,
+whatever the tallies' error, then, under windows rebuilt from what it found,
+until the credited tallies reach 3%, within six times the probe's time and the
+``max_runtime`` left. That first stage is what ends the pass on most models,
+so it sets most of the generation's cost: over two generations of each of five
+benchmark cases (photons through tungsten and an offset concrete duct,
+neutrons along a straight and an offset duct, a coupled steel and water
+shield), one and a half times the probe's time kept the figure of merit of
+three times (0.94 to 1.15 of it) for 30% to 50% less generation time, and
+three quarters of it lost about 30% of the figure of merit on three of them. ``generation["mesh"]["probe_guided"]`` says so, and
 ``generation["fiducial"]`` and ``["asymptotic"]`` are then the probe's passes.
 A probe whose flux passes a budget cut short, a ``total_particles`` of a few
 thousand say, leaves too little for the importance pass to start from (in
