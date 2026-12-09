@@ -7252,6 +7252,7 @@ dependencies = [
  "arrow-schema",
  "console_error_panic_hook",
  "criterion",
+ "crossbeam-utils",
  "endf",
  "getrandom 0.3.4",
  "getrandom 0.4.2",
