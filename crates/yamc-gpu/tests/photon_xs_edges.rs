@@ -160,9 +160,9 @@ fn a_subshell_is_absent_at_the_lower_point_of_its_own_edge() {
     let ar = extract_atomic_relaxation_for_gpu(std::slice::from_ref(&mat), grid);
     let stride = ar.pe_subshell_xs_log.len() / (mat.len() * n_grid);
 
-    // Only the shells the pack holds: it keeps at most 16 per element (#260).
     let (slab, w) = (1, &mat[1].1);
-    for (s, shell) in w.shells.iter().enumerate().take(stride) {
+    assert!(stride >= w.shells.len(), "the pack keeps every W subshell");
+    for (s, shell) in w.shells.iter().enumerate() {
         if shell.threshold == 0 {
             continue;
         }
