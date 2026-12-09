@@ -439,6 +439,12 @@ pub struct PhotonInteraction {
     pub electron_pdf: Vec<f64>,
     /// Binding energy per Compton profile shell in eV (from compton_profiles/binding_energy).
     pub binding_energy: Vec<f64>,
+    /// Momentum grid `pz` (atomic units) the Compton profiles below are
+    /// tabulated on. Each element holds its own and the sampler reads it in
+    /// place: the process-wide copy behind [`compton_profile_pz`] sits behind
+    /// a lock and an `Arc`, whose counts every thread would write at every
+    /// Compton scatter, and that contention halved the speed of 16 threads.
+    pub profile_pz: Vec<f64>,
     /// Compton profile PDF J(pz) for each shell. `profile_pdf[shell][pz_index]`.
     pub profile_pdf: Vec<Vec<f64>>,
     /// Compton profile CDF (computed by trapezoidal integration). `profile_cdf[shell][pz_index]`.
@@ -1045,7 +1051,7 @@ impl PhotonInteraction {
         if pz <= 0.0 {
             return 0.0;
         }
-        let grid = compton_profile_pz();
+        let grid = &self.profile_pz;
         let profile = &self.profile_pdf[i_shell];
         let cdf = &self.profile_cdf[i_shell];
         let n = grid.len().min(profile.len()).min(cdf.len());
@@ -1080,7 +1086,7 @@ impl PhotonInteraction {
     /// Eq. 3.126, in the rationalised form that stays well conditioned when the
     /// local slope is small) and the log-linear tail past it (Eq. 3.123).
     pub fn invert_compton_profile_cdf(&self, i_shell: usize, c: f64) -> f64 {
-        let grid = compton_profile_pz();
+        let grid = &self.profile_pz;
         let profile = &self.profile_pdf[i_shell];
         let cdf = &self.profile_cdf[i_shell];
         let n = grid.len().min(profile.len()).min(cdf.len());

@@ -66,6 +66,7 @@ fn synthetic_element() -> PhotonInteraction {
         },
         electron_pdf: vec![0.2, 0.8],
         binding_energy: vec![7.1e3, 20.0],
+        profile_pz: pz.to_vec(),
         profile_pdf,
         profile_cdf,
         profile_tail_slope,
