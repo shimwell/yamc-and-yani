@@ -334,8 +334,12 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
                 }
                 chosen
             };
-            let secondaries =
-                element.atomic_relaxation(i_relax, particle.energy + binding_energy, rng);
+            let secondaries = element.atomic_relaxation(
+                i_relax,
+                particle.energy + binding_energy,
+                photon_cutoff,
+                rng,
+            );
             let (banked, auger_electrons) = bank_fluorescence_collect_auger(
                 &secondaries,
                 particle,
@@ -421,7 +425,7 @@ fn photon_photoelectric<R: rand::Rng + ?Sized>(
     // TTB-radiated photons banked below), so it is NOT counted here.
 
     // Atomic relaxation cascade -- fluorescent photons and Auger electrons.
-    let secondaries = element.atomic_relaxation(i_shell, particle.energy, rng);
+    let secondaries = element.atomic_relaxation(i_shell, particle.energy, photon_cutoff, rng);
     let (banked, auger_electrons) =
         bank_fluorescence_collect_auger(&secondaries, particle, photon_cutoff, particle_bank, true);
     bank_second_photon_energy += banked;
