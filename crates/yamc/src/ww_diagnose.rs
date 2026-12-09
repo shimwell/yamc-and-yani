@@ -1032,11 +1032,14 @@ pub fn particles_without_windows(
             let have: Vec<String> = windows.iter().map(|w| kind(w.particle)).collect();
             Finding::new("particles_without_windows", Severity::Info, Some(p))
                 .message(format!(
-                    "the model transports {k}s and its tallies score them, but the windows                      are for {} only: {k}s run analog, so a {k} tally far from where they                      are made gets few of them.",
+                    "the model transports {k}s and its tallies score them, but the windows \
+                     are for {} only: {k}s run analog, so a {k} tally far from where they \
+                     are made gets few of them.",
                     have.join(" and ")
                 ))
                 .suggest(format!(
-                    "Generate windows for both (model.generate_weight_windows() makes one                      per particle the tallies need), or add {k} windows."
+                    "Generate windows for both (model.generate_weight_windows() makes one \
+                     per particle the tallies need), or add {k} windows."
                 ))
         })
         .collect()
@@ -1065,7 +1068,9 @@ pub const MAX_ESTIMATE_BINS: usize = 100_000;
 /// chance in about one bin in twenty such tallies.
 pub const AGREEMENT_Z: f64 = 5.0;
 /// Largest relative error of the generation's estimate of a bin for the bin
-/// to be compared: a bin the generation barely scored says little.
+/// to be compared: a bin the generation barely scored says little. A run is
+/// held to it too, at the error the generation's spread of scores per
+/// history predicts for the run's histories.
 pub const AGREEMENT_MAX_RELATIVE_ERROR: f64 = 0.2;
 
 impl TallyEstimate {
@@ -1108,9 +1113,13 @@ impl TallyEstimate {
 /// [`AGREEMENT_Z`] standard errors means the model changed since the windows
 /// were made, or one of the two missed contributions the other made: a heavy
 /// tail, which no check of a single run sees, since the contributions it
-/// missed leave nothing to count. Only bins the generation resolved
-/// ([`AGREEMENT_MAX_RELATIVE_ERROR`]) are compared, and only tallies with the
-/// same name and number of bins.
+/// missed leave nothing to count. Only tallies with the same name and number
+/// of bins are compared, and in them only the bins the generation resolved
+/// ([`AGREEMENT_MAX_RELATIVE_ERROR`]) and a run of this many histories would
+/// resolve too, at the generation's spread of scores per history: a short
+/// run in which no history reached a bin reports it as zero with no error,
+/// which says nothing about the bin (a 200-history run of a deep detector
+/// scores nothing more often than not).
 pub fn check_generation_agreement(
     run: &[TallyEstimate],
     generation: &[TallyEstimate],
@@ -1136,8 +1145,13 @@ pub fn check_generation_agreement(
             .zip(&g.std_dev)
             .enumerate()
         {
+            // The generation's relative error, scaled from its histories to
+            // the run's: what the run would reach at the generation's spread.
+            let run_would_reach = gs / gm * (g.n_histories as f64 / r.n_histories as f64).sqrt();
             if !(gm > 0.0 && gm.is_finite() && gs.is_finite())
                 || gs > AGREEMENT_MAX_RELATIVE_ERROR * gm
+                || run_would_reach.is_nan()
+                || run_would_reach > AGREEMENT_MAX_RELATIVE_ERROR
                 || !(rm.is_finite() && rs.is_finite())
             {
                 continue;
@@ -1160,12 +1174,21 @@ pub fn check_generation_agreement(
         let label = r.tally.clone();
         let mut f = Finding::new("tally_disagrees_with_generation", Severity::Warning, None)
             .message(format!(
-                "tally {label:?} disagrees with the window generation's estimate of it: in {}                  of the {compared} bins the generation resolved, the two differ by more than                  {AGREEMENT_Z} standard errors ({low} with the run lower; worst {:.1} standard                  errors {side}). Both estimate the same model's tally, the generation's under                  other windows, so either the model changed since the windows were made, or one                  of the two missed contributions the other made: a heavy tail, whose error                  understates the truth. The lower estimate is usually the one that missed them.",
+                "tally {label:?} disagrees with the window generation's estimate of it: in {} \
+                 of the {compared} bins compared, the two differ by more than \
+                 {AGREEMENT_Z} standard errors ({low} with the run lower; worst {:.1} standard \
+                 errors {side}). Both estimate the same model's tally, the generation's under \
+                 other windows, so either the model changed since the windows were made, or one \
+                 of the two missed contributions the other made: a heavy tail, whose error \
+                 understates the truth. The lower estimate is usually the one that missed them.",
                 off.len(),
                 worst.abs(),
             ))
             .suggest(
-                "If the model is the one the windows were generated for, trust neither error:                  run longer, or with weight_window_maps=True to see where the tally's large                  scores came from (scores_from_roulette_survivors), and compare windows from                  another generation. If the model changed, generate windows for it.",
+                "If the model is the one the windows were generated for, trust neither error: \
+                 run longer, or with weight_window_maps=True to see where the tally's large \
+                 scores came from (scores_from_roulette_survivors), and compare windows from \
+                 another generation. If the model changed, generate windows for it.",
             )
             .value("bins_compared", compared as f64)
             .value("bins_disagreeing", off.len() as f64)
@@ -1922,6 +1945,7 @@ mod tests {
         assert_eq!(f[0].values["bins_compared"], 3.0);
         assert_eq!(f[0].values["bins_run_lower"], 2.0);
         assert!((f[0].values["worst_standard_errors"] + 100.0).abs() < 1e-9);
+        assert!(!f[0].message.contains("  ") && !f[0].suggest.contains("  "));
         // The same estimates agree; another tally, or another binning, is
         // not compared.
         assert!(check_generation_agreement(&generation, &generation).is_empty());
@@ -1941,12 +1965,40 @@ mod tests {
     }
 
     #[test]
+    fn a_run_too_short_to_resolve_a_bin_is_not_compared_on_it() {
+        // The generation resolved the bin to 1% over a million histories: a
+        // history's score spreads 10 times its mean, so a run reaches 20%
+        // from 2,500 histories on.
+        let generation = [TallyEstimate {
+            tally: "detector".to_string(),
+            mean: vec![1.0],
+            std_dev: vec![0.01],
+            n_histories: 1_000_000,
+        }];
+        // In which no history scored: zero with no error.
+        let run_of = |n_histories| {
+            [TallyEstimate {
+                tally: "detector".to_string(),
+                mean: vec![0.0],
+                std_dev: vec![0.0],
+                n_histories,
+            }]
+        };
+        assert!(check_generation_agreement(&run_of(200), &generation).is_empty());
+        assert!(check_generation_agreement(&run_of(2_000), &generation).is_empty());
+        let f = check_generation_agreement(&run_of(3_000), &generation);
+        assert_eq!(codes(&f), ["tally_disagrees_with_generation"]);
+        assert_eq!(f[0].values["bins_compared"], 1.0);
+    }
+
+    #[test]
     fn particles_the_windows_leave_analog_are_named() {
         let ww = window(vec![1.0, 0.1], None);
         let f = particles_without_windows(&[&ww], &[ParticleType::Neutron, ParticleType::Photon]);
         assert_eq!(codes(&f), ["particles_without_windows"]);
         assert_eq!(f[0].particle, Some(ParticleType::Photon));
         assert_eq!(f[0].severity, Severity::Info);
+        assert!(!f[0].message.contains("  ") && !f[0].suggest.contains("  "));
         assert!(particles_without_windows(&[&ww], &[ParticleType::Neutron]).is_empty());
         assert!(particles_without_windows(&[], &[ParticleType::Photon]).is_empty());
     }
