@@ -3051,16 +3051,20 @@ class MeshGeometry:
         materials: Mapping of volume name (no ``mat:`` prefix) to :class:`Material`.
         implicit_complement_material: Optional material for the unmeshed
             space between volumes.  Default ``None`` means void (free-streaming).
-        graveyard_offset: Optional offset (cm) of a vacuum boundary box
+        graveyard_offset: Optional offset (*length_unit*) of a vacuum boundary box
             around the mesh.  ``None`` lets the :class:`Model` add one with a
             10 cm offset around a void implicit complement, as above.
-        contact_tolerance: Optional distance (cm) within which two solids'
+        contact_tolerance: Optional distance (*length_unit*) within which two solids'
             surfaces count as touching. Setting it tracks the mesh
             discontinuously. It must be at least the deepest overlap between
             touching solids, and gaps narrower than it are filled by the solid
             on the far side, except between solids the file records as apart
             in the CAD (``from_cadquery`` checks this when meshing without
             imprinting).
+        length_unit: ``"mm"``, ``"cm"`` (default) or ``"m"``: the unit of the
+            mesh's lengths and of the lengths above. yamc works in cm, so the
+            mesh is scaled to cm on the way in, and everything it reports
+            (vertices, volumes, bounding boxes) is in cm. CSG geometry is in cm.
     
     Raises:
         ValueError: If the file is not an Arrow IPC mesh, or if it contains a
@@ -3241,7 +3245,7 @@ class MeshGeometry:
     @graveyard_offset.setter
     def graveyard_offset(self, value: typing.Optional[builtins.float]) -> None: ...
     @classmethod
-    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: typing.Optional[builtins.float] = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, **mesh_options: typing.Any) -> MeshGeometry:
+    def from_cadquery(cls, assembly: typing.Any, materials: dict, *, material_tags: list[str] | str | None = None, tet_volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: typing.Optional[builtins.float] = None, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, boundary_tags: dict[str, list[int] | str] | None = None, length_unit: builtins.str = 'cm', **mesh_options: typing.Any) -> MeshGeometry:
         r"""
         Mesh a CadQuery assembly and return it as a geometry, ready for
         transport. No file is written; save it with :meth:`to_arrow` if wanted.
@@ -3262,8 +3266,8 @@ class MeshGeometry:
                 cannot be made conformal with its surface raises
                 ``RuntimeError`` naming it: leave it out to keep it
                 surface-only.
-            target_edge_length (float | None): Target tet edge length (cm),
-                needed with *tet_volumes*.
+            target_edge_length (float | None): Target tet edge length, in
+                *length_unit*; needed with *tet_volumes*.
             implicit_complement_material (Material | None): As for
                 :meth:`from_arrow`.
             graveyard_offset (float | None): As for :meth:`from_arrow`.
@@ -3272,12 +3276,17 @@ class MeshGeometry:
                 surface ids it applies to, or to ``"exterior"`` for the model's
                 outer shell (:meth:`exterior_surface_ids`). With a vacuum
                 boundary on the exterior no graveyard is needed.
+            length_unit (str): The unit the assembly is drawn in, and of
+                *target_edge_length*, *graveyard_offset*, *tolerance* and
+                *contact_tolerance*: ``"mm"``, ``"cm"`` (default) or ``"m"``.
+                The assembly is scaled to cm before it is meshed, so the
+                defaults keep their size in cm whatever the unit.
             tolerance (float | dict): Chordal deflection of the surface mesh
-                (cm), for every solid or a dict by material tag or 1-based
+                (*length_unit*), for every solid or a dict by material tag or 1-based
                 solid id; smaller makes more triangles on curved surfaces.
                 A surface two solids share takes the finer of their values,
                 and curved surfaces are moved off the CAD so each solid's mesh
-                encloses its CAD volume. Default 0.5.
+                encloses its CAD volume. Default 0.5 cm.
             angular_tolerance (float | dict): Angular deflection (radians), as
                 *tolerance*. Default 0.2.
             fidelity_check (bool): Refuse (``MeshFidelityError``) a mesh whose
@@ -3288,7 +3297,7 @@ class MeshGeometry:
                 on its own, faster on a large assembly, and the mesh is tracked
                 discontinuously. Default True.
             contact_tolerance (float | None): With ``imprint=False``, the
-                distance (cm) within which solids count as touching. Defaults
+                distance (*length_unit*) within which solids count as touching. Defaults
                 to twice the largest deflection.
             overlaps (str): Solids that overlap deeper than their facetings
                 explain: ``"error"`` (default) raises
@@ -3308,7 +3317,7 @@ class MeshGeometry:
             ... )
         """
     @classmethod
-    def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None) -> MeshGeometry:
+    def from_tets(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], tets: typing.Sequence[typing.Sequence[builtins.int]], tet_materials: typing.Sequence[builtins.str], materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
         A geometry from another code's tet mesh, such as FEniCSx's or
         gmsh's: every volume is tet-filled.
@@ -3321,7 +3330,8 @@ class MeshGeometry:
         Negatively wound tets are re-wound.
         
         Args:
-            vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex (cm).
+            vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex, in
+                *length_unit*.
             tets (Sequence[Sequence[int]]): Four vertex indices per tet. The
                 order is kept, so ``tetrahedra[i]`` is tet ``i`` given.
             tet_materials (Sequence[str]): The volume name of each tet.
@@ -3329,6 +3339,7 @@ class MeshGeometry:
                 A name left out is void.
             implicit_complement_material: As for :meth:`from_arrow`.
             graveyard_offset: As for :meth:`from_arrow`.
+            length_unit (str): As for :meth:`from_arrow`.
         
         Raises:
             ValueError: For a tet with no volume, a vertex index out of
@@ -3341,7 +3352,7 @@ class MeshGeometry:
             ... )
         """
     @classmethod
-    def from_arrow(cls, source: str | os.PathLike[str] | bytes, materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, contact_tolerance: typing.Optional[builtins.float] = None) -> MeshGeometry:
+    def from_arrow(cls, source: str | os.PathLike[str] | bytes, materials: dict, implicit_complement_material: typing.Optional[Material] = None, graveyard_offset: typing.Optional[builtins.float] = None, contact_tolerance: typing.Optional[builtins.float] = None, length_unit: builtins.str = 'cm') -> MeshGeometry:
         r"""
         Load a mesh that ``to_arrow`` saved.
         
@@ -3352,6 +3363,11 @@ class MeshGeometry:
             implicit_complement_material: See the class docstring.
             graveyard_offset: See the class docstring.
             contact_tolerance: See the class docstring.
+            length_unit (str): The unit of the file's lengths, and of
+                *graveyard_offset* and *contact_tolerance*: ``"mm"``, ``"cm"``
+                (default) or ``"m"``. yamc works in cm, so the mesh is scaled to
+                cm, and ``to_arrow`` writes cm. A mesh whose extent is
+                implausible in cm (under 1 mm or over 50 m) is warned about.
         """
     def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
         r"""
@@ -9368,13 +9384,16 @@ class UnstructuredMesh:
     (``Tally(mesh=geometry)``). The cells are tetrahedra for now.
     
     Args:
-        vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex (cm).
+        vertices (Sequence[Sequence[float]]): ``[x, y, z]`` per vertex, in
+            *length_unit*.
         cells (Sequence[Sequence[int]]): Four vertex indices per cell (a
             tetrahedron); the tally's bins are in this order. Negatively
             wound cells are re-wound.
         cell_regions (Sequence[str] | None): A region name per cell, to tally
             one region with ``mesh=(mesh, "name")``; ``None``
             puts every cell in one region, ``"mesh"``.
+        length_unit (str): ``"mm"``, ``"cm"`` (default) or ``"m"``. The mesh is
+            scaled to cm, which ``vertices`` and the tally results are in.
     
     Raises:
         ValueError: For a cell with no volume, a vertex index out of range, or
@@ -9414,7 +9433,7 @@ class UnstructuredMesh:
         r"""
         Number of cells.
         """
-    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None) -> UnstructuredMesh: ...
+    def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: builtins.str = 'cm') -> UnstructuredMesh: ...
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
