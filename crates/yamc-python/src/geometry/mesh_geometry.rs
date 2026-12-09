@@ -137,8 +137,18 @@ pub struct PyMeshGeometry {
     load_args: Arc<LoadArgs>,
     /// What the mesher reported making this mesh (``mesh_report``).
     mesh_report: Option<Arc<Py<PyAny>>>,
-    /// The density factor of each tet (``tet_density_factors``).
-    pub(crate) tet_density_factors: Option<Arc<Vec<f64>>>,
+    /// The Material objects given to ``tet_materials``, which the core holds
+    /// copies of. Shared, as the core's fields are, by every copy of this
+    /// geometry.
+    tet_material_objects: Arc<std::sync::Mutex<Option<Vec<Option<Py<PyMaterial>>>>>>,
+}
+
+/// An iterable of numbers as a `Vec`, `None` (or Python `None`) as `None`.
+fn floats(values: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<f64>>> {
+    values
+        .filter(|v| !v.is_none())
+        .map(|v| v.try_iter()?.map(|x| x?.extract::<f64>()).collect())
+        .transpose()
 }
 
 /// The arguments `load` was given.
@@ -244,6 +254,7 @@ impl PyMeshGeometry {
         let mut data = loaded.map_err(|e| {
             pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to load Arrow mesh: {e}"))
         })?;
+        let tet_fields = std::mem::take(&mut data.tet_fields);
         let arrow_data = Arc::new(data.clone()); // Store original for rebuild
         if let Some(offset) = graveyard_offset {
             yamt::add_vacuum_boundary(&mut data, offset);
@@ -299,10 +310,17 @@ impl PyMeshGeometry {
                 .call_method1("warn", (message,))?;
         }
 
+        // a key that names only per-tet materials matches no volume
+        let volume_names: std::collections::HashSet<&str> = (0..mesh.topology.num_volumes)
+            .filter_map(|v| mesh.material_name(v))
+            .collect();
+        mat_map.retain(|name, _| {
+            volume_names.contains(name.as_str()) || !tet_fields.material_names.contains(name)
+        });
         let inner = MeshGeometry::new(mesh, &mat_map, ic_mat.clone())
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("'{filename}': {e}")))?;
 
-        Ok(PyMeshGeometry {
+        let geometry = PyMeshGeometry {
             inner,
             arrow_data,
             mat_map,
@@ -317,8 +335,128 @@ impl PyMeshGeometry {
                 contact_tolerance: contact_tolerance_arg,
             }),
             mesh_report: None,
-            tet_density_factors: None,
-        })
+            tet_material_objects: Arc::default(),
+        };
+        geometry.apply_tet_fields(materials, &tet_fields)?;
+        Ok(geometry)
+    }
+
+    /// Set the per-tet fields a mesh file carried, finding its per-tet
+    /// materials by their keys in `materials`.
+    fn apply_tet_fields(
+        &self,
+        materials: &Bound<'_, PyDict>,
+        fields: &yamt::TetFieldData,
+    ) -> PyResult<()> {
+        let value_error = pyo3::exceptions::PyValueError::new_err;
+        let nonempty = |v: &[f64]| (!v.is_empty()).then(|| v.to_vec());
+        self.inner
+            .set_tet_density_factors(nonempty(&fields.density_factors))
+            .map_err(value_error)?;
+        self.inner
+            .set_tet_temperatures(nonempty(&fields.temperatures))
+            .map_err(value_error)?;
+        if fields.materials.is_empty() {
+            return Ok(());
+        }
+        let named = fields
+            .material_names
+            .iter()
+            .map(|name| {
+                let material = materials.get_item(name)?.ok_or_else(|| {
+                    value_error(format!(
+                        "the mesh gives tets the material '{name}', which has no entry in \
+                         materials"
+                    ))
+                })?;
+                Ok(material.cast_into::<PyMaterial>()?)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let objects = fields
+            .materials
+            .iter()
+            .map(|&i| (i >= 0).then(|| named[i as usize].clone()))
+            .collect();
+        self.set_tet_material_objects(Some(objects))
+    }
+
+    /// Set the per-tet materials from Material objects, one `Arc` per object.
+    fn set_tet_material_objects(
+        &self,
+        objects: Option<Vec<Option<Bound<'_, PyMaterial>>>>,
+    ) -> PyResult<()> {
+        let mut shared: HashMap<usize, Arc<yamc_materials::material::Material>> = HashMap::new();
+        let core = objects
+            .iter()
+            .flatten()
+            .map(|m| {
+                m.as_ref()
+                    .map(|m| -> PyResult<_> {
+                        let key = m.as_ptr() as usize;
+                        if let Some(a) = shared.get(&key) {
+                            return Ok(Arc::clone(a));
+                        }
+                        let a = Arc::new(m.try_borrow()?.internal.clone());
+                        shared.insert(key, Arc::clone(&a));
+                        Ok(a)
+                    })
+                    .transpose()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        self.inner
+            .set_tet_materials(objects.is_some().then_some(core))
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        *self
+            .tet_material_objects
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) =
+            objects.map(|o| o.into_iter().map(|m| m.map(Bound::unbind)).collect());
+        Ok(())
+    }
+
+    /// The per-tet fields as a mesh file saves them, each per-tet material by
+    /// its name.
+    fn tet_field_data(&self, py: Python<'_>) -> PyResult<yamt::TetFieldData> {
+        let fields = self.inner.tet_fields();
+        let mut data = yamt::TetFieldData {
+            density_factors: fields.density_factors.clone().unwrap_or_default(),
+            temperatures: fields.temperatures.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        drop(fields);
+        let objects = self
+            .tet_material_objects
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let Some(objects) = objects.as_ref() else {
+            return Ok(data);
+        };
+        let mut index: HashMap<String, (usize, i32)> = HashMap::new();
+        for (t, m) in objects.iter().enumerate() {
+            let Some(m) = m else {
+                data.materials.push(-1);
+                continue;
+            };
+            let name = m.borrow(py).internal.name.clone().ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "to save per-tet materials, give each a name: the material of tet {t} \
+                     has none"
+                ))
+            })?;
+            let key = m.as_ptr() as usize;
+            let next = index.len() as i32;
+            let (object, i) = *index.entry(name.clone()).or_insert_with(|| {
+                data.material_names.push(name.clone());
+                (key, next)
+            });
+            if object != key {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "to save per-tet materials, give each its own name: two are named '{name}'"
+                )));
+            }
+            data.materials.push(i);
+        }
+        Ok(data)
     }
 }
 
@@ -524,10 +662,12 @@ impl PyMeshGeometry {
         py: Python<'_>,
         path: Option<std::path::PathBuf>,
     ) -> PyResult<Option<Py<pyo3::types::PyBytes>>> {
+        let mut data = yamt::MeshData::from(&*self.arrow_data);
+        data.tet_fields = self.tet_field_data(py)?;
         let mut bytes = Vec::new();
-        yamt::write_arrow_mesh_to(yamt::MeshData::from(&*self.arrow_data), &mut bytes).map_err(
-            |e| pyo3::exceptions::PyIOError::new_err(format!("Failed to write Arrow mesh: {e}")),
-        )?;
+        yamt::write_arrow_mesh_to(data, &mut bytes).map_err(|e| {
+            pyo3::exceptions::PyIOError::new_err(format!("Failed to write Arrow mesh: {e}"))
+        })?;
         yani_python::file_io::write_or_return(py, path, &bytes)
     }
 
@@ -582,7 +722,8 @@ impl PyMeshGeometry {
     }
 
     /// All tet connectivity as a list of ``[v0, v1, v2, v3]`` vertex indices,
-    /// in the order ``Model.set_tet_density_factors`` takes its factors.
+    /// in the order the per-tet fields (``tet_density_factors``,
+    /// ``tet_temperatures``, ``tet_materials``) take their values.
     #[getter]
     pub fn tetrahedra(&self) -> Vec<[u32; 4]> {
         self.inner.mesh.topology.tetrahedra.clone()
@@ -642,17 +783,16 @@ impl PyMeshGeometry {
     /// Inside a tet every macroscopic cross section is ``f * Σ_material``, so
     /// it needs no extra nuclear data, and heating and reaction-rate scores
     /// follow the scaled density. A :class:`Model` built from this geometry
-    /// starts from these factors, the way it starts from copies of its
-    /// materials; change them between runs with
-    /// ``Model.set_tet_density_factors``, as ``Model.set_material_density``
-    /// does for a material. Needs ``tracking_mode="hybrid"`` (or
-    /// ``"woodcock"``). Not saved by :meth:`to_arrow`.
+    /// reads the fields the geometry holds each time it runs, so changing
+    /// them between runs needs no new model and keeps the loaded nuclear
+    /// data. The per-tet fields need ``tracking_mode="hybrid"`` (or
+    /// ``"woodcock"``), and :meth:`to_arrow` saves them.
     ///
     /// Set it to one non-negative factor per tet (a list, a numpy array or
     /// any iterable of numbers), or to ``None`` to clear it.
     #[getter]
     pub fn tet_density_factors(&self) -> Option<Vec<f64>> {
-        self.tet_density_factors.as_ref().map(|f| f.to_vec())
+        self.inner.tet_fields().density_factors.clone()
     }
 
     #[setter]
@@ -661,28 +801,88 @@ impl PyMeshGeometry {
         #[gen_stub(override_type(type_repr = "typing.Iterable[builtins.float] | None"))]
         factors: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let Some(factors) = factors.filter(|f| !f.is_none()) else {
-            self.tet_density_factors = None;
-            return Ok(());
-        };
-        let factors: Vec<f64> = factors
-            .try_iter()?
-            .map(|x| x?.extract::<f64>())
-            .collect::<PyResult<_>>()?;
-        let n = self.inner.mesh.topology.tetrahedra.len();
-        if factors.len() != n {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "one density factor per tet: got {} for {n} tets",
-                factors.len()
-            )));
-        }
-        if let Some(f) = factors.iter().find(|f| !(f.is_finite() && **f >= 0.0)) {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "density factors must be finite and non-negative, got {f}"
-            )));
-        }
-        self.tet_density_factors = Some(Arc::new(factors));
-        Ok(())
+        self.inner
+            .set_tet_density_factors(floats(factors)?)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// The temperature of each tet in K, parallel to ``tetrahedra``, or
+    /// ``None`` (every tet at its material's temperature). ``nan`` leaves a
+    /// tet at its material's temperature.
+    ///
+    /// A tet between two temperatures of the nuclear data takes its material's
+    /// cross sections at one or the other at each collision, with the
+    /// probabilities that interpolate linearly between them, so each library
+    /// temperature in use costs one set of cross-section tables per material.
+    /// A temperature outside the range the data covers is an error when the
+    /// model runs. Read each run, as ``tet_density_factors`` is.
+    ///
+    /// Set it to one temperature per tet (a list, a numpy array or any
+    /// iterable of numbers), or to ``None`` to clear it.
+    #[getter]
+    pub fn tet_temperatures(&self) -> Option<Vec<f64>> {
+        self.inner.tet_fields().temperatures.clone()
+    }
+
+    #[setter]
+    pub fn set_tet_temperatures(
+        &mut self,
+        #[gen_stub(override_type(type_repr = "typing.Iterable[builtins.float] | None"))]
+        temperatures: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        self.inner
+            .set_tet_temperatures(floats(temperatures)?)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// The material of each tet in place of its volume's, parallel to
+    /// ``tetrahedra``, or ``None`` (every tet takes its volume's). A ``None``
+    /// entry keeps that tet's volume's material.
+    ///
+    /// For a material state that varies through a volume, e.g. a breeder's
+    /// composition from a CFD solve, binned into a few materials. Each
+    /// material keeps one set of cross-section tables however many tets it
+    /// fills, and ``tet_density_factors`` and ``tet_temperatures`` apply to
+    /// it as to a volume's own. The model reads a copy of each material made
+    /// when this is set, as it does of the geometry's own. Read each run, as
+    /// ``tet_density_factors`` is. :meth:`to_arrow` saves each material by
+    /// its name, so they need names, and :meth:`from_arrow` looks the names up
+    /// in its ``materials``.
+    #[getter]
+    pub fn tet_materials(&self, py: Python<'_>) -> Option<Vec<Option<Py<PyMaterial>>>> {
+        self.tet_material_objects
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map(|o| {
+                o.iter()
+                    .map(|m| m.as_ref().map(|m| m.clone_ref(py)))
+                    .collect()
+            })
+    }
+
+    #[setter]
+    pub fn set_tet_materials(
+        &mut self,
+        #[gen_stub(override_type(type_repr = "typing.Iterable[Material | None] | None"))]
+        materials: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let objects = materials
+            .filter(|m| !m.is_none())
+            .map(|m| {
+                m.try_iter()?
+                    .map(|item| {
+                        let item = item?;
+                        if item.is_none() {
+                            Ok(None)
+                        } else {
+                            Ok(Some(item.cast_into::<PyMaterial>()?))
+                        }
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?;
+        self.set_tet_material_objects(objects)
     }
 
     /// What the mesher reported when it made this mesh, as a dict, or
@@ -772,6 +972,7 @@ impl PyMeshGeometry {
         data.tet_volume_ids = tet_volumes.iter().map(|v| v + 1).collect();
         data.tet_physical_groups = tet_volumes.iter().map(|&v| v as i32 + 1).collect();
         data.tet_adjacency = yamt::mesh::cad_build::tet_adjacency_flat(&data.tetrahedra);
+        data.tet_fields = Default::default();
         let mut bytes = Vec::new();
         yamt::write_arrow_mesh_to(data, &mut bytes).map_err(|e| {
             pyo3::exceptions::PyIOError::new_err(format!("Failed to write Arrow mesh: {e}"))
@@ -969,8 +1170,10 @@ impl PyMeshGeometry {
             mesh.set_contact_tolerance(self.contact_tolerance);
         }
 
+        let fields = Arc::clone(&self.inner.fields);
         self.inner = MeshGeometry::new(mesh, &self.mat_map, self.ic_mat.clone())
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        self.inner.fields = fields;
         self.graveyard_offset = offset;
         Ok(())
     }
@@ -1181,6 +1384,7 @@ pub(crate) fn tet_mesh_bytes(
         contact_tolerance: None,
         overlaps: vec![],
         separated: vec![],
+        tet_fields: Default::default(),
     };
     let mut bytes = Vec::new();
     yamt::write_arrow_mesh_to(data, &mut bytes).map_err(|e| {

@@ -418,15 +418,10 @@ impl PyModel {
         // Mesh geometry path
         #[cfg(feature = "mesh")]
         if let Ok(mesh) = geometry.extract::<PyRef<'_, PyMeshGeometry>>() {
-            let mut inner = make_model(yamc::geometry::backend::GeometryKind::Mesh(Box::new(
+            // a clone shares the geometry's per-tet fields, read each run
+            let inner = make_model(yamc::geometry::backend::GeometryKind::Mesh(Box::new(
                 mesh.inner.clone(),
             )));
-            // the model starts from the geometry's field, as from its materials
-            if let Some(factors) = &mesh.tet_density_factors {
-                inner
-                    .set_tet_density_factors(Some(factors.to_vec()))
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
-            }
             return Ok(PyModel {
                 inner,
                 gpu_max_steps_explicit: gpu_max_steps_per_particle.is_some(),
@@ -1526,38 +1521,6 @@ impl PyModel {
     ) -> PyResult<()> {
         self.inner
             .set_material_density(material.material_id()?, density)
-            .map_err(pyo3::exceptions::PyValueError::new_err)
-    }
-
-    /// Scale the density of each tet of a mesh geometry, for the next run.
-    ///
-    /// For per-element density feedback, e.g. from a thermal solve on the same
-    /// tet mesh. The model starts from ``MeshGeometry.tet_density_factors``;
-    /// this changes the model's copy, as ``set_material_density`` does for a
-    /// material, and leaves the geometry as it is. Inside a tet every macroscopic cross section is
-    /// ``f * Σ_material``, so this needs no extra nuclear data. Heating and
-    /// reaction-rate scores follow the scaled density. Needs
-    /// ``tracking_mode="hybrid"`` (or ``"woodcock"``).
-    ///
-    /// Args:
-    ///     factors: One non-negative factor per tet, in the order of
-    ///         ``MeshGeometry.tetrahedra`` (a list, a numpy array or any
-    ///         iterable of numbers), or ``None`` to clear them.
-    #[pyo3(signature = (factors))]
-    pub fn set_tet_density_factors(
-        &mut self,
-        #[gen_stub(override_type(type_repr = "typing.Iterable[builtins.float] | None"))]
-        factors: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<()> {
-        let factors = factors
-            .map(|f| {
-                f.try_iter()?
-                    .map(|x| x?.extract::<f64>())
-                    .collect::<PyResult<Vec<f64>>>()
-            })
-            .transpose()?;
-        self.inner
-            .set_tet_density_factors(factors)
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 

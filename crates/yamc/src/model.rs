@@ -550,7 +550,7 @@ pub struct Model {
 }
 
 /// How an error names a material: by name, else by id, else by its slot.
-fn material_label(material: &yamc_materials::material::Material, slot: usize) -> String {
+pub(crate) fn material_label(material: &yamc_materials::material::Material, slot: usize) -> String {
     match (&material.name, material.get_material_id()) {
         (Some(name), _) => format!("material '{name}'"),
         (None, Some(id)) => format!("material {id}"),
@@ -1359,26 +1359,6 @@ impl Model {
         material.density = Some(density);
         material.invalidate_density_caches();
         Ok(())
-    }
-
-    /// Scale the density of each tet of a mesh geometry by a dimensionless
-    /// factor, or clear the factors with `None`, for the next run.
-    ///
-    /// `factors` has one value per tet in the mesh's tet order. Inside a tet
-    /// every macroscopic cross section is `f · Σ_material`, so per-element
-    /// density feedback (e.g. from a thermal solve on the same tet mesh) costs
-    /// no extra cross-section tables. Needs delta tracking
-    /// (`TrackingMode::Woodcock` or `TrackingMode::Hybrid`).
-    #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
-    pub fn set_tet_density_factors(&mut self, factors: Option<Vec<f64>>) -> Result<(), String> {
-        match &mut self.geometry {
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => g.set_density_factors(factors),
-            GeometryKind::Csg(_) => Err(
-                "per-tet density factors need a mesh geometry; this model's geometry is CSG"
-                    .to_string(),
-            ),
-        }
     }
 
     /// A clone of this model with every material's density scaled by `factor`.
@@ -4061,7 +4041,17 @@ impl Model {
         let material_prep_start = std::time::Instant::now();
 
         let data_load_start = crate::util::timer::Timer::start();
+        // Per-tet materials and temperatures take material slots of their own,
+        // prepared below with the rest.
+        #[cfg(feature = "mesh")]
+        if let GeometryKind::Mesh(g) = &mut self.geometry {
+            g.stage_tet_materials();
+        }
         self.ensure_nuclear_data_loaded(self.transport_secondary_photons)?;
+        #[cfg(feature = "mesh")]
+        if let GeometryKind::Mesh(g) = &mut self.geometry {
+            g.resolve_tet_fields()?;
+        }
 
         // Validate photon data presence BEFORE acquiring the photon-init lock,
         // so that an explicit user error (forgot photon_data) doesn't poison
@@ -4552,21 +4542,20 @@ impl Model {
             self.check_source_in_geometry()?;
         }
 
-        if self.geometry.has_density_factors() {
+        if self.geometry.has_tet_fields() {
             if self.tracking_mode == TrackingMode::Surface {
-                return Err("per-tet density factors need delta tracking: set \
-                            tracking_mode='hybrid' (or 'woodcock')"
-                    .to_string());
+                return Err(
+                    "per-tet fields (density factors, temperatures, materials) need \
+                            delta tracking: set tracking_mode='hybrid' (or 'woodcock')"
+                        .to_string(),
+                );
             }
             if settings.data_uncertainty.is_some() {
-                return Err(
-                    "data_uncertainty does not yet support per-tet density factors".to_string(),
-                );
+                return Err("data_uncertainty does not yet support per-tet fields".to_string());
             }
             if transmutation_tallies.is_some() {
                 return Err(
-                    "transport-coupled transmutation does not yet support per-tet \
-                            density factors"
+                    "transport-coupled transmutation does not yet support per-tet fields"
                         .to_string(),
                 );
             }

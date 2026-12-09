@@ -115,46 +115,60 @@ impl GeometryKind {
         }
     }
 
-    /// The per-tet density factor at `point` in cell `cell_index`; 1 for CSG
-    /// geometry and for cells without factors.
+    /// The material at `point` in cell `cell_index` and its density factor:
+    /// the cell's own and 1, unless a mesh tet there carries per-tet fields.
+    /// `draw` gives a uniform number on [0, 1), called only to pick between
+    /// two library temperatures.
     #[inline]
     #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
-    pub fn density_factor(&self, cell_index: usize, point: [f64; 3]) -> f64 {
+    pub fn material_at(
+        &self,
+        cell_index: usize,
+        point: [f64; 3],
+        draw: impl FnOnce() -> f64,
+    ) -> (Option<&Arc<Material>>, f64) {
         match self {
-            GeometryKind::Csg(_) => 1.0,
+            GeometryKind::Csg(g) => (g.material_for(&g.cells[cell_index]), 1.0),
             #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => g.density_factor(cell_index, point),
+            GeometryKind::Mesh(g) => g.material_at(cell_index, point, draw),
         }
     }
 
-    /// Largest per-tet density factor in a cell, `None` when it has none.
+    /// True when the cell's mesh tets carry per-tet fields this run.
     #[inline]
     #[cfg_attr(not(feature = "mesh"), allow(unused_variables))]
-    pub fn cell_max_density_factor(&self, cell_index: usize) -> Option<f64> {
-        match self {
-            GeometryKind::Csg(_) => None,
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => g.cell_max_density_factor(cell_index),
-        }
-    }
-
-    /// True when per-tet density factors are set.
-    pub fn has_density_factors(&self) -> bool {
+    pub fn cell_has_tet_fields(&self, cell_index: usize) -> bool {
         match self {
             GeometryKind::Csg(_) => false,
             #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(g) => g.has_density_factors(),
+            GeometryKind::Mesh(g) => g.cell_has_tet_fields(cell_index),
         }
     }
 
-    /// Per material slot, the largest density factor any cell of that
-    /// material carries (1 for a cell without factors), for scaling the
-    /// delta-tracking majorant.
+    /// True when per-tet fields (density factors, temperatures or
+    /// materials) are set on a mesh geometry.
+    pub fn has_tet_fields(&self) -> bool {
+        match self {
+            GeometryKind::Csg(_) => false,
+            #[cfg(feature = "mesh")]
+            GeometryKind::Mesh(g) => g.has_tet_fields(),
+        }
+    }
+
+    /// Per material slot, the largest density factor anything of that
+    /// material carries (1 for a cell without per-tet fields, 0 for an unused
+    /// slot), for scaling the delta-tracking majorant.
     pub fn material_density_scales(&self) -> Vec<f64> {
+        #[cfg(feature = "mesh")]
+        if let GeometryKind::Mesh(g) = self
+            && let Some(scales) = g.tet_slot_scales()
+        {
+            return scales.to_vec();
+        }
         let mut scales = vec![0.0_f64; self.materials().len()];
-        for (i, cell) in self.cells().iter().enumerate() {
+        for cell in self.cells() {
             if let Some(slot) = cell.material_idx.and_then(|m| scales.get_mut(m as usize)) {
-                *slot = slot.max(self.cell_max_density_factor(i).unwrap_or(1.0));
+                *slot = 1.0;
             }
         }
         scales
