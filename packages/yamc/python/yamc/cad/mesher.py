@@ -16,7 +16,12 @@ import numbers
 import os
 import warnings
 
-from .assembly_processor import process_assembly, release_freed_memory, resolve_threads
+from .assembly_processor import (
+    process_assembly,
+    release_freed_memory,
+    resolve_threads,
+    scaled_parts,
+)
 from . import cad_mesh_labels as _cad_mesh_labels
 from . import cad_mesh_to_arrow as _cad_mesh_to_arrow
 
@@ -1255,13 +1260,33 @@ def _mesh_geometry_from_cadquery(
     implicit_complement_material=None,
     graveyard_offset=None,
     boundary_tags=None,
+    cm_per_unit=1.0,
     **mesh_options,
 ):
     """The body of ``MeshGeometry.from_cadquery``: mesh the surfaces here,
-    then fill *tet_volumes* with ``MeshGeometry.add_tets``."""
+    then fill *tet_volumes* with ``MeshGeometry.add_tets``.
+
+    The assembly and every length given (in the caller's unit) are scaled by
+    *cm_per_unit* first, so the mesher, its defaults and its checks all work
+    in cm."""
     if tet_volumes and target_edge_length is None:
         raise ValueError("target_edge_length is required when tet_volumes is specified")
     mesher = _CadMesher()
+    if isinstance(material_tags, str):
+        material_tags = _resolve_material_tags(assembly, material_tags)
+    if cm_per_unit != 1.0:
+        assembly = scaled_parts(assembly, cm_per_unit)
+
+        def scale(x):
+            return None if x is None else x * cm_per_unit
+
+        target_edge_length = scale(target_edge_length)
+        graveyard_offset = scale(graveyard_offset)
+        for key in ("tolerance", "contact_tolerance"):
+            if isinstance(mesh_options.get(key), dict):
+                mesh_options[key] = {k: scale(v) for k, v in mesh_options[key].items()}
+            elif key in mesh_options:
+                mesh_options[key] = scale(mesh_options[key])
     mesher.add_cadquery_object(assembly, material_tags=material_tags)
     mesher.mesh(**mesh_options)
     tags = {

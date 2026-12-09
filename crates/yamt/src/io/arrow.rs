@@ -78,6 +78,53 @@ pub struct ArrowMeshData {
     pub separated: Vec<[u32; 2]>,
 }
 
+/// The centimetres in one of the length units a mesh is accepted in: `mm`,
+/// `cm` or `m`. yamc works in cm, so a mesh given in another unit is scaled
+/// on the way in.
+pub fn cm_per_length_unit(unit: &str) -> Result<f64, String> {
+    match unit {
+        "mm" => Ok(0.1),
+        "cm" => Ok(1.0),
+        "m" => Ok(100.0),
+        _ => Err(format!(
+            "length_unit must be 'mm', 'cm' or 'm', got '{unit}'"
+        )),
+    }
+}
+
+impl ArrowMeshData {
+    /// Scale every length by `factor`: vertices, bounding boxes, the contact
+    /// tolerance, and volume measures by its cube.
+    pub fn scale_lengths(&mut self, factor: f64) {
+        for v in self.vertices.iter_mut().flatten() {
+            *v *= factor;
+        }
+        for b in self
+            .triangle_aabbs
+            .iter_mut()
+            .chain(&mut self.tet_aabbs)
+            .flatten()
+        {
+            *b *= factor;
+        }
+        let cube = factor * factor * factor;
+        self.volume_measures.iter_mut().for_each(|m| *m *= cube);
+        self.contact_tolerance = self.contact_tolerance.map(|t| t * factor);
+    }
+}
+
+/// The largest side of the bounding box of `vertices`, or 0 for none.
+pub fn extent(vertices: &[[f64; 3]]) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for v in vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(v[k]);
+            hi[k] = hi[k].max(v[k]);
+        }
+    }
+    (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max)
+}
+
 /// Flat mesh data for writing to Arrow IPC files.
 ///
 /// Used by the CAD meshing pipeline to export mesh data.
