@@ -7390,7 +7390,13 @@ pub const WINDOW_MESH_IMPORTANCE_TARGET: f64 = 0.03;
 
 /// The importance pass on an adapted mesh runs at least this many times the
 /// probe's time before it rebuilds its windows and stops on its target.
-pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 3.0;
+/// On five suite cases (photons through tungsten and an offset concrete duct,
+/// neutrons along a straight and an offset duct, a coupled steel and water
+/// shield), one and a half times kept the figure of merit of three times
+/// (0.94 to 1.15 of it, within the runs' scatter) for 30% to 50% less
+/// generation time, the floor being what ended every one of these passes;
+/// three quarters lost about 30% of it on three of the five.
+pub const WINDOW_MESH_IMPORTANCE_FLOOR: f64 = 1.5;
 
 /// The importance pass on an adapted mesh runs at most this many times the
 /// probe's time.
