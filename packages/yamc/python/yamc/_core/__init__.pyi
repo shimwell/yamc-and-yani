@@ -3779,8 +3779,9 @@ class Model:
               sorted fission multiplicity MTs, of 452, 455 and 456, the
               evaluation carries MF=31 covariance for) and
               ``spectrum_covariance`` (whether it carries MF=35, the covariance
-              of the fission spectrum). Both are reported so the data is
-              visible; neither is sampled yet. ``drawn_with`` is the sorted
+              of the fission spectrum). A transport uncertainty run draws the
+              MF=31 covariance and moves each fission's neutrons by it; MF=35
+              is reported only, and not sampled yet. ``drawn_with`` is the sorted
               names of the other nuclides of the model it is drawn jointly
               with, those a cross-material covariance block correlates it with
               (the neutron standards, such as ENDF/B-VIII.1 U235 fission with

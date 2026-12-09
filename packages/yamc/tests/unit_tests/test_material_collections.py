@@ -224,8 +224,8 @@ def test_fusion_entries_are_by_mass_and_cite_their_source():
 def test_fusion_steels_carry_their_activating_impurities():
     steel = fusion["316L(N)-IG"]
     assert fusion.entry("316L(N)-IG")["composition"]["Co"] == pytest.approx(0.0005)
-    assert {"Co59", "Nb93", "Ta181"} <= set(steel.get_nuclides())
-    assert "U238" in fusion["Beryllium S-65C"].get_nuclides()
+    assert {"Co59", "Nb93", "Ta181"} <= set(steel.get_nuclide_names())
+    assert "U238" in fusion["Beryllium S-65C"].get_nuclide_names()
 
 
 def test_fusion_unknown_name_suggests_the_entry():

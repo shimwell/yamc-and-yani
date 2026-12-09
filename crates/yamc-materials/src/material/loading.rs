@@ -302,7 +302,7 @@ impl Material {
     /// alternative, failing the whole transmutation because one trace daughter
     /// cannot be located, would be worse than a reported gap.
     pub fn ensure_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        self.widen_scope(|s| s.covariance, |s| s.with_covariance(true))
+        self.widen_scope(|n| n.load_scope.covariance, |s| s.with_covariance(true))
     }
 
     /// [`Self::ensure_covariance_loaded`] for MF=34, `angular_covariance.arrow`:
@@ -310,7 +310,7 @@ impl Material {
     /// Absent data is not an error, for the same reasons.
     pub fn ensure_angular_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.angular_covariance,
+            |n| n.load_scope.angular_covariance,
             |s| s.with_angular_covariance(true),
         )
     }
@@ -321,7 +321,17 @@ impl Material {
     /// not an error, for the same reasons.
     pub fn ensure_fission_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.fission_covariance,
+            |n| n.load_scope.fission_covariance,
+            |s| s.with_fission_covariance(true),
+        )
+    }
+
+    /// [`Self::ensure_fission_covariance_loaded`] for the fissionable
+    /// nuclides alone, those with a fission multiplicity: the only ones whose
+    /// MF=31 a transport moves anything with.
+    pub fn ensure_nubar_covariance_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.widen_scope(
+            |n| n.load_scope.fission_covariance || n.fission_nu.is_none(),
             |s| s.with_fission_covariance(true),
         )
     }
@@ -332,22 +342,22 @@ impl Material {
     /// same reasons.
     pub fn ensure_resonance_parameters_loaded(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.widen_scope(
-            |s| s.resonance_parameters,
+            |n| n.load_scope.resonance_parameters,
             |s| s.with_resonance_parameters(true),
         )
     }
 
-    /// Re-read every nuclide whose scope lacks what `has` asks for, at the
+    /// Re-read every nuclide `has` says lacks what is asked for, at the
     /// scope `widen` makes of its current one.
     fn widen_scope(
         &mut self,
-        has: impl Fn(&yamc_nuclide::LoadScope) -> bool,
+        has: impl Fn(&yamc_nuclide::Nuclide) -> bool,
         widen: impl Fn(yamc_nuclide::LoadScope) -> yamc_nuclide::LoadScope,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let narrow: Vec<String> = self
             .nuclide_data
             .iter()
-            .filter(|(_, n)| !has(&n.load_scope))
+            .filter(|(_, n)| !has(n))
             .map(|(name, _)| name.clone())
             .collect();
 

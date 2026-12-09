@@ -300,11 +300,13 @@ subsection's ``branching_covariance.arrow`` and drawn by the
 ``isomer_branching`` source. ENDF/B-VIII.1, FENDL-3.2d and TENDL state no
 correlation in MF=40 between a product's states, or with the reaction's MF=33,
 so the split's uncertainty is only partly stated. The angular-distribution
-covariance (MF=34, ``angular_covariance.arrow``), the fission multiplicity
-covariance (MF=31, ``nubar_covariance.arrow``) and the fission spectrum
+covariance (MF=34, ``angular_covariance.arrow``) and the fission spectrum
 covariance (MF=35, ``spectrum_covariance.arrow``) are converted and published
 too, and ``Model.data_uncertainty_coverage()`` reports which nuclides carry
-them, but nothing samples them yet.
+them, but nothing samples them yet. The fission multiplicity covariance (MF=31,
+``nubar_covariance.arrow``) is drawn by transport replica weights: each
+replica's fission neutrons carry its ``ν̄'/ν̄``, from total ν̄'s blocks, or from
+the prompt and delayed blocks where total ν̄ has none of its own.
 
 Beyond covariance, the decay data carries each nuclide's half-life with the
 standard deviation its evaluation states, and its decay energy with a standard
