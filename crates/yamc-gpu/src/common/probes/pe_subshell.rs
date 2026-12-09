@@ -154,7 +154,7 @@ pub fn run_pe_subshell(
     let n = seeds.len();
     let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
     assert!(
-        xs_log_two_rows.len() % 2 == 0 && ar_ns as usize <= xs_log_two_rows.len() / 2,
+        xs_log_two_rows.len().is_multiple_of(2) && ar_ns as usize <= xs_log_two_rows.len() / 2,
         "xs_log_two_rows holds two rows of at least ar_ns subshells"
     );
     let shell_stride = (xs_log_two_rows.len() / 2) as u32;
