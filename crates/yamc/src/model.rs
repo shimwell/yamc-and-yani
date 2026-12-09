@@ -5556,19 +5556,21 @@ impl Model {
                                 // this one is the backstop for a chain that grows too
                                 // slowly to trip it.
                                 //
-                                // The allowance scales with the lineages (#36):
-                                // MAX_PARTICLES_PER_HISTORY particles that are not split
-                                // copies for the source and for each weight-window split
-                                // copy, pooled over the history, so one runaway lineage
-                                // can use it all. A copy carries a share of its parent's
-                                // weight and starts a chain like the source's, so a fixed
-                                // ceiling refused subcritical multiplying models under
-                                // splitting windows as critical. Without windows it is
-                                // the fixed ceiling; with them it is at most
-                                // MAX_PARTICLES_PER_HISTORY x (1 + the split budget), so
-                                // under splitting windows the fission-bank guard is what
-                                // stops a supercritical chain promptly.
-                                const MAX_PARTICLES_PER_HISTORY: usize = 50_000;
+                                // The allowance scales with the lineages (#36, #171):
+                                // MAX_PARTICLES_PER_LINEAGE particles that do not
+                                // start a lineage for the source, each weight-window
+                                // split copy and each shutdown dose stage neutron and
+                                // decay-photon copy, pooled over the history, so one
+                                // runaway lineage can use it all. A copy carries a
+                                // share of its parent's weight and starts a chain like
+                                // the source's, so a fixed ceiling refused subcritical
+                                // multiplying models under splitting windows as
+                                // critical, and shutdown dose histories with many
+                                // views as not draining. Without windows or a shutdown
+                                // dose run it is the fixed ceiling; with windows it is
+                                // at most MAX_PARTICLES_PER_LINEAGE x (1 + the split
+                                // budget), so under splitting windows the fission-bank
+                                // guard is what stops a supercritical chain promptly.
 
                                 loop {
                                     let Some(mut particle) = particle_bank.pop_particle() else {
@@ -5589,6 +5591,7 @@ impl Model {
                                         let mut particle = d.source_particle(self, stage, rng);
                                         particle.alive = true;
                                         particle_bank.add_source_particle(particle, seed);
+                                        particle_bank.record_extra_lineages(1);
                                         if tracker.should_track() {
                                             lineage.push(None);
                                         }
@@ -5610,11 +5613,9 @@ impl Model {
                                     #[cfg(feature = "debug_diagnostics")]
                                     batch_secondary_count
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                    // Copies made, not processed, are subtracted, so a
-                                    // queued copy only delays the ceiling.
-                                    let copies = particle_bank.ww_splits();
-                                    let not_copies = particles_processed.saturating_sub(copies);
-                                    if not_copies > MAX_PARTICLES_PER_HISTORY * (1 + copies) {
+                                    if particle_bank.past_drain_ceiling(particles_processed) {
+                                        let copies = particle_bank.ww_splits();
+                                        let lineages = particle_bank.extra_lineages();
                                         // The particle just popped is not transported.
                                         let transported = particles_processed - 1;
                                         let queued = particle_bank.len() + 1;
@@ -5640,6 +5641,17 @@ impl Model {
                                             format!(
                                                 "{diagnosis} The weight windows made {copies} \
                                                  split copies in this history."
+                                            )
+                                        } else {
+                                            diagnosis
+                                        };
+                                        let diagnosis = if lineages > 0 {
+                                            format!(
+                                                "{diagnosis} The shutdown dose run started \
+                                                 {lineages} more lineages in this history \
+                                                 (a source neutron per later irradiation \
+                                                 stage, and a copy of each decay photon per \
+                                                 view it scores in)."
                                             )
                                         } else {
                                             diagnosis
