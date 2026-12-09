@@ -6,9 +6,13 @@
 use yamc_particle::particle::Particle;
 use yamc_rng::secondary_seed;
 
-/// Default capacity for the particle bank, matching the existing safety limit
-/// (`MAX_PARTICLES_PER_HISTORY` in model.rs).
+/// Default capacity for the particle bank.
 pub const DEFAULT_CAPACITY: usize = 1000;
+
+/// Particles each lineage of a history may transport, beyond the particles
+/// that start lineages, before the history is taken not to drain (see
+/// [`ParticleBank::past_drain_ceiling`]).
+pub const MAX_PARTICLES_PER_LINEAGE: usize = 50_000;
 
 /// What the weight windows did over a run: summed over histories by
 /// [`ParticleBank::finish_history`] and over threads (and MPI ranks) by
@@ -145,6 +149,10 @@ pub struct ParticleBank {
     /// that guard, or the drain ceiling behind it, fires. Reset by
     /// [`ParticleBank::clear`].
     fission_progeny: usize,
+    /// Lineages started during the current history beside its source and its
+    /// split copies: a shutdown dose run's later irradiation stages' source
+    /// neutrons and its decay-photon copies. Reset by [`ParticleBank::clear`].
+    extra_lineages: usize,
     /// Split copies the per-history budget refused during the current history.
     /// Reset by [`ParticleBank::clear`].
     ww_cut: usize,
@@ -176,6 +184,7 @@ impl ParticleBank {
             walk_configuration: 0,
             ww_splits: 0,
             fission_progeny: 0,
+            extra_lineages: 0,
             ww_cut: 0,
             ww_counts: WeightWindowCounts::default(),
         }
@@ -288,6 +297,30 @@ impl ParticleBank {
         self.fission_progeny
     }
 
+    /// Record `n` more lineages started this history beside its source and
+    /// its split copies (see `extra_lineages`).
+    #[inline]
+    pub fn record_extra_lineages(&mut self, n: usize) {
+        self.extra_lineages += n;
+    }
+
+    /// Lineages started so far this history beside its source and its split
+    /// copies.
+    pub fn extra_lineages(&self) -> usize {
+        self.extra_lineages
+    }
+
+    /// Whether a history that has popped `processed` particles has outgrown
+    /// its allowance: [`MAX_PARTICLES_PER_LINEAGE`] particles that do not
+    /// start a lineage for each lineage it holds (the source, each split copy
+    /// and each extra lineage), pooled, so one runaway lineage can use it
+    /// all. A lineage start made but not yet processed is subtracted too, so
+    /// a queued one only delays the ceiling.
+    pub fn past_drain_ceiling(&self, processed: usize) -> bool {
+        let starts = self.ww_splits + self.extra_lineages;
+        processed.saturating_sub(starts) > MAX_PARTICLES_PER_LINEAGE * (1 + starts)
+    }
+
     /// Add a primary particle to the bank, on the history's own collision
     /// stream. `seed` is the source particle's identity seed, i.e.
     /// `yamc_rng::history_seed(base_seed, global_index)`; it
@@ -392,8 +425,8 @@ impl ParticleBank {
         self.seeds.truncate(kept);
     }
 
-    /// Clear all particles from the bank and reset the per-history split and
-    /// fission-progeny counts and the secondary-seed bookkeeping. The run's
+    /// Clear all particles from the bank and reset the per-history split,
+    /// fission-progeny and lineage counts and the secondary-seed bookkeeping. The run's
     /// weight-window counts are kept.
     pub fn clear(&mut self) {
         self.stack.clear();
@@ -404,6 +437,7 @@ impl ParticleBank {
         self.ww_splits = 0;
         self.ww_cut = 0;
         self.fission_progeny = 0;
+        self.extra_lineages = 0;
     }
 
     /// Reserve capacity for additional particles
@@ -416,5 +450,28 @@ impl ParticleBank {
 impl Default for ParticleBank {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_lineages_widen_the_drain_ceiling() {
+        let mut bank = ParticleBank::new();
+        let cap = MAX_PARTICLES_PER_LINEAGE;
+        // A lone source: the fixed ceiling, which a runaway chain trips.
+        assert!(!bank.past_drain_ceiling(cap));
+        assert!(bank.past_drain_ceiling(cap + 1));
+        // A shutdown dose history of 10 views x 10,000 decay photons, each
+        // making a few secondaries: an ordinary history, not a runaway one.
+        bank.record_extra_lineages(100_000);
+        assert!(!bank.past_drain_ceiling(100_000 * 4));
+        assert!(bank.past_drain_ceiling(100_000 + cap * 100_001 + 1));
+        // The count is per history.
+        bank.clear();
+        assert_eq!(bank.extra_lineages(), 0);
+        assert!(bank.past_drain_ceiling(cap + 1));
     }
 }

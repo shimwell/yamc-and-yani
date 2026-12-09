@@ -619,6 +619,9 @@ impl DoseSetup<'_> {
             parent,
         };
         let m = self.photon_copies;
+        // Each copy banked starts a lineage of its own; parts split from it
+        // at birth are counted as split copies.
+        let (banked, splits) = (bank.len(), bank.ww_splits());
         for (v, &to) in self.plan.views.iter().enumerate() {
             let class = self.classes.class(emitter.stage, v, emitter.parent);
             if !self.classes.scores(class) {
@@ -656,6 +659,7 @@ impl DoseSetup<'_> {
                 }
             }
         }
+        bank.record_extra_lineages((bank.len() - banked) - (bank.ww_splits() - splits));
     }
 
     /// Bank `copy` (to be transported on stream `seed`) after its window
