@@ -5,6 +5,30 @@
 
     Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md).
 
+## Units
+
+yamc works in cm: CSG surfaces, cell volumes, mesh vertices, sources and tally
+volumes are all in cm, and densities in g/cm³. CSG geometry is always given in
+cm. Mesh geometry can be given in mm or m too: ``MeshGeometry.from_cadquery``,
+``from_tets``, ``from_arrow`` and ``UnstructuredMesh`` take
+``length_unit="mm"``, ``"cm"`` (the default) or ``"m"``. The other lengths
+given to those constructors (``target_edge_length``, ``tolerance``,
+``graveyard_offset``, ``contact_tolerance``) are taken in the same unit, and
+the mesh is scaled to cm on the way in. Everything read back (vertices,
+volumes, bounding boxes, ``to_arrow`` files) is in cm. A mesh smaller than
+1 mm or larger than 50 m across is warned about, since that is what a model
+read in the wrong unit looks like. Exports convert back:
+``to_vtkhdf(length_units="m")``, and tally results through ``TallyResult.to``.
+
+<!-- doctest: skip -->
+```python
+# A STEP file drawn in mm; tolerance and target_edge_length are in mm too
+geometry = yamc.MeshGeometry.from_cadquery(
+    cq.importers.importStep("blanket.step"), materials, length_unit="mm",
+    tet_volumes=["breeder"], target_edge_length=20.0,
+)
+```
+
 ## CSG Geometry
 
 YAMC uses constructive solid geometry (CSG) to define simulation domains. Surfaces partition space into half-spaces, which are combined with boolean operations to form regions, cells, and ultimately a geometry.
