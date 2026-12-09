@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 use yamc_element::photon::PhotonInteraction;
 
+use super::photon_xs::{is_below_edge, EDGE_BELOW_LN};
+
 /// Per-ELEMENT atomic-relaxation pack ready for upload to the GPU photon
 /// kernel. Slab dimension = total elements across materials,
 /// element-major within a material and concatenated material-major.
@@ -195,16 +197,21 @@ pub fn extract_atomic_relaxation_for_gpu(
 
             // Per-(grid, shell) PE XS. `el.cross_sections[i_grid][i_shell]`
             // is the CPU's table -- values are `ln(σ)` at the element's
-            // own energy grid, or 0.0 below the shell's threshold. The
-            // element's grid aligns with the common `log_energy_grid` (the
-            // master grid lifted by `extract_photon_material_xs`); mismatched
-            // grids fall back to nearest-index lookup.
+            // own energy grid, or 0.0 below the shell's threshold. Each
+            // master point is located on the element's own grid, from just
+            // below the edge for the lower point of an edge pair (see
+            // `photon_energy_grid`).
             let el_grid = &el.energy;
             let el_xs_2d = &el.cross_sections;
             if el_grid.is_empty() || el_xs_2d.is_empty() {
                 continue;
             }
-            for (i_grid, &log_e) in log_energy_grid.iter().enumerate().take(n_grid) {
+            for (i_grid, &grid_log_e) in log_energy_grid.iter().enumerate().take(n_grid) {
+                let log_e = if is_below_edge(log_energy_grid, i_grid) {
+                    grid_log_e - EDGE_BELOW_LN
+                } else {
+                    grid_log_e
+                };
                 // Locate `log_e` on the element's own grid.
                 let mut lo: usize = 0;
                 let mut hi: usize = el_grid.len();
@@ -240,15 +247,15 @@ pub fn extract_atomic_relaxation_for_gpu(
                     // CPU convention: `cross_sections[i_grid][i_shell] = 0.0`
                     // below the shell's threshold. Preserve that sentinel
                     // so the kernel can detect "below threshold" with a
-                    // direct == 0.0 check (mirrors the CPU sampler).
+                    // direct == 0.0 check (mirrors the CPU sampler). As in
+                    // `calculate_xs_ln`, a shell absent at the lower end of
+                    // the element's interval is absent across it: its
+                    // threshold is a point of the element's grid, so the
+                    // whole interval lies below the edge.
                     let xs_lo = row_lo.get(s).copied().unwrap_or(0.0);
                     let xs_hi = row_hi.get(s).copied().unwrap_or(0.0);
-                    let value = if xs_lo == 0.0 && xs_hi == 0.0 {
+                    let value = if xs_lo == 0.0 {
                         0.0
-                    } else if xs_lo == 0.0 {
-                        xs_hi
-                    } else if xs_hi == 0.0 {
-                        xs_lo
                     } else {
                         xs_lo + (xs_hi - xs_lo) * f
                     };
