@@ -100,8 +100,14 @@ pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 89;
 /// One buffer carries the per-run scalars so adding another costs a slot
 /// rather than a descriptor binding.
 pub const PHOTON_PARAM_CUTOFF: usize = 0;
+/// `run_params` slot holding the atomic-relaxation tables' subshell slots
+/// per element slab ([`crate::GpuAtomicRelaxation::shell_stride`]).
+pub const PHOTON_PARAM_AR_SHELL_STRIDE: usize = 1;
+/// `run_params` slot holding the atomic-relaxation tables' transition slots
+/// per subshell ([`crate::GpuAtomicRelaxation::trans_stride`]).
+pub const PHOTON_PARAM_AR_TRANS_STRIDE: usize = 2;
 /// Length of the kernel's `run_params` buffer.
-pub const PHOTON_RUN_PARAMS_LEN: usize = 1;
+pub const PHOTON_RUN_PARAMS_LEN: usize = 3;
 
 /// Per-thread cascade stack capacity. Holds secondaries (TTB brem
 /// photons, fluorescent X-rays, e+ annihilation pair) that the
@@ -114,13 +120,6 @@ pub const PHOTON_RUN_PARAMS_LEN: usize = 1;
 /// 16 covers this comfortably without the 60-byte-per-slot stack
 /// blowing register pressure at workgroup size 128.
 pub const PHOTON_CASCADE_STACK_CAP: u32 = 16;
-
-/// Per-material atomic-relaxation shell stride. Must match
-/// `yamc_gpu::MAX_AR_SHELLS`.
-pub const AR_MAX_SHELLS: u32 = 16;
-/// Per-(material, shell) atomic-transition stride. Must match
-/// `yamc_gpu::MAX_AR_TRANS`.
-pub const AR_MAX_TRANS: u32 = 32;
 
 /// Per-material stride for the incoherent-form-factor `(x, S)`
 /// table. Must match `yamc_gpu::incoherent_form_factor_xs::MAX_INCOHERENT_FF`.
@@ -543,6 +542,10 @@ fn multi_cell_photon_transport_kernel(
     // every cutoff site below uses this value rather than a literal, so
     // `photon_cutoff_energy` behaves the same on both backends.
     let photon_cutoff = run_params[PHOTON_PARAM_CUTOFF];
+    // The atomic-relaxation tables' strides, sized on the host from the
+    // packed elements so no subshell or transition is dropped.
+    let ar_shell_stride = run_params[PHOTON_PARAM_AR_SHELL_STRIDE] as u32;
+    let ar_trans_stride = run_params[PHOTON_PARAM_AR_TRANS_STRIDE] as u32;
 
     // Cell of the previous step, for the lost-particle record.
     // u32 sentinel `4_294_967_295` = "none yet" (a photon born outside every
@@ -1492,6 +1495,7 @@ fn multi_cell_photon_transport_kernel(
                                 idx_lo,
                                 idx_hi,
                                 frac,
+                                ar_shell_stride,
                                 ar_pe_subshell_xs_log,
                             );
                             state = s.state;
@@ -1514,7 +1518,8 @@ fn multi_cell_photon_transport_kernel(
                         // Pb, K-binding ~88 keV), under-producing the
                         // low-energy bremsstrahlung continuum vs the CPU.
                         let e_b_k = if ar_has == 1u32 && ar_ns > 0u32 {
-                            ar_binding_energy[(elem_slab * AR_MAX_SHELLS + sampled_shell) as usize]
+                            ar_binding_energy
+                                [(elem_slab * ar_shell_stride + sampled_shell) as usize]
                         } else {
                             energy * 0.0_f64
                         };
@@ -1562,7 +1567,7 @@ fn multi_cell_photon_transport_kernel(
                             n_holes -= 1u32;
                             let i_hole = ar_holes[n_holes as usize];
                             if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
-                                let ns_idx = elem_slab * AR_MAX_SHELLS + i_hole;
+                                let ns_idx = elem_slab * ar_shell_stride + i_hole;
                                 let n_trans_s = ar_n_trans[ns_idx as usize];
                                 // One isotropic direction per hole (matches CPU's
                                 // single `isotropic_direction` call per loop pass).
@@ -1583,7 +1588,7 @@ fn multi_cell_photon_transport_kernel(
                                 let iso_dy = sin_th_iso * sin_f64(phi_iso);
                                 let iso_dz = mu_iso;
                                 if n_trans_s > 0u32 {
-                                    let t_off = ns_idx * AR_MAX_TRANS;
+                                    let t_off = ns_idx * ar_trans_stride;
                                     let rt = sample_relax_transition(
                                         state,
                                         t_off,
@@ -2953,7 +2958,7 @@ fn multi_cell_photon_transport_kernel(
                                             n_holes -= 1u32;
                                             let i_hole = ar_holes[n_holes as usize];
                                             if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
-                                                let ns_idx = elem_slab * AR_MAX_SHELLS + i_hole;
+                                                let ns_idx = elem_slab * ar_shell_stride + i_hole;
                                                 let n_trans_s = ar_n_trans[ns_idx as usize];
                                                 // One isotropic direction per hole.
                                                 let d_mu_iso =
@@ -2976,7 +2981,7 @@ fn multi_cell_photon_transport_kernel(
                                                 let iso_dy = sin_th_iso * sin_f64(phi_iso);
                                                 let iso_dz = mu_iso;
                                                 if n_trans_s > 0u32 {
-                                                    let t_off = ns_idx * AR_MAX_TRANS;
+                                                    let t_off = ns_idx * ar_trans_stride;
                                                     let rt = sample_relax_transition(
                                                         state,
                                                         t_off,
@@ -3860,6 +3865,11 @@ fn unpack_photon_tally_sum_sq(bits: &[u64], tallies: &TalliesPack) -> Vec<Vec<f6
 }
 
 /// Launch the GPU photon transport kernel.
+///
+/// The `ar_*` atomic-relaxation tables are a [`crate::GpuAtomicRelaxation`]
+/// pack's fields; their strides are read off the tables' lengths
+/// (`ar_n_trans.len() / ar_n_shells.len()` subshell slots per element slab,
+/// `ar_trans_cum_prob.len() / ar_n_trans.len()` transition slots per subshell).
 #[allow(clippy::too_many_arguments)]
 pub fn run_multi_cell_photon_transport(
     ctx: &GpuContext,
@@ -3969,6 +3979,27 @@ pub fn run_multi_cell_photon_transport(
     );
     let n_cells = cell_aabbs.len() / 6;
     let n_grid = log_energy_grid.len();
+    let ar_shell_stride = ar_n_trans.len() / ar_n_shells.len().max(1);
+    let ar_trans_stride = ar_trans_cum_prob.len() / ar_n_trans.len().max(1);
+    assert!(
+        ar_shell_stride >= 1
+            && ar_trans_stride >= 1
+            && ar_n_trans.len() == ar_n_shells.len() * ar_shell_stride
+            && ar_binding_energy.len() == ar_n_trans.len()
+            && [
+                ar_trans_primary.len(),
+                ar_trans_secondary.len(),
+                ar_trans_energy.len()
+            ]
+            .iter()
+            .all(|&len| len == ar_trans_cum_prob.len())
+            && ar_trans_cum_prob.len() == ar_n_trans.len() * ar_trans_stride,
+        "atomic-relaxation tables are not one GpuAtomicRelaxation pack: {} slabs, {} subshell \
+         entries, {} transition entries",
+        ar_n_shells.len(),
+        ar_n_trans.len(),
+        ar_trans_cum_prob.len(),
+    );
     let n_materials = xs_total_per_material.len() / n_grid.max(1);
     assert_eq!(
         cell_to_material.len(),
@@ -4185,8 +4216,11 @@ pub fn run_multi_cell_photon_transport(
     let elem_macro_total_h = client.create_from_slice(bytemuck::cast_slice(elem_macro_total));
     let mat_elem_meta_h = client.create_from_slice(bytemuck::cast_slice(mat_elem_meta));
 
-    // Per-run scalars: slot 0 = the model photon cutoff.
-    let run_params_v = vec![photon_cutoff_energy; PHOTON_RUN_PARAMS_LEN];
+    // Per-run scalars: the model photon cutoff and the relaxation strides.
+    let mut run_params_v = vec![0.0_f64; PHOTON_RUN_PARAMS_LEN];
+    run_params_v[PHOTON_PARAM_CUTOFF] = photon_cutoff_energy;
+    run_params_v[PHOTON_PARAM_AR_SHELL_STRIDE] = ar_shell_stride as f64;
+    run_params_v[PHOTON_PARAM_AR_TRANS_STRIDE] = ar_trans_stride as f64;
     let run_params_h = client.create_from_slice(bytemuck::cast_slice(&run_params_v));
 
     let out_alive_h = client.empty(std::mem::size_of_val(seeds));
