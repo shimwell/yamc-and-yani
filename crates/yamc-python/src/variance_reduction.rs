@@ -371,7 +371,10 @@ impl PyWeightWindowBounds {
     ///   name of ``mean`` and ``std_dev`` per bin and ``n_histories``
     ///   (tallies of more than 100,000 bins left out). A run with these
     ///   windows compares its tallies with them
-    ///   (``tally_disagrees_with_generation``); ``None`` otherwise.
+    ///   (``tally_disagrees_with_generation``), and
+    ///   ``tally_means_from_probe``, whether the bin means its scores were
+    ///   weighted by came from the adapted mesh's probe rather than a first
+    ///   quarter of the pass; ``None`` otherwise.
     /// - ``fine_energy_bins``: with ``energy_bins="auto"``, the groups both
     ///   passes scored this particle in (two per decade), or with
     ///   ``importance=True`` the groups its importance was estimated in (one
@@ -525,6 +528,10 @@ impl PyWeightWindowBounds {
                     estimates.set_item(&e.tally, ed)?;
                 }
                 pd.set_item("tally_estimates", estimates)?;
+                pd.set_item(
+                    "tally_means_from_probe",
+                    g.report.importance_tally_means_from_probe,
+                )?;
                 Ok(pd)
             })
             .transpose()?;

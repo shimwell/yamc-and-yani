@@ -191,6 +191,18 @@ shield), one and a half times the probe's time kept the figure of merit of
 three times (0.94 to 1.15 of it) for 30% to 50% less generation time, and
 three quarters of it lost about 30% of the figure of merit on three of them. ``generation["mesh"]["probe_guided"]`` says so, and
 ``generation["fiducial"]`` and ``["asymptotic"]`` are then the probe's passes.
+The probe's importance pass also measured the mean of every bin of the
+model's tallies, which weighs that bin's scores
+([below](#windows-from-forward-importance)), so the chosen mesh's importance
+pass spends none of its time measuring them again
+(``generation["importance"]["tally_means_from_probe"]``). Over two
+generations of each case with more than one tally bin, that cut the
+generation's CPU time by 40% to 47% behind the steel and water layers and by
+24% to 28% in the labyrinth, for the same figure of merit (1.0 times it over
+three 30-second runs of each set of windows), and the time to a relative
+error of 1% by 19% to 40%. Behind the coupled offset duct, where runs
+are dominated by a few histories, it cost 15% less on average for the same
+figure of merit within the runs' spread.
 A probe whose flux passes a budget cut short, a ``total_particles`` of a few
 thousand say, leaves too little for the importance pass to start from (in
 4,000-history generations of a rod it resolved an importance in 2% to 30% of
@@ -449,10 +461,13 @@ split copy, and a photon a neutron made, start with their parent's. What is
 credited to the bins on the scoring track's ledger:
 
 - **The model's tallies, when it has any.** Every score of every tally,
-  weighted by the inverse of its bin's mean, which a first quarter of the
-  pass's budget measures under the same windows (not for a single tally of
-  one bin, whose one weight the windows' scaling removes, so the whole budget
-  credits its scores). Every bin of every tally
+  weighted by the inverse of its bin's mean. On the mesh the generation
+  picks, the probe's importance pass has already measured those means
+  ([The window mesh](#the-window-mesh)), so the pass credits from its start
+  (``generation["importance"]["tally_means_from_probe"]``); otherwise a
+  first quarter of the pass's budget measures them under the same windows
+  (not for a single tally of one bin, whose one weight the windows' scaling
+  removes, so the whole budget credits its scores). Every bin of every tally
   then counts for the same relative error: the objective FW-CADIS sets for a
   set of tallies, here with their own cells or mesh, energy bins and dose
   responses, and no deterministic solver. A detector cell's tally gives
