@@ -1220,7 +1220,8 @@ importances carry one: the generation's importance pass runs the model's
 tallies under windows of its own, and keeps what they gave
 (``generation["importance"]["tally_estimates"]``, for tallies of up to
 100,000 bins). A run with those windows compares each tally bin the
-generation resolved to 20% with it, and names the tally
+generation resolved to 20% with it (when the run is long enough to resolve
+the bin too, at the generation's spread of scores per history), and names the tally
 (``tally_disagrees_with_generation``) when a bin differs by more than five
 standard errors, the two errors combined. Two unbiased estimates of the same
 model differ that much by chance in about one tally of 100,000 bins in
