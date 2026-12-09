@@ -3446,8 +3446,15 @@ mod tests {
             (0.0, [0.0, -1.0, 0.0], false),   // zero-energy e-   -> dropped
         ];
 
-        let (banked, auger) =
-            bank_fluorescence_collect_auger(&secondaries, &particle, cutoff, &mut bank, false);
+        let mut auger = yamc_element::photon::AugerElectrons::new();
+        let banked = bank_fluorescence_collect_auger(
+            &secondaries,
+            &particle,
+            cutoff,
+            &mut bank,
+            false,
+            &mut auger,
+        );
 
         // Only the above-cutoff photon contributes banked energy + a particle.
         assert_eq!(banked, 5000.0);
@@ -3480,12 +3487,16 @@ mod tests {
         // Photons exactly at the cutoff are banked (>= comparison).
         let particle = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
         let mut bank = ParticleBank::new();
-        let (banked, auger) = bank_fluorescence_collect_auger(
+        // A stale entry: the call must clear the buffer it is handed.
+        let mut auger = yamc_element::photon::AugerElectrons::new();
+        auger.push((2000.0, [0.0, 0.0, 1.0]));
+        let banked = bank_fluorescence_collect_auger(
             &[(1000.0, [1.0, 0.0, 0.0], true)],
             &particle,
             1000.0,
             &mut bank,
             false,
+            &mut auger,
         );
         assert_eq!(banked, 1000.0);
         assert_eq!(bank.len(), 1);

@@ -1307,21 +1307,23 @@ impl PhotonInteraction {
     /// * `energy` - Incident photon energy in eV (used for threshold check)
     /// * `photon_cutoff` - Photon transport cutoff in eV; `0.0` follows the
     ///   whole cascade
+    /// * `secondaries` - Cleared, then filled with `(energy, direction,
+    ///   is_photon)` for each secondary particle. The caller owns it, so the
+    ///   products (inline, about 650 bytes) are written in place rather than
+    ///   copied out on return.
     /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// Vec of `(energy, direction, is_photon)` for each secondary particle.
     pub fn atomic_relaxation<R: rand::Rng + ?Sized>(
         &self,
         shell_idx: usize,
         energy: f64,
         photon_cutoff: f64,
+        secondaries: &mut RelaxationProducts,
         rng: &mut R,
-    ) -> RelaxationProducts {
-        let mut secondaries = RelaxationProducts::new();
+    ) {
+        secondaries.clear();
 
         if !self.has_atomic_relaxation || self.shells[shell_idx].binding_energy > energy {
-            return secondaries;
+            return;
         }
 
         let mut holes: [usize; MAX_STACK_SIZE] = [0; MAX_STACK_SIZE];
@@ -1379,8 +1381,6 @@ impl PhotonInteraction {
                 secondaries.push((transition.energy, dir, true));
             }
         }
-
-        secondaries
     }
 
     /// Pair production -- sample electron and positron energies and angles.
@@ -2620,8 +2620,9 @@ mod tests {
         let mut total_electrons = 0;
         let mut max_photon_energy = 0.0_f64;
 
+        let mut secondaries = RelaxationProducts::new();
         for _ in 0..n {
-            let secondaries = fe.atomic_relaxation(k_shell_idx, energy, 0.0, &mut rng);
+            fe.atomic_relaxation(k_shell_idx, energy, 0.0, &mut secondaries, &mut rng);
 
             for &(e, dir, is_photon) in &secondaries {
                 assert!(e > 0.0, "Secondary energy must be positive, got {e}");
@@ -2671,10 +2672,10 @@ mod tests {
         );
 
         // Test threshold: if incident energy < binding energy, no relaxation
-        let low_energy_secondaries = fe.atomic_relaxation(k_shell_idx, 1.0, 0.0, &mut rng);
+        fe.atomic_relaxation(k_shell_idx, 1.0, 0.0, &mut secondaries, &mut rng);
         assert!(
-            low_energy_secondaries.is_empty(),
-            "No relaxation when energy < binding energy"
+            secondaries.is_empty(),
+            "No relaxation when energy < binding energy, and the buffer of the last cascade is cleared"
         );
     }
 
@@ -2691,8 +2692,10 @@ mod tests {
         let tally = |c: f64, seed: u64| {
             let mut rng = StdRng::seed_from_u64(seed);
             let mut t = [0.0_f64; 4];
+            let mut secondaries = RelaxationProducts::new();
             for _ in 0..n {
-                for &(e, _, is_photon) in &fe.atomic_relaxation(k_shell, energy, c, &mut rng) {
+                fe.atomic_relaxation(k_shell, energy, c, &mut secondaries, &mut rng);
+                for &(e, _, is_photon) in &secondaries {
                     assert!(
                         e >= c,
                         "a pruned cascade emitted {e} eV, below its {c} eV cutoff"
