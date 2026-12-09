@@ -185,20 +185,23 @@ fn bank_ttb_photons<R: rand::Rng + ?Sized>(
 
 /// Process an atomic-relaxation cascade's secondaries: bank fluorescent
 /// photons at or above `photon_cutoff` (accumulating their energy) and
-/// collect Auger electrons (energy + direction) for downstream TTB.
-/// Returns `(banked_photon_energy, auger_electrons)`. Draws no random
-/// numbers. `count_fluorescence_diag` gates the photoelectric
-/// fluorescence diagnostics counters (Compton passes `false`).
+/// collect Auger electrons (energy + direction) for downstream TTB into
+/// `auger_electrons`, which is cleared first and owned by the caller so the
+/// list (inline, about 520 bytes) is not copied out on return. Returns the
+/// banked photon energy. Draws no random numbers. `count_fluorescence_diag`
+/// gates the photoelectric fluorescence diagnostics counters (Compton passes
+/// `false`).
 pub(super) fn bank_fluorescence_collect_auger(
     secondaries: &[(f64, [f64; 3], bool)],
     particle: &yamc_particle::particle::Particle,
     photon_cutoff: f64,
     particle_bank: &mut ParticleBank,
     count_fluorescence_diag: bool,
-) -> (f64, yamc_element::photon::AugerElectrons) {
+    auger_electrons: &mut yamc_element::photon::AugerElectrons,
+) -> f64 {
     let _ = count_fluorescence_diag; // read only under `debug_diagnostics`
     let mut banked = 0.0;
-    let mut auger_electrons = yamc_element::photon::AugerElectrons::new();
+    auger_electrons.clear();
     for &(energy, direction, is_photon) in secondaries {
         if is_photon && energy >= photon_cutoff {
             // Only bank fluorescent photons above the energy cutoff
@@ -222,7 +225,7 @@ pub(super) fn bank_fluorescence_collect_auger(
             auger_electrons.push((energy, direction));
         }
     }
-    (banked, auger_electrons)
+    banked
 }
 
 /// Coherent (Rayleigh) scattering: rotate the photon direction; no energy
@@ -334,18 +337,22 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
                 }
                 chosen
             };
-            let secondaries = element.atomic_relaxation(
+            let mut secondaries = yamc_element::photon::RelaxationProducts::new();
+            element.atomic_relaxation(
                 i_relax,
                 particle.energy + binding_energy,
                 photon_cutoff,
+                &mut secondaries,
                 rng,
             );
-            let (banked, auger_electrons) = bank_fluorescence_collect_auger(
+            let mut auger_electrons = yamc_element::photon::AugerElectrons::new();
+            let banked = bank_fluorescence_collect_auger(
                 &secondaries,
                 particle,
                 photon_cutoff,
                 particle_bank,
                 false,
+                &mut auger_electrons,
             );
             bank_second_photon_energy += banked;
             // TTB for Auger electrons: each uses its own isotropic direction.
@@ -425,9 +432,23 @@ fn photon_photoelectric<R: rand::Rng + ?Sized>(
     // TTB-radiated photons banked below), so it is NOT counted here.
 
     // Atomic relaxation cascade -- fluorescent photons and Auger electrons.
-    let secondaries = element.atomic_relaxation(i_shell, particle.energy, photon_cutoff, rng);
-    let (banked, auger_electrons) =
-        bank_fluorescence_collect_auger(&secondaries, particle, photon_cutoff, particle_bank, true);
+    let mut secondaries = yamc_element::photon::RelaxationProducts::new();
+    element.atomic_relaxation(
+        i_shell,
+        particle.energy,
+        photon_cutoff,
+        &mut secondaries,
+        rng,
+    );
+    let mut auger_electrons = yamc_element::photon::AugerElectrons::new();
+    let banked = bank_fluorescence_collect_auger(
+        &secondaries,
+        particle,
+        photon_cutoff,
+        particle_bank,
+        true,
+        &mut auger_electrons,
+    );
     bank_second_photon_energy += banked;
 
     // TTB: photoelectron first, then each Auger electron (original order).
