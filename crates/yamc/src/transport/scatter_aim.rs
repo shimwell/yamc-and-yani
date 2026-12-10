@@ -67,6 +67,16 @@ pub(crate) const TOWARD: usize = 1;
 pub(crate) const DEFENSIVE: f64 = 0.3;
 /// Optical depth within which a target counts as in sight of a bin.
 const SIGHT_TAU: f64 = 5.0;
+/// Points tried in a voxel when judging whether a target is in sight of it.
+/// Down a duct a target is seen only from inside the duct and from the wall
+/// within a mean free path or so of it, and the duct's mouth can fill a small
+/// corner of a voxel: behind an offset duct, eight points missed it in most
+/// such voxels, their scatters went unaimed, and a photon scattered down the
+/// duct there arrived rouletted up to the voxel's window, one history
+/// carrying a run.
+const SIGHT_POINTS: usize = 64;
+/// Points tried in the targets' boxes for each point in a voxel.
+const SIGHT_TARGET_POINTS: usize = 16;
 /// Photon energy (eV) at which sight is judged.
 const SIGHT_ENERGY: f64 = 1.0e5;
 /// Optical depth past which a ray's track no longer counts.
@@ -794,10 +804,10 @@ impl ScatterAimSetup {
     }
 
     /// Whether some target is in sight of `voxel` of `wa`'s window set
-    /// `ww`: an uncollided ray between one of eight points in the voxel and
-    /// one of sixteen in the targets' boxes crosses a target within
-    /// [`SIGHT_TAU`] at [`SIGHT_ENERGY`]. Worked out once per voxel, from
-    /// points that depend only on the voxel.
+    /// `ww`: an uncollided ray between one of [`SIGHT_POINTS`] points in the
+    /// voxel and one of [`SIGHT_TARGET_POINTS`] in the targets' boxes crosses
+    /// a target within [`SIGHT_TAU`] at [`SIGHT_ENERGY`]. Worked out once per
+    /// voxel, from points that depend only on the voxel.
     fn in_sight(
         &self,
         wa: &WindowAim,
@@ -821,9 +831,9 @@ impl ScatterAimSetup {
         let mut next = uniforms(voxel as u64);
         let mut seen = false;
         let mut lengths = [0.0];
-        'search: for _ in 0..8 {
+        'search: for _ in 0..SIGHT_POINTS {
             let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
-            for k in 0..16 {
+            for k in 0..SIGHT_TARGET_POINTS {
                 let t = k % self.targets.len();
                 let target = &self.targets[t];
                 let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
