@@ -160,7 +160,7 @@ def test_a_run_says_which_steps_a_few_histories_carry(runs):
     assert stats["split_events"] + stats["roulette_kills"] + stats["roulette_survivals"] > 0
     # Converting units keeps them.
     assert analog.to("1/(cm2 s)").diagnose() == analog.diagnose()
-    assert analog.to("1/(cm2 s)").variance_of_variance == analog.variance_of_variance
+    np.testing.assert_array_equal(analog.to("1/(cm2 s)").variance_of_variance, analog.variance_of_variance)
 
 
 def test_windows_serve_only_their_schedule(windows):
