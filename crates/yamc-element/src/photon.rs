@@ -901,23 +901,9 @@ impl PhotonInteraction {
     /// # Returns
     /// Cosine of the scattering angle, mu in [-1, 1].
     pub fn rayleigh_scatter<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> f64 {
-        self.rayleigh_scatter_counted(alpha, rng).0
-    }
-
-    /// [`Self::rayleigh_scatter`], with the number of trials its rejection
-    /// loop drew. The count is independent of the cosine kept and averages
-    /// to the inverse of the acceptance probability, so it turns
-    /// [`Self::rayleigh_trial_density`] into the density of the cosine.
-    pub fn rayleigh_scatter_counted<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        rng: &mut R,
-    ) -> (f64, u32) {
         let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
-        let mut trials = 0u32;
 
         loop {
-            trials = trials.saturating_add(1);
             // Maximum value of x^2
             let x2_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
 
@@ -947,45 +933,9 @@ impl PhotonInteraction {
 
             // Rejection: accept with probability 0.5 * (1 + mu^2)
             if rng.random::<f64>() < 0.5 * (1.0 + mu * mu) {
-                return (mu, trials);
+                return mu;
             }
         }
-    }
-
-    /// The density in the cosine `mu` of a trial of
-    /// [`Self::rayleigh_scatter`]'s loop times the probability the trial is
-    /// kept: the cosine's density times the loop's acceptance probability.
-    /// A trial draws x^2 by inverting the integrated form factor linearly
-    /// between its table points, so x^2 has the table's slope over the
-    /// form factor at x^2_max as its density, out to where the inverse
-    /// reaches that value.
-    pub fn rayleigh_trial_density(&self, alpha: f64, mu: f64) -> f64 {
-        let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
-        let n = x.len().min(y.len());
-        let x2_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
-        let f_max = self.coherent_int_form_factor.evaluate(x2_max);
-        if n < 2 || x2_max.is_nan() || x2_max <= 0.0 || f_max.is_nan() || f_max <= 0.0 {
-            return 0.0;
-        }
-        let x2 = 0.5 * (1.0 - mu) * x2_max;
-        // The interval whose share of the integrated form factor maps onto
-        // x2, as the sampler's inverse picks it (the first and last
-        // extended).
-        let i = x[..n]
-            .partition_point(|&v| v < x2)
-            .saturating_sub(1)
-            .min(n - 2);
-        let dx = x[i + 1] - x[i];
-        let dy = y[i + 1] - y[i];
-        if dx.abs() <= 0.0 || dy.abs() <= 1e-30 {
-            return 0.0;
-        }
-        let slope = dy / dx;
-        let f = y[i] + (x2 - x[i]) * slope;
-        if f < 0.0 || f > f_max {
-            return 0.0;
-        }
-        slope / f_max * 0.5 * x2_max * 0.5 * (1.0 + mu * mu)
     }
 
     /// Compton (incoherent) scattering -- sample outgoing energy and angle.
@@ -2617,67 +2567,49 @@ mod tests {
         );
     }
 
-    /// The trial densities of the Compton and Rayleigh samplers integrate
-    /// to the inverse of their mean trial counts, and their running
-    /// integrals over that match the cosines drawn.
+    /// The Compton sampler's trial density integrates to the inverse of its
+    /// mean trial count, and its running integral over that matches the
+    /// cosines drawn.
     #[test]
-    fn trial_densities_match_the_samplers() {
+    fn compton_trial_density_matches_the_sampler() {
         use rand::rngs::StdRng;
         use rand::SeedableRng;
-        type Draw<'a> = dyn Fn(&mut StdRng) -> (f64, u32) + 'a;
-        type Density<'a> = dyn Fn(f64) -> f64 + 'a;
         let mut rng = StdRng::seed_from_u64(9);
         let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
         let cuts = [-0.9, -0.5, 0.0, 0.5, 0.9, 0.99];
         for energy in [5.0e3, 3.0e4, 1.0e5, 1.0e6] {
             let alpha = energy / MASS_ELECTRON_EV;
-            let samplers: [(&str, &Draw, &Density); 2] = [
-                (
-                    "compton",
-                    &|rng| {
-                        let (_, mu, t) = fe.compton_angle_counted(alpha, rng);
-                        (mu, t)
-                    },
-                    &|mu| fe.compton_trial_density(alpha, mu),
-                ),
-                (
-                    "rayleigh",
-                    &|rng| fe.rayleigh_scatter_counted(alpha, rng),
-                    &|mu| fe.rayleigh_trial_density(alpha, mu),
-                ),
-            ];
-            for (name, draw, density) in samplers {
-                // The density's running integral, midpoint rule on a fine grid.
-                let m = 400_000;
-                let h = 2.0 / m as f64;
-                let mut running = vec![0.0; m + 1];
-                for k in 0..m {
-                    running[k + 1] = running[k] + density(-1.0 + (k as f64 + 0.5) * h) * h;
+            // The density's running integral, midpoint rule on a fine grid.
+            let m = 400_000;
+            let h = 2.0 / m as f64;
+            let mut running = vec![0.0; m + 1];
+            for k in 0..m {
+                running[k + 1] =
+                    running[k] + fe.compton_trial_density(alpha, -1.0 + (k as f64 + 0.5) * h) * h;
+            }
+            let accept = running[m];
+            let samples = 400_000;
+            let mut trials = 0u64;
+            let mut below = [0usize; 6];
+            for _ in 0..samples {
+                let (_, mu, t) = fe.compton_angle_counted(alpha, &mut rng);
+                trials += u64::from(t);
+                for (b, &c) in below.iter_mut().zip(&cuts) {
+                    *b += usize::from(mu < c);
                 }
-                let accept = running[m];
-                let samples = 400_000;
-                let mut trials = 0u64;
-                let mut below = [0usize; 6];
-                for _ in 0..samples {
-                    let (mu, t) = draw(&mut rng);
-                    trials += u64::from(t);
-                    for (b, &c) in below.iter_mut().zip(&cuts) {
-                        *b += usize::from(mu < c);
-                    }
-                }
-                let mean_trials = trials as f64 / samples as f64;
+            }
+            let mean_trials = trials as f64 / samples as f64;
+            assert!(
+                (accept * mean_trials - 1.0).abs() < 6e-3,
+                "at {energy} eV: integral {accept}, mean trials {mean_trials}"
+            );
+            for (&b, &c) in below.iter().zip(&cuts) {
+                let want = running[((c + 1.0) / h).round() as usize] / accept;
+                let got = b as f64 / samples as f64;
                 assert!(
-                    (accept * mean_trials - 1.0).abs() < 6e-3,
-                    "{name} at {energy} eV: integral {accept}, mean trials {mean_trials}"
+                    (got - want).abs() < 4e-3,
+                    "at {energy} eV: P(mu < {c}) {got} vs {want}"
                 );
-                for (&b, &c) in below.iter().zip(&cuts) {
-                    let want = running[((c + 1.0) / h).round() as usize] / accept;
-                    let got = b as f64 / samples as f64;
-                    assert!(
-                        (got - want).abs() < 4e-3,
-                        "{name} at {energy} eV: P(mu < {c}) {got} vs {want}"
-                    );
-                }
             }
         }
     }

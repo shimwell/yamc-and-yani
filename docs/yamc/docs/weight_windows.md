@@ -1064,8 +1064,8 @@ says and how much uncollided track its ray makes in a tally region, on the
 windows' scale.
 
 Eight physical draws find the narrow cone that streams up a duct only as
-often as the physics sends a photon there, so the scatter also draws one
-outcome heading straight at a tally region. That outcome counts for
+often as the physics sends a photon there, so an incoherent scatter also
+draws one outcome heading straight at a tally region. That outcome counts for
 the physics' chance of the direction over its own; the physical draws heading
 into a region count for nothing, so each direction is still covered exactly
 once. The streaming direction is then found at every scatter, with the small

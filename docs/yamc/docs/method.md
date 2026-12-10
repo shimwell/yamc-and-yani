@@ -493,12 +493,10 @@ with $P$ the chance a Klein-Nishina draw is kept, not known in closed form.
 The number of Klein-Nishina draws a physical outcome took is independent of
 the cosine it kept and averages to $1/P$, so the mean count over the $n$
 physical draws stands in for $1/P$ and the expectation is unchanged. A
-coherent scatter draws $x^2 \propto 1 - \mu$ by inverting the integrated
-form factor $F(x^2)$ linearly between its table points and keeps it with
-probability $(1 + \mu^2)/2$, so there $p(\Omega)$ is the table's slope
-$dF/dx^2$ over $F(x^2_{\max})$, times $x^2_{\max}/2$ and $(1 + \mu^2)/2$,
-over $2 \pi P$, with $1/P$ estimated the same way. A prompt photon emitted
-evenly by a neutron collision is aimed the same way, with $p = 1/4\pi$.
+prompt photon emitted evenly by a neutron collision is aimed the same way,
+with $p = 1/4\pi$. Coherent scatters keep to their physical draws: their
+density is sharply forward at high energy, so an even draw over a box seldom
+lands in the peak and carries a large share when it does.
 
 An outcome's importance is the larger of the inverse lower bound of its
 window toward its direction and its streaming importance: the expected

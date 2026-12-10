@@ -29,7 +29,7 @@
 //! about `(1 + DEFENSIVE) / CANDIDATES`: a photon scattering into a narrow
 //! duct still arrives heavy, about eight times lighter and as many times
 //! as often.
-//! A scatter therefore also draws [`TOWARD`] outcomes heading
+//! An incoherent scatter therefore also draws [`TOWARD`] outcomes heading
 //! at even points of the targets' boxes. Each stands for its physical
 //! density over its density of being drawn so; the physical draws heading
 //! into a box stand for nothing, so every direction is covered exactly
@@ -37,8 +37,10 @@
 //! scatter's acceptance probability, which the physical draws' trial
 //! counts estimate without bias. The streaming direction is then drawn
 //! every time, with the small weight its physical density gives it.
-//! Coherent scatters and prompt photons emitted evenly draw toward the
-//! targets the same way.
+//! Prompt photons emitted evenly draw toward the targets the same way.
+//! Coherent scatters do not: their density is sharply forward at high
+//! energy, and an even draw over a box seldom lands in the peak but
+//! carries a large share when it does.
 //!
 //! A scatter aims only in a window bin from which a target is in sight
 //! (an uncollided ray reaches it within [`SIGHT_TAU`] mean free paths at

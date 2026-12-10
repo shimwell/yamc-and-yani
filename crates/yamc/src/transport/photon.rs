@@ -259,18 +259,15 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
     let (mu, phi) = match aim {
         Some(aim) => {
             let energy = particle.energy;
-            let trial_density = |mu: f64| (element.rayleigh_trial_density(alpha, mu), energy);
+            // No draw toward the targets: the coherent density is sharply
+            // forward at high energy, and an even draw over a target's box
+            // seldom lands in the peak but carries a large share when it does.
             let aimed = aim.resample(
                 particle,
                 0.0,
                 rng,
-                |rng| {
-                    let (mu, trials) = element.rayleigh_scatter_counted(alpha, rng);
-                    (mu, energy, trials)
-                },
-                Some(&Toward {
-                    trial_density: &trial_density,
-                }),
+                |rng| (element.rayleigh_scatter(alpha, rng), energy, 1),
+                None,
             );
             particle.weight *= aimed.factor;
             collision.weight_factor = aimed.factor;
