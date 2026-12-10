@@ -1078,12 +1078,15 @@ boxes of photon tallies binned by a mesh. A tally binned by material or
 surface, or with neither cells nor a mesh, gives none, nor does a region
 whose box is over a quarter of the geometry's (there is nowhere in
 particular to aim), and with more than 32 regions none is aimed at. A scatter
-aims only where a region is in sight (an uncollided ray reaches it within 5
-mean free paths at 100 keV) and at least twice as important as where it is,
-so in the bulk of a shield the windows alone guide the photons. Whether a
-voxel sees a region is worked out the first time a photon scatters in it and
-kept, with the rest of the aim's setup, for the model's later runs while its
-tallies, materials and windows stay the same.
+aims only where a region is in sight (an uncollided ray from one of 64
+points in the voxel reaches it within 5 mean free paths at 100 keV) and at
+least twice as important as where it is, so in the bulk of a shield the
+windows alone guide the photons. Many points, because down a duct a region
+is seen only from inside the duct and from the wall within a mean free path
+or so of it, which at the duct's mouth can be a small corner of a voxel.
+Whether a voxel sees a region is worked out the first time a photon scatters
+in it and kept, with the rest of the aim's setup, for the model's later runs
+while its tallies, materials and windows stay the same.
 
 <!-- doctest: skip -->
 ```python
@@ -1107,17 +1110,19 @@ the rare heavy history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 25 / 20 | 284 / 221 |
-| Photons, dogleg duct | 127 / 176 | 128 / 172 |
-| Photons, no duct | 233 / 183 | 304 / 205 |
-| Photons, 10 cm tungsten, no duct | 331 / 507 | 328 / 467 |
-| Neutrons, duct offset from the source, prompt photons | 0.69 / 0.08 | 5.1 / 8.6 |
+| Photons, duct offset from the source (no line of sight) | 26 / 29 | 228 / 360 |
+| Photons, dogleg duct | 185 / 183 | 152 / 159 |
+| Photons, no duct | 306 / 367 | 314 / 356 |
+| Photons, 10 cm tungsten, no duct | 632 / 563 | 695 / 530 |
+| Neutrons, duct offset from the source, prompt photons | 0.61 / 1.8 | 12.6 / 3.1 |
 
-Without aiming the coupled duct case is heavy-tailed: one run of the 1,000
-carries half the variance, so the figure swings from one set of windows to
-the next (0.69 against 0.08). Aimed, half the variance takes 6 and 43 runs.
-In the dogleg duct the aim's extra CPU (about 60%) cancels its smaller error,
-and where nothing streams (the tungsten slab) it costs up to a tenth.
+Without aiming the coupled duct case is heavy-tailed: with the first set of
+windows one run of the 1,000 carries half the variance. Aimed, half the
+variance takes 22 and 3 runs: the second set still draws a few heavy runs,
+photons scattered down the duct from the wall of a voxel that touches it only
+along an edge. In the dogleg duct the aim's extra CPU (about 80%) outweighs
+its smaller error, and where nothing streams (the two slabs) it changes
+little.
 
 ## Checks before a run
 
