@@ -1055,20 +1055,21 @@ there: a handful of such histories can carry a run's variance, and the run
 looks converged until one arrives.
 
 Photon windows therefore aim scatters (``scatter_aim``, on by default). A
-coherent or incoherent scatter in a bin with a tally region in sight draws
-eight outcomes from the physical sampler, keeps one with a probability that
-grows with its importance, and corrects the weight so every result's
-expectation is unchanged (see [the method](method.md#aimed-photon-scatters)).
+coherent scatter in a bin with a tally region in sight draws eight outcomes
+from the physical sampler, keeps one with a probability that grows with its
+importance, and corrects the weight so every result's expectation is
+unchanged (see [the method](method.md#aimed-photon-scatters)).
 An outcome's importance is the larger of what its window toward its direction
 says and how much uncollided track its ray makes in a tally region, on the
 windows' scale.
 
 Eight physical draws find the narrow cone that streams up a duct only as
-often as the physics sends a photon there, so an incoherent scatter also
-draws one outcome heading straight at a tally region. That outcome counts for
-the physics' chance of the direction over its own; the physical draws heading
-into a region count for nothing, so each direction is still covered exactly
-once. The streaming direction is then found at every scatter, with the small
+often as the physics sends a photon there, so an incoherent scatter instead
+draws one outcome heading straight at a tally region, beside two physical
+ones. That outcome counts for the physics' chance of the direction over its
+own; the physical draws heading into a region count for nothing, so each
+direction is still covered exactly once, and the physical draws only have to
+cover the directions away from the regions. The streaming direction is then found at every scatter, with the small
 weight the physics gives it, and the photons it sends up the duct arrive near
 the weight the windows expect there. Prompt photons emitted evenly by neutron
 collisions in such a bin are aimed the same way when they are born.
@@ -1110,19 +1111,19 @@ the rare heavy history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 26 / 29 | 228 / 360 |
-| Photons, dogleg duct | 185 / 183 | 152 / 159 |
-| Photons, no duct | 306 / 367 | 314 / 356 |
-| Photons, 10 cm tungsten, no duct | 632 / 563 | 695 / 530 |
-| Neutrons, duct offset from the source, prompt photons | 0.61 / 1.8 | 12.6 / 3.1 |
+| Photons, duct offset from the source (no line of sight) | 33 / 25 | 395 / 385 |
+| Photons, dogleg duct | 227 / 200 | 234 / 214 |
+| Photons, no duct | 359 / 377 | 385 / 291 |
+| Photons, 10 cm tungsten, no duct | 548 / 585 | 574 / 534 |
+| Neutrons, duct offset from the source, prompt photons | 1.7 / 2.0 | 9.6 / 13.0 |
 
-Without aiming the coupled duct case is heavy-tailed: with the first set of
-windows one run of the 1,000 carries half the variance. Aimed, half the
-variance takes 22 and 3 runs: the second set still draws a few heavy runs,
-photons scattered down the duct from the wall of a voxel that touches it only
-along an edge. In the dogleg duct the aim's extra CPU (about 80%) outweighs
-its smaller error, and where nothing streams (the two slabs) it changes
-little.
+Without aiming the coupled duct case is heavy-tailed: half the variance comes
+from 5 or 6 runs of the 1,000. Aimed, it takes 5 and 18: the first set still
+draws a few heavy runs, the heaviest an annihilation photon (these are not
+aimed) born in the wall at the duct's entrance and streaming up it. In the
+dogleg duct the aim about pays for its extra CPU (about 40%), and where
+nothing streams (the two slabs) it moves the figure of merit within about a
+quarter either way.
 
 ## Checks before a run
 
