@@ -71,6 +71,10 @@ const SIGHT_TAU: f64 = 5.0;
 const SIGHT_ENERGY: f64 = 1.0e5;
 /// Optical depth past which a ray's track no longer counts.
 const TRACE_TAU: f64 = 25.0;
+/// How much [`can_beat`]'s bound is raised before it is compared, so
+/// rounding in the lengths summed later cannot make a trace stop where
+/// following the ray on would have let streaming win.
+const BEAT_MARGIN: f64 = 1.01;
 /// Most targets taken from the tallies; more mean a tally spread over the
 /// model, with nowhere in particular to aim.
 const MAX_TARGETS: usize = 32;
@@ -328,6 +332,60 @@ fn ray_box(pos: [f64; 3], dir: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<(
         }
     }
     Some((t0, t1))
+}
+
+/// Adds to `lengths` the expected uncollided track length in each of
+/// `active`'s targets along a stretch starting `s` along the ray, at
+/// optical depth `tau` where it starts, with total cross section `sigma`.
+/// `within(target, enter, leave)` gives the part of the stretch in the
+/// target, if any.
+fn gather(
+    active: &[(usize, f64, f64)],
+    lengths: &mut [f64],
+    tau: f64,
+    sigma: f64,
+    s: f64,
+    within: impl Fn(usize, f64, f64) -> Option<(f64, f64)>,
+) {
+    for (k, &(t, enter, leave)) in active.iter().enumerate() {
+        let Some((u0, u1)) = within(t, enter, leave) else {
+            continue;
+        };
+        if u1 <= u0 {
+            continue;
+        }
+        let len = u1 - u0;
+        let through = if sigma * len > 1e-9 {
+            (1.0 - (-sigma * len).exp()) / sigma
+        } else {
+            len
+        };
+        lengths[k] += (-(tau + sigma * (u0 - s))).exp() * through;
+    }
+}
+
+/// Whether some target of `active` could still score above `value`, its
+/// length times its scale, once the ray has reached `end` at optical depth
+/// `tau`: the length gathered so far plus the rest of its box's chord,
+/// uncollided at most `exp(-tau)`. [`BEAT_MARGIN`] covers rounding in the
+/// lengths still to come. When it is false, following the ray on cannot
+/// make any target beat `value`.
+fn can_beat(
+    active: &[(usize, f64, f64)],
+    scales: &[f64],
+    lengths: &[f64],
+    tau: f64,
+    end: f64,
+    value: f64,
+) -> bool {
+    let left = (-tau).exp();
+    active
+        .iter()
+        .zip(scales)
+        .zip(lengths)
+        .any(|((&(_, enter, leave), &scale), &length)| {
+            (length + left * (leave - end.max(enter)).max(0.0)) * scale * BEAT_MARGIN > value
+        })
 }
 
 /// Walks the ray from `start` heading `dir` cell by cell (configuration
@@ -690,6 +748,12 @@ impl ScatterAimSetup {
     /// where the ray enters and leaves its box), added to `lengths`,
     /// following the ray no further than optical depth `max_tau` or the
     /// farthest box exit.
+    ///
+    /// With `beat` = (`value`, `scales`), the ray is also left once no
+    /// target's length times its scale can exceed `value` any more: the
+    /// length so far plus the rest of its box's chord, uncollided at most
+    /// `exp(-tau)`. Whether some target beats `value` is then the same as
+    /// if the ray were followed on.
     #[allow(clippy::too_many_arguments)]
     fn track(
         &self,
@@ -699,6 +763,7 @@ impl ScatterAimSetup {
         dir: [f64; 3],
         energy: f64,
         max_tau: f64,
+        beat: Option<(f64, &[f64])>,
         active: &[(usize, f64, f64)],
         lengths: &mut [f64],
     ) {
@@ -706,25 +771,25 @@ impl ScatterAimSetup {
         let mut tau = 0.0;
         walk(geometry, config, pos, dir, |cell, s, d| {
             let sigma = self.sigma_at(cell, energy);
-            for (k, &(t, enter, leave)) in active.iter().enumerate() {
-                let (u0, u1) = match self.targets[t].cell {
-                    Some(c) if c == cell => (s, s + d),
-                    Some(_) => continue,
-                    None => (s.max(enter), (s + d).min(leave)),
-                };
-                if u1 <= u0 {
-                    continue;
-                }
-                let len = u1 - u0;
-                let through = if sigma * len > 1e-9 {
-                    (1.0 - (-sigma * len).exp()) / sigma
-                } else {
-                    len
-                };
-                lengths[k] += (-(tau + sigma * (u0 - s))).exp() * through;
-            }
+            gather(
+                active,
+                lengths,
+                tau,
+                sigma,
+                s,
+                |t, enter, leave| match self.targets[t].cell {
+                    Some(c) if c == cell => Some((s, s + d)),
+                    Some(_) => None,
+                    None => Some((s.max(enter), (s + d).min(leave))),
+                },
+            );
             tau += sigma * d;
-            tau <= max_tau && s + d < reach
+            let end = s + d;
+            tau <= max_tau
+                && end < reach
+                && beat.is_none_or(|(value, scales)| {
+                    can_beat(active, scales, lengths, tau, end, value)
+                })
         });
     }
 
@@ -780,6 +845,7 @@ impl ScatterAimSetup {
                     dir,
                     SIGHT_ENERGY,
                     SIGHT_TAU,
+                    None,
                     &[(t, enter, leave)],
                     &mut lengths,
                 );
@@ -892,6 +958,7 @@ impl ScatterAim<'_> {
             dir,
             energy,
             TRACE_TAU,
+            Some((windowed, &scales[..n])),
             &active[..n],
             &mut lengths[..n],
         );
@@ -1140,6 +1207,60 @@ mod tests {
             // The box's cone is kept far more often than physically.
             assert!(kept_in_box > samples / 2, "{name}: {kept_in_box}");
         }
+    }
+
+    /// Wherever `can_beat` says no target can beat the window any more, the
+    /// ray followed to the end leaves no target beating it either, so a
+    /// trace stopped there gives the same verdict: random rays of void and
+    /// absorbing stretches through up to three boxes, scales and windows
+    /// over many decades.
+    #[test]
+    fn a_stopped_trace_cannot_have_beaten_the_window() {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let mut stops = 0;
+        let mut close = 0;
+        for _ in 0..20_000 {
+            let n = rng.random_range(1..=3);
+            let active: Vec<(usize, f64, f64)> = (0..n)
+                .map(|t| {
+                    let enter = rng.random_range(0.0..30.0);
+                    (t, enter, enter + rng.random_range(0.1..10.0))
+                })
+                .collect();
+            let scales: Vec<f64> = (0..n)
+                .map(|_| 10f64.powf(rng.random_range(-1.0..6.0)))
+                .collect();
+            let value = 10f64.powf(rng.random_range(-2.0..4.0));
+            let mut lengths = vec![0.0; n];
+            let (mut tau, mut s) = (0.0, 0.0);
+            let mut stopped = false;
+            for _ in 0..40 {
+                let d = rng.random_range(0.01..2.0);
+                let sigma = if rng.random_bool(0.3) {
+                    0.0
+                } else {
+                    10f64.powf(rng.random_range(-3.0..1.0))
+                };
+                gather(&active, &mut lengths, tau, sigma, s, |_, enter, leave| {
+                    Some((s.max(enter), (s + d).min(leave)))
+                });
+                tau += sigma * d;
+                s += d;
+                stopped |= !can_beat(&active, &scales, &lengths, tau, s, value);
+            }
+            let best = lengths
+                .iter()
+                .zip(&scales)
+                .map(|(l, k)| l * k)
+                .fold(0.0, f64::max);
+            if stopped {
+                stops += 1;
+                assert!(best <= value, "stopped, but {best} beats {value}");
+                close += usize::from(best > 0.5 * value);
+            }
+        }
+        assert!(stops > 2_000 && close > 20, "{stops} stops, {close} close");
     }
 
     #[test]
