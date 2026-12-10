@@ -33,7 +33,6 @@ Uses the ``tests/`` fixtures (Fe54-58 neutron + Fe photon data + the SFR chain).
 
 Run (from the repo root):  python examples/python/shutdown_dose_changing_machine.py
 """
-import numpy as np
 import yamc
 
 DATA_DIR = "tests"
@@ -124,5 +123,5 @@ for label, t, mean, std in zip(labels, dose.times, dose.mean, dose.std_dev):
     print(f"{label:>16}  t={t / 86400:6.1f} d   flux {mean[0]:.3e} +/- {std[0]:.1e} photon-cm/s")
 
 # The plug dominates once it is parked in the hot cell.
-worst = max(dose.by_nuclide, key=lambda n: np.array(dose.by_nuclide[n])[3].sum())
+worst = max(dose.by_nuclide, key=lambda n: dose.by_nuclide[n][3].sum())
 print(f"largest contributor once the plug is pulled out: {worst}")

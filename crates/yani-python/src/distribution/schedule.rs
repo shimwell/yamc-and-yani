@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use numpy::{PyArray1, PyArrayMethods};
 #[cfg(feature = "transport")]
 use pyo3::exceptions::PyIndexError;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -522,9 +523,10 @@ pub fn cooldown_to(times: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<PyCooldown>> {
 
 /// The result of time-correcting a tally: dose at the selected cooling step(s).
 ///
-/// `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
-/// int) or 2-D (one row per selected step). `by_nuclide` maps each parent
-/// radionuclide to its mean contribution, in the same shape. `times` is the
+/// `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+/// ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
+/// maps each parent radionuclide to its mean contribution, an array in the
+/// same shape. `times` is the
 /// elapsed time (seconds) at the end of each selected step.
 ///
 /// The values are per bin, in ``units``: the tally's unit per source
@@ -537,6 +539,9 @@ pub fn cooldown_to(times: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<PyCooldown>> {
 pub struct PyDoseResult {
     mean: Py<PyAny>,
     std_dev: Py<PyAny>,
+    /// The radionuclides of `by_nuclide`'s first axis, in order.
+    nuclides: Vec<String>,
+    /// Every radionuclide's contribution in one array, `(nuclides, *mean.shape)`.
     by_nuclide: Py<PyAny>,
     times: Py<PyAny>,
     data_std_dev: Option<Py<PyAny>>,
@@ -573,14 +578,12 @@ impl PyDoseResult {
         units: Vec<String>,
         volumes: Option<Vec<f64>>,
     ) -> PyResult<Self> {
-        let by_nuc = PyDict::new(py);
-        for (name, rows) in by_nuclide {
-            by_nuc.set_item(name, shape_rows(py, rows, false)?)?;
-        }
+        let (nuclides, by_nuclide) = nuclide_array(py, by_nuclide, &row_shape(&mean, false))?;
         Ok(Self {
             mean: shape_rows(py, mean, false)?,
             std_dev: shape_rows(py, std_dev, false)?,
-            by_nuclide: by_nuc.into_any().unbind(),
+            nuclides,
+            by_nuclide,
             times: times.into_pyobject(py)?.into_any().unbind(),
             data_std_dev: None,
             data_std_dev_standard_error: None,
@@ -618,29 +621,10 @@ impl PyDoseResult {
         Ok(self)
     }
 
-    /// Each array value times its bin's factor, keeping the shape.
-    fn scaled(&self, py: Python<'_>, obj: &Py<PyAny>, factors: &[f64]) -> PyResult<Py<PyAny>> {
-        let scale = |row: Vec<f64>| -> Vec<f64> {
-            row.into_iter().zip(factors).map(|(v, f)| v * f).collect()
-        };
-        if self.single {
-            let row: Vec<f64> = obj.bind(py).extract()?;
-            Ok(scale(row).into_pyobject(py)?.into_any().unbind())
-        } else {
-            let rows: Vec<Vec<f64>> = obj.bind(py).extract()?;
-            let rows: Vec<Vec<f64>> = rows.into_iter().map(scale).collect();
-            Ok(PyList::new(py, rows)?.into_any().unbind())
-        }
-    }
-
     /// The number of values in a row.
     fn row_len(&self, py: Python<'_>) -> PyResult<usize> {
-        if self.single {
-            Ok(self.mean.bind(py).len()?)
-        } else {
-            let rows: Vec<Vec<f64>> = self.mean.bind(py).extract()?;
-            Ok(rows.first().map_or(0, Vec::len))
-        }
+        let shape: Vec<usize> = self.mean.bind(py).getattr("shape")?.extract()?;
+        Ok(shape.last().copied().unwrap_or(0))
     }
 }
 
@@ -727,11 +711,17 @@ impl PyDoseResult {
         self.data_uncertainty_info.as_ref().map(|v| v.clone_ref(py))
     }
 
-    /// Per-radionuclide mean contribution: ``{nuclide: values}`` in the same
-    /// shape as `mean`.
+    /// Per-radionuclide mean contribution: ``{nuclide: values}``, each an
+    /// array in the shape of `mean`. The values are views into one array, so
+    /// the dict costs no copy.
     #[getter]
-    fn by_nuclide(&self, py: Python<'_>) -> Py<PyAny> {
-        self.by_nuclide.clone_ref(py)
+    fn by_nuclide<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let values = self.by_nuclide.bind(py);
+        let dict = PyDict::new(py);
+        for (i, name) in self.nuclides.iter().enumerate() {
+            dict.set_item(name, values.get_item(i)?)?;
+        }
+        Ok(dict)
     }
 
     /// Elapsed time (seconds) at the end of each selected step.
@@ -827,17 +817,16 @@ impl PyDoseResult {
                     .map_err(PyValueError::new_err)?,
             );
         }
-        let opt = |o: &Option<Py<PyAny>>| -> PyResult<Option<Py<PyAny>>> {
-            o.as_ref().map(|v| self.scaled(py, v, &factors)).transpose()
-        };
-        let by_nuclide = PyDict::new(py);
-        for (name, values) in self.by_nuclide.bind(py).cast::<PyDict>()?.iter() {
-            by_nuclide.set_item(name, self.scaled(py, &values.unbind(), &factors)?)?;
-        }
+        // Broadcast along the last (bin) axis, whatever the array's rank.
+        let factors = PyArray1::from_vec(py, factors);
+        let scaled =
+            |v: &Py<PyAny>| -> PyResult<Py<PyAny>> { Ok(v.bind(py).mul(&factors)?.unbind()) };
+        let opt = |o: &Option<Py<PyAny>>| o.as_ref().map(scaled).transpose();
         Ok(Self {
-            mean: self.scaled(py, &self.mean, &factors)?,
-            std_dev: self.scaled(py, &self.std_dev, &factors)?,
-            by_nuclide: by_nuclide.into_any().unbind(),
+            mean: scaled(&self.mean)?,
+            std_dev: scaled(&self.std_dev)?,
+            nuclides: self.nuclides.clone(),
+            by_nuclide: scaled(&self.by_nuclide)?,
             times: self.times.clone_ref(py),
             data_std_dev: opt(&self.data_std_dev)?,
             data_std_dev_standard_error: opt(&self.data_std_dev_standard_error)?,
@@ -1317,6 +1306,8 @@ impl PyPulseSchedule {
         }
 
         // Shape the output: drop the step dimension for a single int selection.
+        let (nuclides, by_nuclide) =
+            nuclide_array(py, by_nuclide, &row_shape(&total_mean, single))?;
         let mean_obj = shape_rows(py, total_mean, single)?;
         let std_obj = shape_rows(py, total_std, single)?;
         let times_obj: Py<PyAny> = if single {
@@ -1325,15 +1316,11 @@ impl PyPulseSchedule {
             times.into_pyobject(py)?.into_any().unbind()
         };
 
-        let by_nuc_dict = PyDict::new(py);
-        for (name, rows) in by_nuclide {
-            by_nuc_dict.set_item(name, shape_rows(py, rows, single)?)?;
-        }
-
         Ok(PyDoseResult {
             mean: mean_obj,
             std_dev: std_obj,
-            by_nuclide: by_nuc_dict.into_any().unbind(),
+            nuclides,
+            by_nuclide,
             times: times_obj,
             data_std_dev,
             data_std_dev_standard_error,
@@ -1691,13 +1678,54 @@ fn resolve_steps(steps: Option<&Bound<'_, PyAny>>, n: usize) -> PyResult<(Vec<us
     }
 }
 
-/// Turn per-step rows into a Python object: a flat 1-D list for a single
-/// selected step, else a 2-D list (one row per step).
-fn shape_rows(py: Python<'_>, mut rows: Vec<Vec<f64>>, single: bool) -> PyResult<Py<PyAny>> {
+/// The shape of per-step rows as an array: `(width,)` for a single selected
+/// step, else `(rows, width)`.
+fn row_shape(rows: &[Vec<f64>], single: bool) -> Vec<usize> {
+    let width = rows.first().map_or(0, Vec::len);
     if single {
-        let row = rows.pop().unwrap_or_default();
-        Ok(row.into_pyobject(py)?.into_any().unbind())
+        vec![width]
     } else {
-        Ok(PyList::new(py, rows)?.into_any().unbind())
+        vec![rows.len(), width]
     }
+}
+
+/// `rows` flattened, consuming each as it is copied so the peak is one copy
+/// plus a row, into a float64 array of `shape`.
+fn array(
+    py: Python<'_>,
+    rows: impl IntoIterator<Item = Vec<f64>>,
+    shape: &[usize],
+) -> PyResult<Py<PyAny>> {
+    let mut flat = Vec::with_capacity(shape.iter().product());
+    for row in rows {
+        flat.extend(row);
+    }
+    Ok(PyArray1::from_vec(py, flat)
+        .reshape(shape)?
+        .into_any()
+        .unbind())
+}
+
+/// Per-step rows as a float64 array: 1-D for a single selected step, else
+/// 2-D (one row per step).
+fn shape_rows(py: Python<'_>, rows: Vec<Vec<f64>>, single: bool) -> PyResult<Py<PyAny>> {
+    let shape = row_shape(&rows, single);
+    array(py, rows, &shape)
+}
+
+/// Each radionuclide's rows stacked into one float64 array of shape
+/// `(nuclides, *row_shape)`, with the radionuclides in order.
+fn nuclide_array(
+    py: Python<'_>,
+    by_nuclide: BTreeMap<String, Vec<Vec<f64>>>,
+    row_shape: &[usize],
+) -> PyResult<(Vec<String>, Py<PyAny>)> {
+    let names: Vec<String> = by_nuclide.keys().cloned().collect();
+    let shape: Vec<usize> = std::iter::once(names.len())
+        .chain(row_shape.iter().copied())
+        .collect();
+    Ok((
+        names,
+        array(py, by_nuclide.into_values().flatten(), &shape)?,
+    ))
 }

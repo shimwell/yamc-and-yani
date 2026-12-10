@@ -190,8 +190,8 @@ cooling steps.
 
 ```python
 steps = ["1 d after shutdown", "plug pulled out", "shield up", "plug in storage"]
-mean = np.array(at_worker.mean)[1:, 0]
-std = np.array(at_worker.std_dev)[1:, 0]
+mean = at_worker.mean[1:, 0]
+std = at_worker.std_dev[1:, 0]
 for name, m, s in zip(steps, mean, std):
     print(f"{name:>20}: {m:7.3g} +/- {s:.2g} Sv/h")
 ```
@@ -208,7 +208,7 @@ vessel's outer surface and the cyan square is the worker. The flat mesh results 
 fastest, so they reshape to (z, y, x), which is ``hall_mesh.shape`` reversed.
 
 ```python
-maps = np.array(hall_dose.mean).reshape(-1, *hall_mesh.shape[::-1])[:, 0]
+maps = hall_dose.mean.reshape(-1, *hall_mesh.shape[::-1])[:, 0]
 fig, axes = plt.subplots(2, 2, figsize=(11, 9), sharex=True, sharey=True, constrained_layout=True)
 vmax = maps[1:].max()
 for ax, step, title in zip(axes.flat, (1, 2, 3, 4), steps):
@@ -232,7 +232,7 @@ fig.savefig("dose_maps.png", dpi=100)
 the photons.
 
 ```python
-by_nuclide = {n: np.array(v)[1:, 0] for n, v in at_worker.by_nuclide.items()}
+by_nuclide = {n: v[1:, 0] for n, v in at_worker.by_nuclide.items()}
 top = sorted(by_nuclide, key=lambda n: -by_nuclide[n][1])[:5]
 for n in top:
     print(f"{n:>6}: " + "  ".join(f"{v:9.3g}" for v in by_nuclide[n]))

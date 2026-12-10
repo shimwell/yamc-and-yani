@@ -157,8 +157,16 @@ def test_by_nuclide_breakdown(dp_result):
     dose = sched.time_correct_tally(dp_result)
     # Fe56 activates to (among others) Mn56, a photon emitter.
     assert "Mn56" in dose.by_nuclide
-    # Each nuclide breakdown has one row per selected step.
-    assert np.array(dose.by_nuclide["Mn56"]).shape[0] == 5
+    # Each nuclide breakdown is an array in the shape of mean, and they sum to it.
+    assert all(v.shape == dose.mean.shape for v in dose.by_nuclide.values())
+    np.testing.assert_allclose(sum(dose.by_nuclide.values()), dose.mean, rtol=1e-9)
+
+
+def test_dose_values_are_float64_arrays(dp_result):
+    dose = _sched(_dt_source()).time_correct_tally(dp_result)
+    for values in (dose.mean, dose.std_dev, *dose.by_nuclide.values()):
+        assert isinstance(values, np.ndarray) and values.dtype == np.float64
+    assert dose.to("m/s").by_nuclide["Mn56"].shape == dose.mean.shape
 
 
 def test_single_int_step_drops_dimension(dp_result):
@@ -166,8 +174,8 @@ def test_single_int_step_drops_dimension(dp_result):
     dose_all = sched.time_correct_tally(dp_result)
     dose_last = sched.time_correct_tally(dp_result, steps=-1)
     # A bare int selects one step and drops the step dimension.
-    assert np.array(dose_last.mean).ndim == 1
-    assert np.allclose(dose_last.mean, np.array(dose_all.mean)[-1])
+    assert dose_last.mean.ndim == 1
+    assert np.allclose(dose_last.mean, dose_all.mean[-1])
     assert isinstance(dose_last.times, float)
 
 

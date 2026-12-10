@@ -105,14 +105,17 @@ given one with ``with_source_strength`` is refused rather than scaled twice.
 arrive. An emitter made both ways is two bins, each with its own time
 correction, and ``dose.by_nuclide`` is keyed the same way.
 
-For a single ``int`` ``steps`` the ``DoseResult`` arrays are 1-D; for the
-default (all steps) or a list of steps they are 2-D (one row per step), and
+The ``DoseResult`` values are numpy float64 arrays. For a single ``int``
+``steps`` they are 1-D; for the default (all steps) or a list of steps they
+are 2-D (one row per step), and
 ``dose.times`` gives the elapsed time at the end of each selected step. The
 flat bin layout per row is score then mesh (the general order is in
 [Spatial binning](tallies.md#spatial-binning)). The mesh index varies x
-fastest, so ``np.array(dose.mean).reshape(mesh.shape[::-1])`` gives the axes
+fastest, so ``dose.mean.reshape(mesh.shape[::-1])`` gives the axes
 (z, y, x), and ``reshape(-1, *mesh.shape[::-1])`` does the same for 2-D
-results, with the step first.
+results, with the step first. Each ``dose.by_nuclide`` value is a view
+into one array, in the shape of ``dose.mean``, so the breakdown costs no
+copy.
 
 ### Nuclear-data uncertainty on the dose
 
