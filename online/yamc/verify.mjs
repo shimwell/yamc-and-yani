@@ -109,11 +109,26 @@ function near(out, re, expected, tolerance, label) {
   check(Math.abs(got - expected) <= tolerance, label, m ? m[0] : out.slice(-300));
 }
 
+// A tallied mean against a reference from a run of many more histories,
+// within four of the standard deviations the run printed beside it: `re`
+// captures the mean and its deviation. A run that stops once its checks pass
+// carries a few per cent of noise, which a change to the random stream moves,
+// so a fixed window around one run's value would fail on such a change alone.
+function nearStats(out, re, reference, label) {
+  const m = out.match(re);
+  const [mean, std] = m ? [parseFloat(m[1]), parseFloat(m[2])] : [NaN, NaN];
+  check(Math.abs(mean - reference) <= 4 * std, label, m ? `${m[0]} (reference ${reference})` : out.slice(-300));
+}
+
 function checkDownloadCounter(out, label, what) {
   const lines = out.split("\n").filter((l) => l.startsWith("Downloaded "));
   const m = lines.length === 1 && lines[0].match(/^Downloaded (\d+) of (\d+) (.+)$/);
   check(m && m[1] === m[2] && m[3] === what, `${label}: the download counter reaches M of M ${what}, on one line`, lines.join(" | "));
 }
+
+// The gamma shield's first and last layers: depth, mean and its deviation.
+const GAMMA_FIRST = /^ +3\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
+const GAMMA_LAST = /^ +57\.0 +([0-9.e+-]+) \+\/- ([0-9.e+-]+)/m;
 
 const page = await context.newPage();
 const pageErrors = [];
@@ -271,8 +286,9 @@ try {
   // Values taken from the page with the wheel in vendor/, against the fixtures.
   out = await runCode(examples["Gamma shielding"]);
   check(out.includes(CONVERGED), "gamma shield: runs until its statistical checks pass", out);
-  near(out, /^ +3\.0 +([0-9.e+-]+)/m, 11.05, 0.3, "gamma shield: flux in the first layer");
-  near(out, /^ +57\.0 +([0-9.e+-]+)/m, 2.16, 0.15, "gamma shield: flux in the last layer");
+  // References from 400,000 histories: 10.963 +/- 0.015 and 2.153 +/- 0.009.
+  nearStats(out, GAMMA_FIRST, 10.963, "gamma shield: flux in the first layer");
+  nearStats(out, GAMMA_LAST, 2.153, "gamma shield: flux in the last layer");
   check((await app(() => window.yamcOnline.plots)) === 2, "gamma shield drew the tally and the geometry");
   fetched = await app(() => window.yamcOnline.fetched);
   const photonData = fetched.filter((f) => f.kind === "photon").map((f) => f.name).sort().join(",");
@@ -280,7 +296,9 @@ try {
   checkDownloadCounter(out, "gamma shield", "elements");
 
   out = await runCode(examples["Neutrons and photons"]);
-  check(out.includes("Photon heating:  3.046 MeV per source neutron"), "coupled: photon heating", out);
+  // 3.026 +/- 0.035 since photon relaxation stopped below the cutoff (#250),
+  // which changed the random stream; 200,000 histories give 3.086 +/- 0.008.
+  check(out.includes("Photon heating:  3.026 MeV per source neutron"), "coupled: photon heating", out);
   check(out.includes("Captures on H1: 0.7613 per source neutron"), "coupled: hydrogen captures");
   check((await app(() => window.yamcOnline.plots)) === 1, "coupled drew the photon flux map");
 
@@ -293,10 +311,12 @@ try {
   // enter voxels by default gives 1.176e-05 +/- 13%, scaling the generated
   // windows to the source rather than the flux peak 1.258e-05 +/- 14%, and
   // smoothing each voxel's flux ratio with its neighbours' before the
-  // extrapolation 1.398e-05 +/- 12%.
+  // extrapolation 1.398e-05 +/- 12%. The random stream of photon relaxation
+  // changing (#250) gives 1.272e-05 +/- 13%, and the analog run then scores
+  // in 26 of the 30 layers rather than 27.
   out = await runCode(examples["Weight windows"]);
-  check(out.includes("      295    0.000e+00 +/-   0%    1.398e-05 +/-  12%"), "weight windows: only the windows reach the back", out);
-  check(out.includes("Layers with a score: analog 27 of 30, weight windows 30 of 30"), "weight windows: layers reached");
+  check(out.includes("      295    0.000e+00 +/-   0%    1.272e-05 +/-  13%"), "weight windows: only the windows reach the back", out);
+  check(out.includes("Layers with a score: analog 26 of 30, weight windows 30 of 30"), "weight windows: layers reached");
   check((await app(() => window.yamcOnline.plots)) === 2, "weight windows drew both flux maps");
 
   // -- Transmutation ---------------------------------------------------------
@@ -509,7 +529,7 @@ try {
     await live.evaluate((c) => { window.yamcOnline.setCode(c); window.yamcOnline.run(); }, examples["Gamma shielding"]);
     await live.waitForFunction(() => window.yamcOnline.state === "ready" && window.yamcOnline.plots > 0, null, { timeout: RUN_TIMEOUT });
     const livePhoton = await live.textContent("#output");
-    near(livePhoton, /^ +3\.0 +([0-9.e+-]+)/m, 11.05, 0.3, "live: the published photon data gives the same answer");
+    nearStats(livePhoton, GAMMA_FIRST, 10.963, "live: the published photon data gives the same answer");
     await live.close();
   }
 
