@@ -2,6 +2,7 @@
 //! channels, TTB photon banking, and fluorescence/Auger collection.
 
 use super::*;
+use crate::transport::scatter_aim::ScatterAim;
 
 /// What one photon collision did, for the tallies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +18,14 @@ pub(crate) struct PhotonCollision {
     /// The atomic number of the element hit (0 when none was), for the
     /// collision's track event.
     pub atomic_number: u32,
+    /// What an aimed scatter (see [`ScatterAim`]) multiplied the weight
+    /// by, 1 otherwise. The collision's scores of its outcome (heating)
+    /// take it too.
+    pub weight_factor: f64,
+    /// Whether an aimed scatter kept its outcome for its streaming
+    /// importance: the photon passes the window checks by until its next
+    /// collision.
+    pub streams: bool,
 }
 
 impl PhotonCollision {
@@ -26,6 +35,8 @@ impl PhotonCollision {
             banked,
             bremsstrahlung: bremsstrahlung.0,
             atomic_number: 0,
+            weight_factor: 1.0,
+            streams: false,
         }
     }
 }
@@ -49,7 +60,9 @@ impl BankedBremsstrahlung {
 /// photons from atomic relaxation and pair production annihilation.
 ///
 /// Returns the sampled MT and the energy of the photons banked (see
-/// [`PhotonCollision`]).
+/// [`PhotonCollision`]). With `aim`, a coherent or incoherent scatter is
+/// aimed (see [`ScatterAim`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
@@ -57,6 +70,7 @@ pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
     photon_xs: &PhotonXsCache,
     particle_bank: &mut ParticleBank,
     photon_cutoff: f64,
+    aim: Option<&ScatterAim>,
     rng: &mut R,
 ) -> PhotonCollision {
     // Sample which element the photon interacts with, then collide with it.
@@ -68,6 +82,7 @@ pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
         micro_xs,
         photon_cutoff,
         particle_bank,
+        aim,
         rng,
     );
     PhotonCollision {
@@ -79,6 +94,7 @@ pub(crate) fn handle_photon_collision<R: rand::Rng + ?Sized>(
 /// The collision of `particle` with `element` of `material`: sample the
 /// reaction from the element's micro XS at the particle's energy
 /// (`micro_xs`) and run it.
+#[allow(clippy::too_many_arguments)]
 fn collide_with_element<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
@@ -86,6 +102,7 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
     micro_xs: &ElementMicroXS,
     photon_cutoff: f64,
     particle_bank: &mut ParticleBank,
+    aim: Option<&ScatterAim>,
     rng: &mut R,
 ) -> PhotonCollision {
     let alpha = particle.energy / MASS_ELECTRON_EV;
@@ -100,7 +117,7 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
 
     prob += micro_xs.coherent;
     if prob > cutoff {
-        return photon_coherent_scatter(particle, element, alpha, rng);
+        return photon_coherent_scatter(particle, element, alpha, aim, rng);
     }
 
     prob += micro_xs.incoherent;
@@ -112,6 +129,7 @@ fn collide_with_element<R: rand::Rng + ?Sized>(
             alpha,
             photon_cutoff,
             particle_bank,
+            aim,
             rng,
         );
     }
@@ -234,10 +252,26 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     element: &PhotonInteraction,
     alpha: f64,
+    aim: Option<&ScatterAim>,
     rng: &mut R,
 ) -> PhotonCollision {
-    let mu = element.rayleigh_scatter(alpha, rng);
-    let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
+    let mut collision = PhotonCollision::new(502, 0.0, BankedBremsstrahlung::default()); // COHERENT
+    let (mu, phi) = match aim {
+        Some(aim) => {
+            let energy = particle.energy;
+            let aimed = aim.resample(particle, 0.0, rng, |rng| {
+                (element.rayleigh_scatter(alpha, rng), energy)
+            });
+            particle.weight *= aimed.factor;
+            collision.weight_factor = aimed.factor;
+            collision.streams = aimed.streams;
+            (aimed.mu, aimed.phi)
+        }
+        None => {
+            let mu = element.rayleigh_scatter(alpha, rng);
+            (mu, rng.random_range(0.0..std::f64::consts::TAU))
+        }
+    };
     particle.direction = rotate_direction_fast(
         particle.direction[0],
         particle.direction[1],
@@ -245,12 +279,13 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
         mu,
         phi,
     );
-    PhotonCollision::new(502, 0.0, BankedBremsstrahlung::default()) // COHERENT
+    collision
 }
 
 /// Incoherent (Compton) scattering: scatter the photon, bank the
 /// relaxation cascade, and convert the Compton + Auger electron energy to
 /// TTB photons. Returns `(504, banked_photon_energy)`.
+#[allow(clippy::too_many_arguments)]
 fn photon_compton_scatter<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
@@ -258,11 +293,39 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
     alpha: f64,
     photon_cutoff: f64,
     particle_bank: &mut ParticleBank,
+    aim: Option<&ScatterAim>,
     rng: &mut R,
 ) -> PhotonCollision {
     let mut bank_second_photon_energy = 0.0;
     let mut bremsstrahlung = BankedBremsstrahlung::default();
-    let (alpha_out, mu, i_shell) = element.compton_scatter(alpha, true, rng);
+    // An aimed scatter keeps one of several (cosine, azimuth) draws, then
+    // draws the Doppler shift for the cosine kept, as the physical sampler
+    // does; the photon heads at azimuth + pi. The weight takes the factor
+    // before any secondary is banked, so they carry it too.
+    let mut weight_factor = 1.0;
+    let mut streams = false;
+    let (alpha_out, mu, i_shell, aimed_phi) = match aim {
+        Some(aim) => {
+            let aimed = aim.resample(particle, std::f64::consts::PI, rng, |rng| {
+                let (alpha_out, mu) = element.compton_angle(alpha, rng);
+                (mu, alpha_out * MASS_ELECTRON_EV)
+            });
+            particle.weight *= aimed.factor;
+            weight_factor = aimed.factor;
+            streams = aimed.streams;
+            let (alpha_out, i_shell) = if element.electron_pdf.is_empty() {
+                (aimed.energy / MASS_ELECTRON_EV, -1)
+            } else {
+                let (e_out, i_shell) = element.compton_doppler(alpha, aimed.mu, rng);
+                (e_out / MASS_ELECTRON_EV, i_shell)
+            };
+            (alpha_out, aimed.mu, i_shell, Some(aimed.phi))
+        }
+        None => {
+            let (alpha_out, mu, i_shell) = element.compton_scatter(alpha, true, rng);
+            (alpha_out, mu, i_shell, None)
+        }
+    };
 
     let e_out = alpha_out * MASS_ELECTRON_EV;
 
@@ -275,7 +338,10 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
     let electron_energy = (particle.energy - e_out - binding_energy).max(0.0);
 
     // Sample azimuthal angle
-    let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
+    let phi: f64 = match aimed_phi {
+        Some(phi) => phi,
+        None => rng.random_range(0.0..std::f64::consts::TAU),
+    };
 
     // Compute Compton electron direction from kinematics BEFORE rotating the
     // photon. Relativistic energy-momentum conservation gives:
@@ -386,7 +452,11 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
         rng,
     ));
 
-    PhotonCollision::new(504, bank_second_photon_energy, bremsstrahlung) // INCOHERENT
+    PhotonCollision {
+        weight_factor,
+        streams,
+        ..PhotonCollision::new(504, bank_second_photon_energy, bremsstrahlung) // INCOHERENT
+    }
 }
 
 /// Photoelectric absorption: sample the subshell + photoelectron, run the

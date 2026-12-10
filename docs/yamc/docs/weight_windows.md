@@ -1044,6 +1044,72 @@ A source's particles are not sent into their birth bin's lobe. Tried on the
 unbounded windows, it lost 4x on the photon offset duct (1.1 against 4.3), a
 quarter on the coupled duct's photons, and gained nowhere.
 
+### Aimed photon scatters
+
+Windows see one voxel at a time, and a void voxel cannot tell a photon
+heading for the detector from one heading away. In a shield with a duct, a
+photon scattered in the duct wall into the narrow cone that streams up the
+duct crosses void voxels (where checks do not split, see ``checks``) and
+reaches the detector unsplit, often thousands of times above its window
+there: a handful of such histories can carry a run's variance, and the run
+looks converged until one arrives.
+
+Photon windows therefore aim scatters (``scatter_aim``, on by default). A
+coherent or incoherent scatter in a bin with a tally region in sight draws
+eight outcomes from the physical sampler, keeps one with a probability that
+grows with its importance, and corrects the weight so every result's
+expectation is unchanged (see [the method](method.md#aimed-photon-scatters)).
+An outcome's importance is the larger of what its window toward its direction
+says and how much uncollided track its ray makes in a tally region, on the
+windows' scale. The rare scatter into the streaming cone is kept about six
+times as often at about a sixth of the weight, and the photons it sends up
+the duct arrive nearer the weight the windows expect there.
+
+The regions aimed at are the cells of photon tallies binned by cell and the
+boxes of photon tallies binned by a mesh. A tally binned by material or
+surface, or with neither cells nor a mesh, gives none, nor does a region
+whose box is over a quarter of the geometry's (there is nowhere in
+particular to aim), and with more than 32 regions none is aimed at. A scatter
+aims only where a region is in sight (an uncollided ray reaches it within 5
+mean free paths at 100 keV) and at least twice as important as where it is,
+so in the bulk of a shield the windows alone guide the photons. Whether a
+voxel sees a region is worked out the first time a photon scatters in it and
+kept, with the rest of the aim's setup, for the model's later runs while its
+tallies, materials and windows stay the same.
+
+<!-- doctest: skip -->
+```python
+windows = model.generate_weight_windows()
+photon = next(w for w in windows if w.particle == "photon")
+photon.scatter_aim = False  # scatters drawn as the physics alone gives them
+```
+
+Scatters are aimed under surface tracking (the default ``tracking_mode``);
+delta tracking (``"woodcock"``, ``"hybrid"``) and the GPU kernels scatter
+unaimed. Neutron windows ignore the setting.
+
+On a set of benchmark shields, aiming changes the detector's figure of merit,
+1/(R² T) with R its photon flux's relative error and T the CPU time, as below.
+The photon shields are 90 cm of concrete between a 1.25 MeV point source and
+a 20 cm detector cube (10 cm of tungsten for the last photon row); the coupled
+one is 150 cm of concrete before a 14.1 MeV neutron source, scored on the
+prompt photons at the detector. Each pair is two sets of windows generated
+independently, and each figure comes from 1,000 runs of 20,000 histories, so
+the rare heavy history a run can draw is counted.
+
+| Shield | Without aiming | With aiming |
+|---|---|---|
+| Photons, duct offset from the source (no line of sight) | 24 / 20 | 67 / 56 |
+| Photons, dogleg duct | 125 / 176 | 139 / 186 |
+| Photons, no duct | 268 / 190 | 279 / 234 |
+| Photons, 10 cm tungsten, no duct | 345 / 529 | 339 / 510 |
+| Neutrons, duct offset from the source, prompt photons | 0.74 / 0.09 | 3.4 / 4.8 |
+
+Without aiming the coupled duct case is heavy-tailed: one run of the 1,000
+carries half the variance, so the figure swings from one set of windows to
+the next (0.74 against 0.09). Aimed, half the variance takes 5 and 32 runs.
+Where nothing streams (the tungsten slab) the aim costs a few percent.
+
 ## Checks before a run
 
 Windows that cannot work as set are caught before any transport. A bound that

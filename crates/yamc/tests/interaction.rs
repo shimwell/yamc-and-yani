@@ -42,6 +42,7 @@ mod tests {
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
             decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
@@ -260,6 +261,7 @@ mod tests {
             importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
             configuration: 0,
             decay_class: yamc_particle::NO_DECAY_CLASS,
+            streaming: false,
             birth_mt: 0,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),

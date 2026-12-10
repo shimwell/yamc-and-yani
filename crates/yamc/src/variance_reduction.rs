@@ -220,6 +220,16 @@ pub struct WeightWindowBounds {
     /// the faces. Default false.
     #[serde(default)]
     pub interpolated: bool,
+    /// Photon windows: whether a photon's coherent and incoherent scatters
+    /// are aimed at the tally regions it can reach uncollided, kept from
+    /// several physical draws by their importance with the weight
+    /// corrected, so every score's expectation is unchanged (see
+    /// `transport::scatter_aim`). It catches the photon a duct wall scatters
+    /// into the duct's narrow streaming cone, which windows alone leave to
+    /// arrive unsplit and far above them. Default true; ignored for
+    /// neutron windows.
+    #[serde(default = "default_scatter_aim")]
+    pub scatter_aim: bool,
     /// Windows that depend on where a particle heads: per `(group, voxel)`
     /// bin, the lobe of its importance over directions, or `None` where it
     /// has none (see [`DirectionLobe`]). A particle heading into a bin's lobe
@@ -432,6 +442,36 @@ pub struct WindowChecks {
 
 fn default_crossing_factor() -> f64 {
     DEFAULT_CROSSING_FACTOR
+}
+
+fn default_scatter_aim() -> bool {
+    true
+}
+
+/// What scatter aiming worked out for a model's last run (its targets, the
+/// photon cross sections and which window voxels see a target), reused by
+/// the model's next run while those still fit. A copy of the model starts
+/// without it.
+#[derive(Default)]
+pub struct ScatterAimCache(
+    pub(crate)  std::sync::Mutex<
+        Option<(
+            u64,
+            std::sync::Arc<crate::transport::scatter_aim::ScatterAimSetup>,
+        )>,
+    >,
+);
+
+impl Clone for ScatterAimCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for ScatterAimCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ScatterAimCache")
+    }
 }
 
 impl WindowChecks {
@@ -1695,6 +1735,7 @@ impl WeightWindowGeneratorDeGVR {
             checks: None,
             crossing_factor: DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         }
     }
@@ -2027,6 +2068,8 @@ struct SavedWindows {
     crossing_factor: f64,
     #[serde(default)]
     interpolated: bool,
+    #[serde(default = "default_scatter_aim")]
+    scatter_aim: bool,
 }
 
 /// The Arrow columns holding direction-dependent windows' lobes (see
@@ -2060,6 +2103,7 @@ impl WeightWindowBounds {
             checks: self.checks,
             crossing_factor: self.crossing_factor,
             interpolated: self.interpolated,
+            scatter_aim: self.scatter_aim,
         };
         let json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
         // The generation's per-bin window errors for these windows, as a
@@ -2168,6 +2212,7 @@ impl WeightWindowBounds {
             checks: saved.checks,
             crossing_factor: saved.crossing_factor,
             interpolated: saved.interpolated,
+            scatter_aim: saved.scatter_aim,
             direction_lobes: lobe_columns.map(|c| {
                 let n = c.iter().map(Vec::len).min().unwrap_or(0);
                 (0..n)
@@ -2219,6 +2264,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         }
     }
@@ -2624,6 +2670,7 @@ mod tests {
             checks: Some(checks),
             crossing_factor,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         }
     }
