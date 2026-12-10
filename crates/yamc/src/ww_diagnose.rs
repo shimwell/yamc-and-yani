@@ -95,12 +95,34 @@ impl Finding {
         self
     }
 
-    /// Bins with a score, listed worst (largest score) first.
+    /// Bins with a score, listed worst (largest score) first, each once.
+    ///
+    /// Only the worst [`MAX_BINS`] distinct bins are kept, so only the head of
+    /// the order is sorted: a fine mesh can score millions of bins, and these
+    /// checks run before every run.
     fn bins_by(mut self, mut scored: Vec<(usize, f64)>) -> Self {
-        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        scored.dedup_by_key(|(bin, _)| *bin);
-        self.bins = scored.into_iter().take(MAX_BINS).map(|(b, _)| b).collect();
-        self
+        let order = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        let mut head = MAX_BINS;
+        loop {
+            if head < scored.len() {
+                scored.select_nth_unstable_by(head, order);
+            }
+            let n = head.min(scored.len());
+            let top = &mut scored[..n];
+            top.sort_by(order);
+            let mut seen = std::collections::HashSet::new();
+            let bins: Vec<usize> = top
+                .iter()
+                .map(|&(b, _)| b)
+                .filter(|&b| seen.insert(b))
+                .take(MAX_BINS)
+                .collect();
+            if bins.len() == MAX_BINS || head >= scored.len() {
+                self.bins = bins;
+                return self;
+            }
+            head *= 2;
+        }
     }
 
     /// The message and the suggestion, as a run prints them.
@@ -1787,6 +1809,35 @@ mod tests {
         origins.by_tally[0].insert(NO_ORIGIN, [0.90, 0.50]);
         let f = check_score_origins(&origins, &[&neutron, &photon], &labels);
         assert_eq!(f[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn bins_by_lists_the_worst_distinct_bins_as_a_full_sort_would() {
+        // Several thousand scores over fewer bins, with ties and repeats; the
+        // worst bins fill MAX_BINS only after the duplicates are dropped.
+        let mut rng = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for (n, bins) in [(10, 5), (5000, 1500), (40_000, 3000), (40_000, 900)] {
+            let scored: Vec<(usize, f64)> = (0..n)
+                .map(|_| ((next() % bins) as usize, (next() % 50) as f64))
+                .collect();
+            let mut full = scored.clone();
+            full.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            let mut seen = std::collections::HashSet::new();
+            let want: Vec<usize> = full
+                .iter()
+                .map(|&(b, _)| b)
+                .filter(|&b| seen.insert(b))
+                .take(MAX_BINS)
+                .collect();
+            let got = Finding::new("x", Severity::Info, None).bins_by(scored).bins;
+            assert_eq!(got, want, "{n} scores over {bins} bins");
+        }
     }
 
     #[test]
