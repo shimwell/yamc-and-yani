@@ -504,6 +504,9 @@ pub struct Model {
     /// still fits (see [`crate::variance_reduction::ScatterAimCache`]).
     #[serde(skip)]
     pub scatter_aim_cache: crate::variance_reduction::ScatterAimCache,
+    /// RESEARCH: the same for neutron scatter aiming (YAMC_NEUTRON_AIM).
+    #[serde(skip)]
+    pub neutron_aim_cache: crate::variance_reduction::ScatterAimCache,
     /// Per-voxel maps of what each weight window did in the last run, in the
     /// order of [`Model::weight_windows`]; empty unless the run asked for them
     /// with [`TransportSettings::weight_window_maps`].
@@ -791,6 +794,7 @@ impl Model {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
+            neutron_aim_cache: Default::default(),
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
@@ -832,6 +836,7 @@ impl Model {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
+            neutron_aim_cache: Default::default(),
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
@@ -5274,7 +5279,20 @@ impl Model {
                     .iter()
                     .copied()
                     .chain(dose_photon_windows.iter().copied()),
+                yamc_particle::ParticleType::Photon,
             );
+            // RESEARCH: neutron scatter aiming, behind YAMC_NEUTRON_AIM.
+            let neutron_aim = if std::env::var("YAMC_NEUTRON_AIM").is_ok() {
+                crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                    &self.neutron_aim_cache,
+                    &self.geometry,
+                    &tallies,
+                    weight_window_refs.iter().copied(),
+                    yamc_particle::ParticleType::Neutron,
+                )
+            } else {
+                None
+            };
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
@@ -5301,6 +5319,7 @@ impl Model {
                 surface_scoring: surface_scoring.as_ref(),
                 importance: importance_request.as_ref().map(|r| &r.bins),
                 scatter_aim: scatter_aim.as_deref(),
+                neutron_aim: neutron_aim.as_deref(),
             };
             let transport_ctx = &transport_ctx;
             // The same without tallies, for the walks of a shutdown dose run

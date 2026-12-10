@@ -353,6 +353,14 @@ struct WindowAim {
 /// sections per cell, and per photon window set the targets' windows and
 /// which voxels see them.
 pub(crate) struct ScatterAimSetup {
+    /// The particle whose windows and tallies these are (RESEARCH: neutrons
+    /// behind YAMC_NEUTRON_AIM).
+    particle: ParticleType,
+    /// The energy range (eV) of `sigma`'s log grid, and the energy sight is
+    /// judged at.
+    sigma_lo: f64,
+    sigma_hi: f64,
+    sight_energy: f64,
     targets: Vec<Target>,
     /// Per cell index, the row of `sigma` for its material (`u32::MAX`
     /// for a void cell).
@@ -566,11 +574,11 @@ impl Target {
     }
 }
 
-/// Whether `tally` can score photons: none of its particle filters rules
-/// them out.
-fn scores_photons(tally: &Tally) -> bool {
+/// Whether `tally` can score `particle`: none of its particle filters rules
+/// it out.
+fn scores(tally: &Tally, particle: ParticleType) -> bool {
     tally.filters.iter().all(|f| match f {
-        Filter::ParticleType(p) => p.matches(ParticleType::Photon),
+        Filter::ParticleType(p) => p.matches(particle),
         _ => true,
     })
 }
@@ -578,11 +586,15 @@ fn scores_photons(tally: &Tally) -> bool {
 /// The targets `tallies` give: the cells of photon cell tallies, else the
 /// boxes of photon mesh tallies. A tally binned by material or surface, or
 /// with neither cells nor a mesh, gives none.
-fn targets_from(geometry: &GeometryKind, tallies: &[&Tally]) -> Vec<Target> {
+fn targets_from(
+    geometry: &GeometryKind,
+    tallies: &[&Tally],
+    particle: ParticleType,
+) -> Vec<Target> {
     let cells = geometry.cells();
     let mut targets: Vec<Target> = Vec::new();
     let mut seen_cells = std::collections::HashSet::new();
-    for tally in tallies.iter().filter(|t| scores_photons(t)) {
+    for tally in tallies.iter().filter(|t| scores(t, particle)) {
         if tally
             .filters
             .iter()
@@ -625,6 +637,22 @@ fn targets_from(geometry: &GeometryKind, tallies: &[&Tally]) -> Vec<Target> {
     targets
 }
 
+/// RESEARCH: a number from the environment, else `default`.
+pub(crate) fn research_env(name: &str, default: f64) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+/// `m`'s total macroscopic cross section for `particle` at `energy` (eV).
+fn total_xs(m: &yamc_materials::material::Material, particle: ParticleType, energy: f64) -> f64 {
+    match particle {
+        ParticleType::Photon => m.calculate_photon_xs(energy).total,
+        ParticleType::Neutron => m.lookup_xs_by_mt(1, energy),
+    }
+}
+
 impl ScatterAimSetup {
     /// The aim for a run over `geometry` scoring `tallies`, for the photon
     /// window sets among `windows` that ask for it (see
@@ -636,10 +664,11 @@ impl ScatterAimSetup {
         geometry: &GeometryKind,
         tallies: &[&Tally],
         windows: impl IntoIterator<Item = &'w WeightWindowBounds>,
+        particle: ParticleType,
     ) -> Option<std::sync::Arc<Self>> {
         let mut photon_windows: Vec<&WeightWindowBounds> = Vec::new();
         for ww in windows {
-            if ww.particle == ParticleType::Photon
+            if ww.particle == particle
                 && ww.scatter_aim
                 && !photon_windows.iter().any(|w| std::ptr::eq(*w, ww))
             {
@@ -649,7 +678,7 @@ impl ScatterAimSetup {
         if photon_windows.is_empty() {
             return None;
         }
-        let targets = targets_from(geometry, tallies);
+        let targets = targets_from(geometry, tallies, particle);
         if targets.is_empty() {
             return None;
         }
@@ -692,7 +721,7 @@ impl ScatterAimSetup {
             cell_sigma.hash(&mut h);
             for m in &materials {
                 for e in [1e4, 3e4, 1e5, 3e5, 1e6, 3e6, 1e7] {
-                    m.calculate_photon_xs(e).total.to_bits().hash(&mut h);
+                    total_xs(m, particle, e).to_bits().hash(&mut h);
                 }
             }
             for ww in &photon_windows {
@@ -718,6 +747,7 @@ impl ScatterAimSetup {
             cell_sigma,
             &materials,
             &photon_windows,
+            particle,
         ));
         *kept = Some((key, setup.clone()));
         Some(setup)
@@ -728,17 +758,19 @@ impl ScatterAimSetup {
         cell_sigma: Vec<u32>,
         materials: &[&std::sync::Arc<yamc_materials::material::Material>],
         photon_windows: &[&WeightWindowBounds],
+        particle: ParticleType,
     ) -> Self {
-        // Photon total cross sections per material, for optical depths.
-        let step = (SIGMA_HI / SIGMA_LO).ln() / (SIGMA_N - 1) as f64;
+        let (sigma_lo, sigma_hi, sight_energy) = match particle {
+            ParticleType::Photon => (SIGMA_LO, SIGMA_HI, SIGHT_ENERGY),
+            ParticleType::Neutron => (1.0e-5, 2.0e7, research_env("YAMC_NAIM_SIGHT_E", 1.0e6)),
+        };
+        // Total cross sections per material, for optical depths.
+        let step = (sigma_hi / sigma_lo).ln() / (SIGMA_N - 1) as f64;
         let sigma: Vec<Vec<f64>> = materials
             .iter()
             .map(|m| {
                 (0..SIGMA_N)
-                    .map(|i| {
-                        m.calculate_photon_xs(SIGMA_LO * (step * i as f64).exp())
-                            .total
-                    })
+                    .map(|i| total_xs(m, particle, sigma_lo * (step * i as f64).exp()))
                     .collect()
             })
             .collect();
@@ -772,6 +804,10 @@ impl ScatterAimSetup {
             })
             .collect();
         Self {
+            particle,
+            sigma_lo,
+            sigma_hi,
+            sight_energy,
             targets,
             cell_sigma,
             sigma,
@@ -789,9 +825,9 @@ impl ScatterAimSetup {
             return 0.0;
         }
         let t = &self.sigma[row as usize];
-        let step = (SIGMA_HI / SIGMA_LO).ln() / (SIGMA_N - 1) as f64;
-        let x = ((energy.clamp(SIGMA_LO, SIGMA_HI) / SIGMA_LO).ln() / step)
-            .min((SIGMA_N - 1) as f64 - 1e-9);
+        let (lo, hi) = (self.sigma_lo, self.sigma_hi);
+        let step = (hi / lo).ln() / (SIGMA_N - 1) as f64;
+        let x = ((energy.clamp(lo, hi) / lo).ln() / step).min((SIGMA_N - 1) as f64 - 1e-9);
         let i = x as usize;
         let f = x - i as f64;
         t[i] * (1.0 - f) + t[i + 1] * f
@@ -897,7 +933,7 @@ impl ScatterAimSetup {
                     0,
                     p,
                     dir,
-                    SIGHT_ENERGY,
+                    self.sight_energy,
                     SIGHT_TAU,
                     None,
                     &[(t, enter, leave)],
@@ -923,7 +959,7 @@ impl ScatterAimSetup {
     ) -> Option<ScatterAim<'a>> {
         let ww = *windows
             .iter()
-            .find(|w| w.particle == ParticleType::Photon && w.scatter_aim)?;
+            .find(|w| w.particle == self.particle && w.scatter_aim)?;
         let address = ww as *const WeightWindowBounds as usize;
         let wa = self.windows.iter().find(|w| w.address == address)?;
         let bin = ww.locate(particle.position, particle.energy)?;

@@ -180,6 +180,9 @@ pub(crate) struct TransportCtx<'a> {
     /// Scatter aiming for the photon windows that ask for it (see
     /// [`scatter_aim`]).
     pub(crate) scatter_aim: Option<&'a scatter_aim::ScatterAimSetup>,
+    /// RESEARCH: neutron elastic scatters aimed the same way
+    /// (YAMC_NEUTRON_AIM).
+    pub(crate) neutron_aim: Option<&'a scatter_aim::ScatterAimSetup>,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -3162,16 +3165,62 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             // `scatter_elastic` always returns true (the free-gas
                             // sampler handles the degenerate CM-speed case
                             // internally), so there is no early-return to check.
-                            scatter_elastic(
-                                particle,
-                                nuclide,
-                                material,
-                                elastic,
-                                free_gas_threshold,
-                                particle_idx,
-                                split.xi3,
-                                pcg,
-                            );
+                            let aim = ctx.neutron_aim.and_then(|a| {
+                                a.for_collision(ctx.weight_windows, ctx.geometry, particle)
+                            });
+                            if let Some(aim) = aim {
+                                // RESEARCH: several physical outcomes, one kept
+                                // by importance, the weight corrected.
+                                let replica = particle.replica.take();
+                                let mut probe = particle.clone();
+                                particle.replica = replica;
+                                let (e0, u0) = (particle.energy, particle.direction);
+                                let mut first = Some(split.xi3);
+                                let aimed = aim.resample(
+                                    particle,
+                                    0.0,
+                                    rng,
+                                    |_rng| {
+                                        probe.energy = e0;
+                                        probe.direction = u0;
+                                        let xi3 = first.take().unwrap_or_else(|| next_xi(pcg));
+                                        scatter_elastic(
+                                            &mut probe,
+                                            nuclide,
+                                            material,
+                                            elastic,
+                                            free_gas_threshold,
+                                            particle_idx,
+                                            xi3,
+                                            pcg,
+                                        );
+                                        let d = probe.direction;
+                                        let mu = (d[0] * u0[0] + d[1] * u0[1] + d[2] * u0[2])
+                                            .clamp(-1.0, 1.0);
+                                        (mu, probe.energy, 1)
+                                    },
+                                    None,
+                                );
+                                let [ux, uy, uz] = u0;
+                                particle.direction =
+                                    rotate_direction_fast(ux, uy, uz, aimed.mu, aimed.phi);
+                                particle.energy = aimed.energy;
+                                particle.weight *= aimed.factor;
+                                // An elastic scatter banks nothing, so the flag
+                                // is set at once.
+                                particle.streaming = aimed.streams;
+                            } else {
+                                scatter_elastic(
+                                    particle,
+                                    nuclide,
+                                    material,
+                                    elastic,
+                                    free_gas_threshold,
+                                    particle_idx,
+                                    split.xi3,
+                                    pcg,
+                                );
+                            }
                             tally_mt = 2;
                         } else {
                             // Per-MT inelastic constituent draw (mirrors the GPU
