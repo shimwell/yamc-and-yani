@@ -905,6 +905,22 @@ impl PhotonInteraction {
         doppler: bool,
         rng: &mut R,
     ) -> (f64, f64, i32) {
+        let (alpha_out, mu) = self.compton_angle(alpha, rng);
+        if doppler && !self.electron_pdf.is_empty() {
+            // Apply Compton Doppler broadening
+            let (e_out, i_shell) = self.compton_doppler(alpha, mu, rng);
+            return (e_out / MASS_ELECTRON_EV, mu, i_shell);
+        }
+        // No Doppler broadening
+        (alpha_out, mu, -1)
+    }
+
+    /// The scattering cosine of a Compton scatter and its outgoing energy
+    /// over the electron rest mass before Doppler broadening: Klein-Nishina
+    /// with rejection on the incoherent scattering factor S(x, Z), the
+    /// first step of [`Self::compton_scatter`] (which then draws the
+    /// Doppler shift for the cosine).
+    pub fn compton_angle<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> (f64, f64) {
         let mut form_factor_xmax = 0.0_f64;
 
         loop {
@@ -924,14 +940,7 @@ impl PhotonInteraction {
 
             // Rejection on form factor
             if form_factor_xmax > 0.0 && rng.random::<f64>() < form_factor_x / form_factor_xmax {
-                if doppler && !self.electron_pdf.is_empty() {
-                    // Apply Compton Doppler broadening
-                    let (e_out, i_shell) = self.compton_doppler(alpha, mu, rng);
-                    let alpha_out_doppler = e_out / MASS_ELECTRON_EV;
-                    return (alpha_out_doppler, mu, i_shell);
-                }
-                // No Doppler broadening
-                return (alpha_out, mu, -1);
+                return (alpha_out, mu);
             }
         }
     }

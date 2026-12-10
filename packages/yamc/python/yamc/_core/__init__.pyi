@@ -9569,6 +9569,14 @@ class WeightWindowBounds:
             trilinearly) instead of taking the window of the voxel the point
             is in, so windows that fall steeply from voxel to voxel fall
             smoothly rather than in steps at the faces (default False).
+        scatter_aim: Photon windows: aim a photon's coherent and incoherent
+            scatters at the cell and mesh tally regions it can reach
+            uncollided (default True). The outcome is kept from several
+            physical draws by its importance and the weight corrected, so
+            every result's expectation is unchanged; it catches the photon a
+            wall scatters into a duct's narrow streaming cone, which windows
+            alone leave to arrive unsplit and far above them. Ignored for
+            neutron windows.
     """
     @property
     def generation(self) -> typing.Optional[dict]:
@@ -9744,6 +9752,15 @@ class WeightWindowBounds:
     @interpolated.setter
     def interpolated(self, value: builtins.bool) -> None: ...
     @property
+    def scatter_aim(self) -> builtins.bool:
+        r"""
+        Whether a photon's scatters are aimed at the tally regions it can
+        reach uncollided (see the constructor). Settable; ignored for
+        neutron windows.
+        """
+    @scatter_aim.setter
+    def scatter_aim(self, value: builtins.bool) -> None: ...
+    @property
     def direction_lobes(self) -> typing.Optional[builtins.list[typing.Optional[tuple[builtins.list[builtins.float], builtins.float, builtins.float]]]]:
         r"""
         Windows that depend on where a particle heads: per bin (``group *
@@ -9782,7 +9799,7 @@ class WeightWindowBounds:
         Energy group edges in eV, or ``None`` for one group spanning all
         energies.
         """
-    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0, interpolated: builtins.bool = False) -> WeightWindowBounds: ...
+    def __new__(cls, mesh: RegularRectangularMesh, lower_bounds: typing.Sequence[builtins.float], upper_bounds: typing.Optional[typing.Sequence[builtins.float]] = None, ratio: builtins.float = 5.0, energy_bins: typing.Optional[typing.Sequence[builtins.float]] = None, particle: builtins.str = 'neutron', survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, checks: typing.Sequence[typing.Literal["collision", "entry", "exit"]] | None = None, crossing_factor: builtins.float = 3.0, interpolated: builtins.bool = False, scatter_aim: builtins.bool = True) -> WeightWindowBounds: ...
     def diagnose(self) -> builtins.list[dict]:
         r"""
         Check these windows on their own, before any run: the checks of

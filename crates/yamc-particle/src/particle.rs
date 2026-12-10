@@ -169,6 +169,10 @@ pub struct Particle {
     /// [`NO_DECAY_CLASS`] otherwise. A copy of the particle keeps it; a new
     /// particle a reaction makes does not.
     pub decay_class: u32,
+    /// Set on a photon an aimed scatter sent toward a tally region it can
+    /// reach uncollided: window checks pass it by until its next collision,
+    /// so it arrives with the weight the aim gave it.
+    pub streaming: bool,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
     pub history: Vec<CollisionEvent>,
@@ -197,6 +201,7 @@ impl Particle {
             importance_entry: NO_IMPORTANCE_ENTRY,
             configuration: 0,
             decay_class: NO_DECAY_CLASS,
+            streaming: false,
             #[cfg(feature = "debug_history")]
             history: Vec::new(),
         }

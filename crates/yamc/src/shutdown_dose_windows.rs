@@ -925,6 +925,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         }
     }

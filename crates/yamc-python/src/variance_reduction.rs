@@ -184,6 +184,14 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
 ///         trilinearly) instead of taking the window of the voxel the point
 ///         is in, so windows that fall steeply from voxel to voxel fall
 ///         smoothly rather than in steps at the faces (default False).
+///     scatter_aim: Photon windows: aim a photon's coherent and incoherent
+///         scatters at the cell and mesh tally regions it can reach
+///         uncollided (default True). The outcome is kept from several
+///         physical draws by its importance and the weight corrected, so
+///         every result's expectation is unchanged; it catches the photon a
+///         wall scatters into a duct's narrow streaming cone, which windows
+///         alone leave to arrive unsplit and far above them. Ignored for
+///         neutron windows.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "WeightWindowBounds", from_py_object)]
 #[derive(Clone)]
@@ -255,7 +263,7 @@ fn degvr_pass_dict<'py>(
 #[pymethods]
 impl PyWeightWindowBounds {
     #[new]
-    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38, checks=None, crossing_factor=3.0, interpolated=false))]
+    #[pyo3(signature = (mesh, lower_bounds, upper_bounds=None, ratio=5.0, energy_bins=None, particle="neutron", survival_factor=3.0, max_split=10, weight_floor=1e-38, checks=None, crossing_factor=3.0, interpolated=false, scatter_aim=true))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         #[gen_stub(override_type(type_repr = "RegularRectangularMesh"))] mesh: &Bound<'_, PyAny>,
@@ -273,6 +281,7 @@ impl PyWeightWindowBounds {
         checks: Option<Vec<String>>,
         crossing_factor: f64,
         interpolated: bool,
+        scatter_aim: bool,
     ) -> PyResult<Self> {
         let particle = match particle {
             "neutron" => ParticleType::Neutron,
@@ -311,6 +320,7 @@ impl PyWeightWindowBounds {
             checks: window_checks(checks.as_deref())?,
             crossing_factor,
             interpolated,
+            scatter_aim,
             direction_lobes: None,
         };
         inner
@@ -696,6 +706,19 @@ impl PyWeightWindowBounds {
     #[setter]
     pub fn set_interpolated(&mut self, interpolated: bool) {
         self.inner.interpolated = interpolated;
+    }
+
+    /// Whether a photon's scatters are aimed at the tally regions it can
+    /// reach uncollided (see the constructor). Settable; ignored for
+    /// neutron windows.
+    #[getter]
+    pub fn scatter_aim(&self) -> bool {
+        self.inner.scatter_aim
+    }
+
+    #[setter]
+    pub fn set_scatter_aim(&mut self, scatter_aim: bool) {
+        self.inner.scatter_aim = scatter_aim;
     }
 
     /// Windows that depend on where a particle heads: per bin (``group *

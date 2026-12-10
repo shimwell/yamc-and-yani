@@ -61,6 +61,7 @@ mod fission;
 mod photon;
 pub(crate) mod replica;
 mod scatter;
+pub(crate) mod scatter_aim;
 mod scoring;
 mod woodcock;
 
@@ -176,6 +177,9 @@ pub(crate) struct TransportCtx<'a> {
     /// The bins forward importances are estimated over, on a pass that
     /// estimates them (see [`yamc_tallies::importance`]).
     pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,
+    /// Scatter aiming for the photon windows that ask for it (see
+    /// [`scatter_aim`]).
+    pub(crate) scatter_aim: Option<&'a scatter_aim::ScatterAimSetup>,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -1024,6 +1028,8 @@ pub(crate) fn transport_particle<T: Tracker>(
                 let material = cell_material.unwrap().as_ref();
                 // Copies split off before this collision part from it here.
                 parted = particle_bank.ww_splits();
+                // A photon an aimed scatter sent streaming has arrived.
+                particle.streaming = false;
 
                 // Score collision-estimator tallies at the collision site,
                 // before any reaction sampling changes the particle state.
@@ -1050,11 +1056,16 @@ pub(crate) fn transport_particle<T: Tracker>(
                         let incoming_energy = particle.energy;
                         let incoming_weight = particle.weight;
                         let banked = particle_bank.len();
+                        let aim = ctx.scatter_aim.and_then(|a| {
+                            a.for_collision(ctx.weight_windows, ctx.geometry, particle)
+                        });
                         let photon::PhotonCollision {
                             mt: tally_mt,
                             banked: bank_second_photon_energy,
                             bremsstrahlung,
                             atomic_number: hit,
+                            weight_factor,
+                            streams,
                         } = handle_photon_collision(
                             particle,
                             material,
@@ -1062,8 +1073,14 @@ pub(crate) fn transport_particle<T: Tracker>(
                             photon_xs,
                             particle_bank,
                             ctx.photon_cutoff_energy,
+                            aim.as_ref(),
                             rng,
                         );
+                        // Set after the collision's secondaries are banked,
+                        // so they do not inherit it.
+                        particle.streaming = streams;
+                        // The outcome's scores take an aimed scatter's factor.
+                        let incoming_weight = incoming_weight * weight_factor;
                         replica::inherit_replicas(particle, particle_bank, banked);
                         importance_inherit(ctx, particle.importance_entry, particle_bank, banked);
 
@@ -1276,6 +1293,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
         banked: bank_second_photon_energy,
         bremsstrahlung,
         atomic_number: hit,
+        ..
     } = handle_photon_collision(
         particle,
         material,
@@ -1283,6 +1301,7 @@ pub(crate) fn do_photon_collision<T: Tracker>(
         photon_xs,
         particle_bank,
         photon_cutoff_energy,
+        None,
         rng,
     );
     replica::inherit_replicas(particle, particle_bank, banked);
@@ -2425,6 +2444,9 @@ pub(crate) fn count_unchecked_crossings(
     let Some(maps) = ctx.ww_maps else {
         return;
     };
+    if particle.streaming {
+        return;
+    }
     let Some(index) = ctx
         .weight_windows
         .iter()
@@ -2531,6 +2553,11 @@ pub(crate) fn apply_window_at<T: Tracker>(
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
+    // A photon an aimed scatter sent streaming toward a tally region keeps
+    // the weight the aim gave it until its next collision.
+    if particle.streaming {
+        return;
+    }
     use crate::ww_maps::{log_distance_outside, MapField, Side};
     let Some((lower, upper)) =
         bin.and_then(|b| ww.bounds_toward(b, particle.position, particle.direction))
@@ -4149,6 +4176,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         };
         let windows = [&ww];

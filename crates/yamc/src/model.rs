@@ -500,6 +500,10 @@ pub struct Model {
     /// How much of the geometry each weight window of the last run covered.
     #[serde(skip)]
     pub last_weight_window_coverage: Vec<crate::variance_reduction::WindowCoverage>,
+    /// Scatter aiming's setup from the last run, reused by the next while it
+    /// still fits (see [`crate::variance_reduction::ScatterAimCache`]).
+    #[serde(skip)]
+    pub scatter_aim_cache: crate::variance_reduction::ScatterAimCache,
     /// Per-voxel maps of what each weight window did in the last run, in the
     /// order of [`Model::weight_windows`]; empty unless the run asked for them
     /// with [`TransportSettings::weight_window_maps`].
@@ -786,6 +790,7 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            scatter_aim_cache: Default::default(),
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
@@ -826,6 +831,7 @@ impl Model {
             last_stop_reason: None,
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
+            scatter_aim_cache: Default::default(),
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
@@ -5251,6 +5257,24 @@ impl Model {
             let inelastic_flat_cache = InelasticFlatCache::default();
             let surface_scoring =
                 crate::transport::SurfaceScoring::build(&self.geometry, &tallies)?;
+            // Scatter aiming for the photon windows that ask for it: the
+            // run's, and a shutdown dose run's per configuration.
+            let dose_photon_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
+                .as_ref()
+                .map(|d| d.walk_windows())
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|[_, photon]| photon)
+                .collect();
+            let scatter_aim = crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                &self.scatter_aim_cache,
+                &self.geometry,
+                &tallies,
+                weight_window_refs
+                    .iter()
+                    .copied()
+                    .chain(dose_photon_windows.iter().copied()),
+            );
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
@@ -5276,6 +5300,7 @@ impl Model {
                 replica: replica_ctx.as_ref(),
                 surface_scoring: surface_scoring.as_ref(),
                 importance: importance_request.as_ref().map(|r| &r.bins),
+                scatter_aim: scatter_aim.as_deref(),
             };
             let transport_ctx = &transport_ctx;
             // The same without tallies, for the walks of a shutdown dose run
@@ -8079,6 +8104,7 @@ mod tests {
             checks: None,
             crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
             interpolated: false,
+            scatter_aim: true,
             direction_lobes: None,
         }
     }
@@ -8714,6 +8740,7 @@ mod tests {
                 &photon_xs,
                 &mut bank,
                 1000.0,
+                None,
                 &mut rng,
             );
 
