@@ -22,7 +22,9 @@
 //!
 //! ## Stability
 //!
-//! The hash input is the `serde_json::Value` form of the model.
+//! The hash input is the `serde_json::Value` form of the model, with the
+//! weight windows' bounds and direction lobes as the digests of their raw
+//! bytes (see `variance_reduction::digesting_arrays`).
 //! `serde_json`'s map type is a `BTreeMap` (the `preserve_order`
 //! feature is not enabled in this workspace), so object keys serialize
 //! in sorted order regardless of `HashMap` iteration order in the
@@ -216,7 +218,9 @@ impl Model {
     /// fingerprint identically (such configurations are invalid input
     /// regardless and rejected elsewhere).
     pub fn fingerprint(&self) -> Result<String, String> {
-        let mut value = serde_json::to_value(self)
+        // The weight windows' bounds and lobes enter as their digests: as a
+        // `Value` each bound is an allocation.
+        let mut value = crate::variance_reduction::digesting_arrays(|| serde_json::to_value(self))
             .map_err(|e| format!("model fingerprint serialization failed: {e}"))?;
         if let serde_json::Value::Object(map) = &mut value {
             for field in EXCLUDED_FIELDS {

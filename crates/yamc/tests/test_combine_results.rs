@@ -233,6 +233,49 @@ fn fingerprint_separates_physics_from_observation() {
     assert_eq!(libs.get("n:Li6").map(String::as_str), Some("endf-b8.1"));
 }
 
+/// A model under `lower` bounds on a 2x2x2 mesh over the sphere.
+fn with_windows(lower: Vec<f64>) -> Model {
+    let (mut model, _) = build_model(2.0, 1_000, 1, true);
+    let upper = lower.iter().map(|l| 5.0 * l).collect();
+    let windows = yamc::variance_reduction::WeightWindowBounds {
+        mesh: yamc_tallies::RegularRectangularMesh::try_new([-10.0; 3], [10.0; 3], [2, 2, 2])
+            .unwrap(),
+        particle: yamc_particle::ParticleType::Neutron,
+        energy_bins: None,
+        lower_bounds: lower,
+        upper_bounds: upper,
+        survival_factor: 3.0,
+        max_split: 10,
+        weight_floor: 1e-38,
+        checks: None,
+        crossing_factor: yamc::variance_reduction::DEFAULT_CROSSING_FACTOR,
+        interpolated: false,
+        scatter_aim: true,
+        direction_lobes: None,
+    };
+    model
+        .variance_reduction
+        .push(yamc::variance_reduction::VarianceReduction::WeightWindowBounds(Box::new(windows)));
+    model
+}
+
+#[test]
+fn fingerprint_sees_the_weight_window_bounds() {
+    let base = with_windows(vec![0.1; 8]);
+    let mut changed = vec![0.1; 8];
+    changed[5] = 0.2;
+    let changed = with_windows(changed);
+    assert_eq!(
+        base.fingerprint().unwrap(),
+        with_windows(vec![0.1; 8]).fingerprint().unwrap()
+    );
+    assert_ne!(base.fingerprint().unwrap(), changed.fingerprint().unwrap());
+    assert_ne!(
+        base.weight_window_fingerprints()["neutron"],
+        changed.weight_window_fingerprints()["neutron"]
+    );
+}
+
 #[test]
 fn arrow_roundtrip_is_lossless_and_combinable() {
     let a = run_to_results(build_model(2.0, 3_000, 5, true));

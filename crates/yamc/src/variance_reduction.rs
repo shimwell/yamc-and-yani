@@ -14,6 +14,90 @@ use crate::options::TrackingMode;
 use yamc_particle::ParticleType;
 use yamc_tallies::RegularRectangularMesh;
 
+thread_local! {
+    /// Whether [`WeightWindowBounds`]' bounds and lobes serialize as the
+    /// digest of their raw bytes (see [`digesting_arrays`]).
+    static DIGEST_ARRAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the bounds and direction lobes of every
+/// [`WeightWindowBounds`] it serializes written as the SHA-256 hex digest of
+/// their raw bytes rather than as numbers: what a fingerprint needs, at the
+/// cost of one pass over the bytes. A million-voxel mesh's bounds written as
+/// numbers (or built into a `serde_json::Value`, one per bound) cost a
+/// fingerprint on the order of a second and hundreds of MB, on every run.
+pub(crate) fn digesting_arrays<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DIGEST_ARRAYS.with(|d| d.set(self.0));
+        }
+    }
+    let _restore = Restore(DIGEST_ARRAYS.with(|d| d.replace(true)));
+    f()
+}
+
+/// Lowercase hex of `bytes`.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+/// The SHA-256 hex digest of `values` as little-endian bytes.
+fn digest_f64s(values: impl IntoIterator<Item = f64>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 8192];
+    let mut n = 0;
+    for x in values {
+        buffer[n..n + 8].copy_from_slice(&x.to_le_bytes());
+        n += 8;
+        if n == buffer.len() {
+            hash.update(buffer);
+            n = 0;
+        }
+    }
+    hash.update(&buffer[..n]);
+    hex(&hash.finalize())
+}
+
+/// Serializes bounds as numbers, or as their digest inside
+/// [`digesting_arrays`].
+fn f64s_or_digest<S: serde::Serializer>(values: &[f64], s: S) -> Result<S::Ok, S::Error> {
+    if DIGEST_ARRAYS.with(std::cell::Cell::get) {
+        s.serialize_str(&digest_f64s(values.iter().copied()))
+    } else {
+        serde::Serialize::serialize(values, s)
+    }
+}
+
+/// Serializes direction lobes as they are, or as their digest inside
+/// [`digesting_arrays`]: per bin a 0 without a lobe, else a 1 and the lobe's
+/// mean, concentration and scale, after the number of bins.
+fn lobes_or_digest<S: serde::Serializer>(
+    lobes: &Option<Vec<Option<DirectionLobe>>>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match lobes {
+        Some(lobes) if DIGEST_ARRAYS.with(std::cell::Cell::get) => {
+            let values = std::iter::once(lobes.len() as f64).chain(lobes.iter().flat_map(|l| {
+                let (tag, [x, y, z], k, scale) = match l {
+                    Some(l) => (1.0, l.mean, l.concentration, l.scale),
+                    None => (0.0, [0.0; 3], 0.0, 0.0),
+                };
+                [tag, x, y, z, k, scale]
+            }));
+            s.serialize_str(&digest_f64s(values))
+        }
+        _ => serde::Serialize::serialize(lobes, s),
+    }
+}
+
 /// Survival biasing (implicit capture) with weight-cutoff Russian
 /// roulette.
 ///
@@ -184,9 +268,11 @@ pub struct WeightWindowBounds {
     /// Lower window bound per `(group, voxel)`, flat index
     /// `group * num_voxels + voxel`. A negative value is the "no window"
     /// sentinel.
+    #[serde(serialize_with = "f64s_or_digest")]
     pub lower_bounds: Vec<f64>,
     /// Upper window bound per `(group, voxel)`, same layout as
     /// `lower_bounds`.
+    #[serde(serialize_with = "f64s_or_digest")]
     pub upper_bounds: Vec<f64>,
     /// Roulette survivor weight is `survival_factor * lower`. Default 3.
     #[serde(default = "default_survival_factor")]
@@ -240,7 +326,7 @@ pub struct WeightWindowBounds {
     /// window raised by it; and a photon born there heads into the lobe more
     /// often, its weight lowered to match. `None`: one window for every
     /// direction.
-    #[serde(default)]
+    #[serde(default, serialize_with = "lobes_or_digest")]
     pub direction_lobes: Option<Vec<Option<DirectionLobe>>>,
 }
 
@@ -544,11 +630,12 @@ impl WeightWindowBounds {
     /// the mesh, particle, energy bins, bounds, direction lobes and settings.
     /// A run records the fingerprint of each particle's windows in its
     /// provenance, so its results can be traced to the windows behind them;
-    /// saving the windows to Arrow and loading them back keeps it.
+    /// saving the windows to Arrow and loading them back keeps it. The
+    /// bounds and lobes enter as the digest of their raw bytes (see
+    /// [`digesting_arrays`]), so it costs a pass over them rather than
+    /// writing every number as text.
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
-        // Streams the JSON into the hash: the bounds of a large mesh would
-        // make a string of tens of megabytes.
         struct Hashing(Sha256);
         impl std::io::Write for Hashing {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -560,14 +647,9 @@ impl WeightWindowBounds {
             }
         }
         let mut hashing = Hashing(Sha256::new());
-        serde_json::to_writer(&mut hashing, self)
+        digesting_arrays(|| serde_json::to_writer(&mut hashing, self))
             .expect("weight windows are plain data and serialize to JSON");
-        hashing
-            .0
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&hashing.0.finalize())
     }
 
     /// Whether a crossing check of `bin`'s window at `position`, for a
@@ -2297,6 +2379,50 @@ mod tests {
         for other in [bound, setting, particle, grouped, lobed] {
             assert_ne!(other.fingerprint(), fp);
         }
+    }
+
+    #[test]
+    fn a_fingerprint_sees_every_bound_and_lobe_of_a_large_set() {
+        // 3,000 bounds span three of the digest's 8 KiB buffers; a change in
+        // the middle, in the last bound, or in one lobe's scale must show.
+        let mesh = RegularRectangularMesh::try_new([0.0; 3], [1.0; 3], [10, 10, 30]).unwrap();
+        let base = WeightWindowBounds {
+            mesh,
+            lower_bounds: (0..3000).map(|i| 1e-3 * (1.0 + i as f64)).collect(),
+            upper_bounds: (0..3000).map(|i| 5e-3 * (1.0 + i as f64)).collect(),
+            direction_lobes: Some(
+                (0..3000)
+                    .map(|i| {
+                        (i % 7 == 0).then_some(super::DirectionLobe {
+                            mean: [0.0, 0.0, 1.0],
+                            concentration: 4.0,
+                            scale: 1.5,
+                        })
+                    })
+                    .collect(),
+            ),
+            ..wwb(vec![0.1; 4], vec![0.5; 4], None)
+        };
+        let fp = base.fingerprint();
+        let mut middle = base.clone();
+        middle.lower_bounds[1500] *= 1.0 + 1e-15;
+        let mut last = base.clone();
+        last.upper_bounds[2999] = 20.0;
+        let mut lobe = base.clone();
+        lobe.direction_lobes.as_mut().unwrap()[2996]
+            .as_mut()
+            .unwrap()
+            .scale = 1.6;
+        let mut unlobed = base.clone();
+        unlobed.direction_lobes.as_mut().unwrap()[2996] = None;
+        for other in [middle, last, lobe, unlobed] {
+            assert_ne!(other.fingerprint(), fp);
+        }
+        // Outside a fingerprint the windows still serialize their numbers.
+        let json = serde_json::to_string(&base).unwrap();
+        let back: WeightWindowBounds = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, base);
+        assert_eq!(back.fingerprint(), fp);
     }
 
     #[test]

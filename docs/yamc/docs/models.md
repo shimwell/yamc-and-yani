@@ -270,6 +270,8 @@ The following are checked before combining, and any failure is a hard error:
 
 Results saved by yamc 0.16.2 still load and combine with each other. They do not combine with runs from 0.16.3 if the model is a CSG model with materials (the fingerprint now labels each material by its place in the geometry, not its id), or if a tally both runs have filters on materials (0.16.2 did not record which material each id names).
 
+Runs under weight windows saved by versions that hashed the windows' bounds as text do not combine with runs from later versions, which hash them as raw numbers, and the window fingerprints they recorded differ from what later versions compute for the same windows.
+
 Tallies present in only some runs are carried through unchanged with a ``UserWarning``. Their statistics come from the runs that scored them, and their FOM uses those runs' time only. ``results.runs`` lists the provenance (seed, history count, elapsed time, fingerprint, data libraries) of every contributing run.
 
 
