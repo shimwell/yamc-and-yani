@@ -185,13 +185,14 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
 ///         is in, so windows that fall steeply from voxel to voxel fall
 ///         smoothly rather than in steps at the faces (default False).
 ///     scatter_aim: Photon windows: aim a photon's coherent and incoherent
-///         scatters at the cell and mesh tally regions it can reach
-///         uncollided (default True). The outcome is kept from several
-///         physical draws by its importance and the weight corrected, so
-///         every result's expectation is unchanged; it catches the photon a
-///         wall scatters into a duct's narrow streaming cone, which windows
-///         alone leave to arrive unsplit and far above them. Ignored for
-///         neutron windows.
+///         scatters, and the photons born evenly over directions (prompt
+///         photons, a positron's two annihilation photons), at the cell and
+///         mesh tally regions they can reach uncollided (default True). The
+///         outcome is kept from several physical draws by its importance and
+///         the weight corrected, so every result's expectation is unchanged;
+///         it catches the photon a wall scatters into a duct's narrow
+///         streaming cone, which windows alone leave to arrive unsplit and
+///         far above them. Ignored for neutron windows.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "WeightWindowBounds", from_py_object)]
 #[derive(Clone)]

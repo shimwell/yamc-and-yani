@@ -220,11 +220,12 @@ pub struct WeightWindowBounds {
     /// the faces. Default false.
     #[serde(default)]
     pub interpolated: bool,
-    /// Photon windows: whether a photon's coherent and incoherent scatters
-    /// are aimed at the tally regions it can reach uncollided, kept from
-    /// several physical draws by their importance with the weight
-    /// corrected, so every score's expectation is unchanged (see
-    /// `transport::scatter_aim`). It catches the photon a duct wall scatters
+    /// Photon windows: whether a photon's coherent and incoherent scatters,
+    /// and the photons born evenly over directions (prompt photons, a
+    /// positron's two annihilation photons), are aimed at the tally regions
+    /// they can reach uncollided, kept from several physical draws by their
+    /// importance with the weight corrected, so every score's expectation is
+    /// unchanged (see `transport::scatter_aim`). It catches the photon a duct wall scatters
     /// into the duct's narrow streaming cone, which windows alone leave to
     /// arrive unsplit and far above them. Default true; ignored for
     /// neutron windows.
