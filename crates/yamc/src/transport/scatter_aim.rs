@@ -190,6 +190,9 @@ pub(crate) struct Toward<'f> {
     /// rejection loop times the chance the trial is kept, and the energy
     /// (eV) a photon leaving at that cosine has.
     pub(crate) trial_density: &'f dyn Fn(f64) -> (f64, f64),
+    /// Whether every physical draw is one trial, so `trial_density` is the
+    /// cosine's density itself (RESEARCH: the balance heuristic needs it).
+    pub(crate) exact: bool,
 }
 
 /// Draws the candidates of an aimed scatter or emission at `pos` of a
@@ -239,6 +242,10 @@ fn choose<R: rand::Rng + ?Sized>(
     let mut worth = [1.0 / c as f64; N];
     let mut imp = [0.0f64; N];
     let mut trials = 0u64;
+    // RESEARCH (YAMC_AIM_MIS): the physical draws heading into a box, kept
+    // for the balance heuristic below.
+    let mis = toward.is_some() && aim_mis();
+    let mut boxed = [None::<[f64; 3]>; N];
     for k in 0..c {
         let (mu, energy, t) = draw(rng);
         trials += u64::from(t);
@@ -249,7 +256,10 @@ fn choose<R: rand::Rng + ?Sized>(
         // the boxes.
         if toward.is_some() && into_box(dir) {
             worth[k] = 0.0;
-            continue;
+            if !mis {
+                continue;
+            }
+            boxed[k] = Some(dir);
         }
         let (i, streams) = importance(dir, energy);
         drawn[k].3 = streams;
@@ -261,6 +271,41 @@ fn choose<R: rand::Rng + ?Sized>(
         // estimates without bias, independently of the cosine it kept.
         let mean_trials = trials as f64 / c as f64;
         let nt = targets.len() as f64;
+        // Its density per unit solid angle: over each box the ray
+        // crosses, the volume of the cone of its crossing over the box's.
+        let cone = |dir: [f64; 3]| {
+            targets
+                .iter()
+                .filter_map(|t| {
+                    hits(dir, t)
+                        .map(|(enter, leave)| (leave.powi(3) - enter.powi(3)) / (3.0 * t.volume()))
+                })
+                .sum::<f64>()
+                / nt
+        };
+        // With the density exact (every physical draw one trial), the
+        // balance heuristic: each candidate stands for its physical density
+        // over the mixture of the ways it could have been drawn, at most
+        // 1 / c, so a draw toward a box that lands in a sharp forward peak
+        // no longer carries a large share. Unbiased for any importance.
+        let balanced = mis && toward.exact;
+        let box_of = |dir: [f64; 3]| {
+            if pair {
+                0.5 * (cone(dir) + cone(back(dir)))
+            } else {
+                cone(dir)
+            }
+        };
+        if balanced {
+            for k in 0..c {
+                if let Some(dir) = boxed[k] {
+                    let p = (toward.trial_density)(drawn[k].0).0 / std::f64::consts::TAU;
+                    let g = box_of(dir);
+                    let mix = c as f64 * p + TOWARD as f64 * g;
+                    worth[k] = if mix > 0.0 { p / mix } else { 0.0 };
+                }
+            }
+        }
         for k in c..c + TOWARD {
             worth[k] = 0.0;
             // A point evenly in the box of an evenly chosen target.
@@ -272,19 +317,6 @@ fn choose<R: rand::Rng + ?Sized>(
                 continue;
             }
             let dir = [d[0] / norm, d[1] / norm, d[2] / norm];
-            // Its density per unit solid angle: over each box the ray
-            // crosses, the volume of the cone of its crossing over the box's.
-            let cone = |dir: [f64; 3]| {
-                targets
-                    .iter()
-                    .filter_map(|t| {
-                        hits(dir, t).map(|(enter, leave)| {
-                            (leave.powi(3) - enter.powi(3)) / (3.0 * t.volume())
-                        })
-                    })
-                    .sum::<f64>()
-                    / nt
-            };
             // A pair's axis, its score the same either way round, counts
             // as drawn at the mean of the densities of its two directions:
             // that density covers every axis along which either photon heads
@@ -304,7 +336,11 @@ fn choose<R: rand::Rng + ?Sized>(
                 continue;
             }
             let density = trial_density * mean_trials / std::f64::consts::TAU;
-            worth[k] = density / (box_density * TOWARD as f64);
+            worth[k] = if balanced {
+                density / (c as f64 * density + TOWARD as f64 * box_density)
+            } else {
+                density / (box_density * TOWARD as f64)
+            };
             let (i, streams) = importance(dir, energy);
             drawn[k] = (mu, azimuth_of(u, mu, dir) - offset, energy, streams);
             imp[k] = i;
@@ -656,6 +692,12 @@ pub(crate) static STATS: [std::sync::atomic::AtomicU64; 4] = [
 fn stat(i: usize, since: std::time::Instant) {
     STATS[i].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
     STATS[i + 1].fetch_add(1, Ordering::Relaxed);
+}
+
+/// RESEARCH: YAMC_AIM_MIS, read once.
+fn aim_mis() -> bool {
+    static MIS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MIS.get_or_init(|| std::env::var("YAMC_AIM_MIS").is_ok())
 }
 
 /// RESEARCH: YAMC_AIM_SIGHT_GAIN, read once (0 when unset).
@@ -1273,6 +1315,7 @@ impl ScatterAim<'_> {
             |rng| (rng.random_range(-1.0..1.0), energy, 1),
             Some(&Toward {
                 trial_density: &trial_density,
+                exact: true,
             }),
             |dir, _| {
                 let (i, streams) = one(dir);
@@ -1365,6 +1408,7 @@ mod tests {
     fn aimed_and_physical(
         draw: impl Fn(&mut rand::rngs::StdRng) -> (f64, f64, u32) + Copy,
         trial_density: &dyn Fn(f64) -> (f64, f64),
+        exact: bool,
         offset: f64,
         samples: usize,
     ) -> ((f64, f64), (f64, f64), usize) {
@@ -1388,7 +1432,10 @@ mod tests {
                 1.0 + dir[2]
             }
         };
-        let toward = Toward { trial_density };
+        let toward = Toward {
+            trial_density,
+            exact,
+        };
         let mean_err = |sum: f64, sq: f64, n: usize| {
             let m = sum / n as f64;
             (m, ((sq / n as f64 - m * m) / n as f64).sqrt())
@@ -1451,15 +1498,35 @@ mod tests {
         let compton_density = move |mu: f64| (klein_nishina_density(alpha, mu) * accept(mu), 0.0);
         let even = |rng: &mut rand::rngs::StdRng| (rng.random_range(-1.0..1.0), 0.0, 1);
         let even_density = |_mu: f64| (0.5, 0.0);
+        // Sharply forward, as elastic scattering is at high energy: density
+        // k e^(k mu) / (2 sinh k), drawn by inverting its distribution.
+        let k = 30.0f64;
+        let peaked = move |rng: &mut rand::rngs::StdRng| {
+            let x: f64 = rng.random();
+            let mu = 1.0 + (x + (1.0 - x) * (-2.0 * k).exp()).ln() / k;
+            (mu.clamp(-1.0, 1.0), 0.0, 1)
+        };
+        let peaked_density =
+            move |mu: f64| (k * (k * (mu - 1.0)).exp() / (1.0 - (-2.0 * k).exp()), 0.0);
         let samples = 200_000;
         for (name, result) in [
             (
                 "compton",
-                aimed_and_physical(compton, &compton_density, std::f64::consts::PI, samples),
+                aimed_and_physical(
+                    compton,
+                    &compton_density,
+                    false,
+                    std::f64::consts::PI,
+                    samples,
+                ),
             ),
             (
                 "even",
-                aimed_and_physical(even, &even_density, 0.0, samples),
+                aimed_and_physical(even, &even_density, true, 0.0, samples),
+            ),
+            (
+                "peaked",
+                aimed_and_physical(peaked, &peaked_density, true, 0.0, samples),
             ),
         ] {
             let ((aimed, aimed_err), (physical, physical_err), kept_in_box) = result;
@@ -1510,6 +1577,7 @@ mod tests {
         let trial_density = |_mu: f64| (0.5, 0.0);
         let toward = Toward {
             trial_density: &trial_density,
+            exact: true,
         };
         let mean_err = |sum: f64, sq: f64, n: usize| {
             let m = sum / n as f64;

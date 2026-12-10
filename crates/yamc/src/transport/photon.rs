@@ -330,6 +330,7 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
                 },
                 Some(&Toward {
                     trial_density: &trial_density,
+                    exact: false,
                 }),
             );
             particle.weight *= aimed.factor;

@@ -2220,6 +2220,7 @@ fn emit_aimed(
         |rng| (rng.random_range(-1.0..1.0), energy, 1),
         Some(&scatter_aim::Toward {
             trial_density: &trial_density,
+            exact: true,
         }),
     );
     let [ux, uy, uz] = photon.direction;
@@ -3208,9 +3209,10 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 } else {
                                     None
                                 };
-                                let toward = density
-                                    .as_ref()
-                                    .map(|d| scatter_aim::Toward { trial_density: d });
+                                let toward = density.as_ref().map(|d| scatter_aim::Toward {
+                                    trial_density: d,
+                                    exact: true,
+                                });
                                 let aimed = aim.resample(
                                     particle,
                                     0.0,
