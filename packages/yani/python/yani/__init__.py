@@ -40,12 +40,19 @@ from yani._core import (  # noqa: F811
     NeutronSource as NeutronSource,
     PhotonContinuum as PhotonContinuum,
     Processing as Processing,
+    ProtonSource as ProtonSource,
     Pulse as Pulse,
     PulseSchedule as PulseSchedule,
     TransmutationResults as TransmutationResults,
     transmute as transmute,
     get_neutron_cross_section_data as _get_neutron_cross_section_data,
     get_photon_cross_section_data as _get_photon_cross_section_data,
+    get_proton_cross_section_data as _get_proton_cross_section_data,
+    get_transmutation_proton_branch_ratios as _get_transmutation_proton_branch_ratios,
+    get_transmutation_proton_reactions as _get_transmutation_proton_reactions,
+    set_proton_cross_section_data as _set_proton_cross_section_data,
+    set_transmutation_proton_branch_ratios as _set_transmutation_proton_branch_ratios,
+    set_transmutation_proton_reactions as _set_transmutation_proton_reactions,
     available_nuclear_data_libraries as available_nuclear_data_libraries,  # noqa: F401
     lookup_photon_cross_section_data as lookup_photon_cross_section_data,  # noqa: F401
     get_transmutation_branch_ratios as _get_transmutation_branch_ratios,
@@ -72,7 +79,7 @@ from yani._core import (  # noqa: F811
 class _YaniModule(types.ModuleType):
     """Module subclass exposing the nuclear-data sources as properties, so
     ``yani.neutron_cross_section_data = "endf-b8.1"`` reads like a setting rather than
-    a function call. Same six settings, and the same global state, as yamc.
+    a function call. The same settings, and the same global state, as yamc.
     """
 
     def __setattr__(self, name, value):
@@ -98,6 +105,14 @@ class _YaniModule(types.ModuleType):
     @photon_cross_section_data.setter
     def photon_cross_section_data(self, value):
         _set_photon_cross_section_data(value)
+
+    @property
+    def proton_cross_section_data(self):
+        return _get_proton_cross_section_data()
+
+    @proton_cross_section_data.setter
+    def proton_cross_section_data(self, value):
+        _set_proton_cross_section_data(value)
 
     @property
     def transmutation_decay_data(self):
@@ -138,6 +153,22 @@ class _YaniModule(types.ModuleType):
     @transmutation_branch_ratios.setter
     def transmutation_branch_ratios(self, value):
         _set_transmutation_branch_ratios(value)
+
+    @property
+    def transmutation_proton_reactions(self):
+        return _get_transmutation_proton_reactions()
+
+    @transmutation_proton_reactions.setter
+    def transmutation_proton_reactions(self, value):
+        _set_transmutation_proton_reactions(value)
+
+    @property
+    def transmutation_proton_branch_ratios(self):
+        return _get_transmutation_proton_branch_ratios()
+
+    @transmutation_proton_branch_ratios.setter
+    def transmutation_proton_branch_ratios(self, value):
+        _set_transmutation_proton_branch_ratios(value)
 
 
 sys.modules[__name__].__class__ = _YaniModule

@@ -35,6 +35,7 @@ pub mod multigroup;
 pub mod n1s_uncertainty;
 pub mod nearest_correlation;
 pub mod processing;
+pub mod proton_beam;
 pub mod quantity;
 mod replica_inventories;
 pub mod resonance_rates;
@@ -92,8 +93,8 @@ pub use isomer_branching_uncertainty::IsomerIntervalProductions;
 pub use material_transmute::{
     activation_mts, apply_coupled_branching, data_releases_read, preload_activation_data,
     screen_activation_products, transmute_material, transmute_material_shielded,
-    transmute_materials, transport_cross_material, transport_replicas, CoupledDiagnostics,
-    MultigroupSpectrum, TransmuteCase, TransmuteStep, TransportTallied,
+    transmute_materials, transmute_materials_by, transport_cross_material, transport_replicas,
+    CoupledDiagnostics, MultigroupSpectrum, TransmuteCase, TransmuteStep, TransportTallied,
 };
 
 /// Load the transmutation chain a calculation of `chain_use` reads, from the
@@ -145,6 +146,49 @@ pub fn load_configured_chain(
 pub fn load_chain_sources(
     sources: &yamc_nuclide::config::TransmutationSources,
 ) -> Result<yani::LoadedChain, Box<dyn std::error::Error>> {
+    load_chain_sources_of(sources, false)
+}
+
+/// The chain a proton irradiation reads: the decay data, with the reactions
+/// and isomeric branching of an incident proton in place of a neutron's, from
+/// the configured sources (`transmutation_proton_reactions`,
+/// `transmutation_proton_branch_ratios`). A schedule that only cools
+/// (`irradiates` false) reads the decay data alone.
+///
+/// No fission yields: no library evaluates them for an incident proton, so a
+/// material in which a proton's fission has a rate is refused by the solve
+/// rather than burned with its products lost.
+pub fn load_configured_proton_chain(
+    irradiates: bool,
+) -> Result<yani::LoadedChain, Box<dyn std::error::Error>> {
+    let sources =
+        yamc_nuclide::config::Config::global().proton_transmutation_sources(irradiates)?;
+    load_proton_chain_sources(&sources)
+}
+
+/// [`load_chain_sources`] for an incident proton: `sources` as
+/// [`yamc_nuclide::config::Config::proton_transmutation_sources`] gives
+/// them, whose reactions and branching are read from a release's proton
+/// subsections.
+pub fn load_proton_chain_sources(
+    sources: &yamc_nuclide::config::TransmutationSources,
+) -> Result<yani::LoadedChain, Box<dyn std::error::Error>> {
+    load_chain_sources_of(sources, true)
+}
+
+/// The names of the reactions and branching subsections of a release: a
+/// neutron's, or an incident proton's.
+pub(crate) fn chain_subsections(proton: bool) -> (&'static str, &'static str) {
+    yani::reactions::subsection_names(if proton { endf::PROTON } else { endf::NEUTRON })
+}
+
+/// [`load_chain_sources`], reading the reactions and branching from a
+/// neutron's subsections or, with `proton`, an incident proton's.
+fn load_chain_sources_of(
+    sources: &yamc_nuclide::config::TransmutationSources,
+    proton: bool,
+) -> Result<yani::LoadedChain, Box<dyn std::error::Error>> {
+    let (reactions, branching_subsection) = chain_subsections(proton);
     let decay_dir = yamc_nuclide::url_cache::resolve_subsection(&sources.decay, "decay")?;
     // `None` here is a subsection the calculation does without: turned off,
     // or unset where it is not read. Nothing is downloaded and the chain is
@@ -156,13 +200,13 @@ pub fn load_chain_sources(
             .map(|src| yamc_nuclide::url_cache::resolve_subsection(src, subsection))
             .transpose()
     };
-    let reactions_dir = resolve(&sources.reactions, "reactions")?;
+    let reactions_dir = resolve(&sources.reactions, reactions)?;
     let fpy_dir = resolve(&sources.fission_yields, "fission_yields")?;
     let branch_dirs: Vec<(&str, String)> = sources
         .branching
         .iter()
         .map(|src| {
-            let dir = yamc_nuclide::url_cache::resolve_subsection(src, "branching")?;
+            let dir = yamc_nuclide::url_cache::resolve_subsection(src, branching_subsection)?;
             Ok((src.as_str(), dir.to_string_lossy().into_owned()))
         })
         .collect::<Result<_, Box<dyn std::error::Error>>>()?;
@@ -188,6 +232,7 @@ pub use multigroup::{
     compute_multigroup_reaction_rates, reaction_rate_spectrum, scale_rates, EnergyGroups,
 };
 pub use processing::{Member, Processing, ProcessingRun, Rate};
+pub use proton_beam::{BeamEnergy, ProtonBeam, TargetSpectrum};
 pub use results::{
     CollapseInputs, CollapseReuse, RateSpectrum, TransmutationResults, UncertaintyBreakdown,
 };

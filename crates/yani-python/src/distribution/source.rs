@@ -529,3 +529,155 @@ pub fn py_sample_n_by_source(
     let sources = extract_source_list(sources)?;
     sample_by_strength(&sources, n, seed)
 }
+
+// ---------------------------------------------------------------------------
+// ProtonSource
+//
+// Not a third `particle_source_pyclass!`: those are sources a transport run
+// samples, with a position and a direction. Protons are not transported, so
+// this states only what a flux-given irradiation reads, the beam's energy.
+// ---------------------------------------------------------------------------
+
+/// A proton beam that irradiates a material in ``Material.transmute``.
+///
+/// Give it to a ``Pulse``, whose ``rate`` is then the proton flux through the
+/// material in protons/cm²/s. The material's proton reactions are read from
+/// ``yamc.proton_cross_section_data`` and ``yamc.transmutation_proton_reactions``.
+///
+/// Without a ``thickness`` the material is a thin target: every atom sees the
+/// beam at the energy it arrives with. With one, the material is a slab that
+/// slows the beam, and its atoms see every energy the protons pass through
+/// on the way (see ``thickness``).
+///
+/// Protons are not transported: a ``Model`` refuses this source, and so does
+/// everything that runs transport from a schedule.
+#[gen_stub_pyclass]
+#[pyclass(name = "ProtonSource", frozen)]
+pub struct PyProtonSource {
+    pub beam: yani_transmute::ProtonBeam,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyProtonSource {
+    /// Create a proton beam.
+    ///
+    /// Args:
+    ///     energy: The beam energy. A float in eV for a beam of one energy
+    ///         (``16e6`` for a 16 MeV cyclotron), or a
+    ///         ``yamc.sources.Histogram`` for a beam with a spread, or for a
+    ///         proton spectrum computed elsewhere. There is no default.
+    ///     thickness: The thickness in cm of the material along the beam, for
+    ///         a target thick enough to slow it. The beam enters at
+    ///         ``energy`` and loses energy to the material's electrons as it
+    ///         goes, so the material's atoms see the spectrum of a slowing
+    ///         proton: the path covered per unit energy, one over the
+    ///         stopping power, between the entry energy and the energy the
+    ///         beam leaves with (``Material.proton_range`` gives the range
+    ///         the thickness is compared with). The pulse ``rate`` stays the
+    ///         flux of the beam entering the slab, and the material is the
+    ///         whole slab: set its ``volume`` to the beam's area times this
+    ///         thickness for totals such as activity in Bq. A slab thicker
+    ///         than the range stops the beam, and the part beyond the range
+    ///         sees nothing, which the result's rates per atom, averaged
+    ///         over the slab, account for.
+    ///
+    ///         The stopping power is the material's own, from its elements
+    ///         and density (Bragg additivity, protons up to 250 MeV). The
+    ///         continuous slowing down approximation is used: straggling,
+    ///         the bending of paths by scattering and the protons lost to
+    ///         nuclear reactions on the way are left out, the last about 1%
+    ///         per g/cm² of path. Needs a single ``energy``. Defaults to
+    ///         ``None``, a thin target.
+    ///
+    /// Returns:
+    ///     ProtonSource: A proton beam.
+    ///
+    /// Raises:
+    ///     ValueError: If ``energy`` is not a positive finite number, or
+    ///         ``thickness`` is not, is given with a ``Histogram`` energy,
+    ///         or is given with an energy above 250 MeV.
+    ///     TypeError: If ``energy`` is neither a number nor a ``Histogram``.
+    ///
+    /// Examples:
+    ///     >>> beam = yamc.ProtonSource(energy=16e6)
+    ///     >>> sched = yamc.PulseSchedule([
+    ///     ...     yamc.Pulse(rate=6.2e12, duration=(1, "h"), source=beam),
+    ///     ...     yamc.Cooldown(duration=(2, "h")),
+    ///     ... ])
+    ///     >>> results = moly.transmute(schedule=sched)
+    ///     >>> # the same beam on a 0.3 mm foil, which slows it
+    ///     >>> beam = yamc.ProtonSource(energy=16e6, thickness=0.03)
+    #[new]
+    #[pyo3(signature = (*, energy, thickness=None))]
+    pub fn new(
+        #[gen_stub(override_type(type_repr = "builtins.float | sources.Histogram"))] energy: &Bound<
+            '_,
+            PyAny,
+        >,
+        thickness: Option<f64>,
+    ) -> PyResult<Self> {
+        use yani_transmute::BeamEnergy;
+        let energy = if let Ok(histogram) = energy.extract::<PyHistogram>() {
+            BeamEnergy::Histogram {
+                boundaries: histogram.inner.boundaries().to_vec(),
+                masses: histogram.inner.probabilities().to_vec(),
+            }
+        } else if energy.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "ProtonSource energy must be a number of eV or a yamc.sources.Histogram",
+            ));
+        } else if let Ok(single) = energy.extract::<f64>() {
+            BeamEnergy::Single(single)
+        } else {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "ProtonSource energy must be a number of eV or a yamc.sources.Histogram",
+            ));
+        };
+        Ok(PyProtonSource {
+            beam: yani_transmute::ProtonBeam::new(energy, thickness)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?,
+        })
+    }
+
+    /// The beam energy: a float in eV, or the ``Histogram`` it was given.
+    #[getter]
+    #[gen_stub(override_return_type(type_repr = "builtins.float | sources.Histogram"))]
+    fn energy(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use yani_transmute::BeamEnergy;
+        match self.beam.energy() {
+            BeamEnergy::Single(energy) => Ok(energy.into_pyobject(py)?.into_any().unbind()),
+            BeamEnergy::Histogram { boundaries, masses } => {
+                let inner = yamc_source::distribution::energy::Histogram::new(
+                    boundaries.clone(),
+                    masses.clone(),
+                )
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+                Ok(Py::new(py, PyHistogram { inner })?.into_any())
+            }
+        }
+    }
+
+    /// The thickness in cm of the material along the beam, or ``None`` for a
+    /// thin target.
+    #[getter]
+    fn thickness(&self) -> Option<f64> {
+        self.beam.thickness()
+    }
+
+    fn __repr__(&self) -> String {
+        use yani_transmute::BeamEnergy;
+        let thickness = self
+            .beam
+            .thickness()
+            .map(|t| format!(", thickness={t:?}"))
+            .unwrap_or_default();
+        match self.beam.energy() {
+            BeamEnergy::Single(energy) => format!("ProtonSource(energy={energy:?}{thickness})"),
+            BeamEnergy::Histogram { boundaries, masses } => format!(
+                "ProtonSource(energy=Histogram(boundaries={boundaries:?}, \
+                 probabilities={masses:?}))"
+            ),
+        }
+    }
+}

@@ -491,6 +491,138 @@ pub fn set_transmutation_branch_ratios(value: Option<BranchSourcesArg>) -> PyRes
         .map_err(PyValueError::new_err)
 }
 
+/// Get the proton cross-section data selection.
+///
+/// Returns ``None`` if nothing has been set, a string if a single library
+/// keyword or directory is in use, or a dict mapping nuclide names to sources.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn get_proton_cross_section_data(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let config = CONFIG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if config.proton_cross_sections.is_empty() {
+        return match config.default_proton_cross_section.clone() {
+            Some(source) => Ok(source.into_pyobject(py)?.into_any().unbind()),
+            None => Ok(py.None()),
+        };
+    }
+    let dict = PyDict::new(py);
+    for (nuclide, source) in &config.proton_cross_sections {
+        dict.set_item(nuclide, source)?;
+    }
+    Ok(dict.into_any().unbind())
+}
+
+/// Select the cross sections of an incident proton, which a proton
+/// irradiation (a ``Pulse`` carrying a ``ProtonSource``) folds against the
+/// beam. Neutron settings are never used as a fallback: the same MT number
+/// names a different reaction for each projectile.
+///
+/// Accepts ``None`` to clear, a string for a library keyword or a directory
+/// of ``<Nuclide>.arrow`` folders, or a dict mapping nuclide names to sources.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn set_proton_cross_section_data(
+    #[gen_stub(override_type(
+        type_repr = "builtins.str | dict[builtins.str, builtins.str] | None"
+    ))]
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let source = cross_section_source(value, "proton_cross_section_data")?;
+    CONFIG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .set_proton_cross_section_data(source)
+        .map_err(PyValueError::new_err)
+}
+
+/// Get the source of the reactions an incident proton induces, as it was
+/// assigned: the source, ``False`` when it is turned off, or ``None`` when it
+/// is unset.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn get_transmutation_proton_reactions() -> Option<SubsectionArg> {
+    subsection_arg(
+        &CONFIG
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .transmutation_proton_reactions,
+    )
+}
+
+/// Set the source of the reactions an incident proton induces: what each
+/// ``(p,...)`` reaction of each nuclide makes.
+///
+/// Pass a library keyword or a path to choose one. A proton irradiation reads
+/// it in place of ``transmutation_reactions``, and there is no default
+/// library, so one with it unset is refused before any work, naming the
+/// setting. Pass ``None`` to unset it, or ``False`` to turn the subsection
+/// off. The decay data is ``transmutation_decay_data``, whatever the
+/// projectile.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn set_transmutation_proton_reactions(value: Option<SubsectionArg>) -> PyResult<()> {
+    let source = subsection_source(value, "proton_reactions", "the proton reactions source")?;
+    CONFIG
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .transmutation_proton_reactions = source;
+    Ok(())
+}
+
+/// Get the isomeric-branching sources of an incident proton's reactions.
+///
+/// Returns:
+///     What was assigned: one source as a string, a list of sources in order
+///     as a list, or ``None`` when nothing is set.
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[gen_stub(override_return_type(type_repr = "builtins.str | list[builtins.str] | None"))]
+pub fn get_transmutation_proton_branch_ratios(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let setting = CONFIG
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .transmutation_proton_branch_ratios
+        .clone();
+    Ok(match setting {
+        BranchSources::Unset => py.None(),
+        BranchSources::One(source) => source.into_pyobject(py)?.into_any().unbind(),
+        BranchSources::List(sources) => sources.into_pyobject(py)?.into_any().unbind(),
+    })
+}
+
+/// Set the isomeric-branching sources of an incident proton's reactions: how
+/// a reaction's product is shared between its ground state and its isomers,
+/// such as Mo100(p,2n) between Tc99 and Tc99m.
+///
+/// A source is a library keyword or a path to a ``proton_branching``
+/// subsection. Give one, or several in order, as
+/// ``transmutation_branch_ratios`` takes a neutron's. Without one, every
+/// proton reaction leaves its product in the state the reactions source
+/// names, usually the ground state.
+///
+/// Args:
+///     value: A source, a list of sources in order, or ``None`` (or an empty
+///         list) for no isomeric-branching overlay.
+///
+/// Raises:
+///     ValueError: If a source is empty or is listed twice.
+#[gen_stub_pyfunction]
+#[pyfunction]
+pub fn set_transmutation_proton_branch_ratios(value: Option<BranchSourcesArg>) -> PyResult<()> {
+    let setting = match value {
+        None => BranchSources::Unset,
+        Some(BranchSourcesArg::One(source)) => BranchSources::One(source),
+        Some(BranchSourcesArg::Ordered(sources)) => BranchSources::List(sources),
+    };
+    CONFIG
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .set_transmutation_proton_branch_ratios(setting)
+        .map_err(PyValueError::new_err)
+}
+
 /// Install the function every nuclear-data download goes through.
 ///
 /// Emscripten (Pyodide) builds only: they have no sockets, so the host

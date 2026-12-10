@@ -101,7 +101,7 @@ pub fn extract_production(material: &Material) -> Vec<ProductionChannel> {
         (meta.za % 1000) as u32,
         meta.liso as u32,
     );
-    let names = mt_to_type();
+    let names = mt_to_type(endf::Projectile::of(material));
     let mut out = Vec::new();
     for (mt, states) in endf::radionuclide_production::radionuclide_production(material) {
         let mut listed: Vec<ProductionState> = states

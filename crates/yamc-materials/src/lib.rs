@@ -8,10 +8,12 @@
 pub mod collections;
 pub mod majorant;
 pub mod material;
+pub mod stopping_power;
 
 pub use majorant::{GlobalMajorant, GlobalPhotonMajorant, LocalMajorant, Majorant};
 pub use material::{
-    DensityUnits, FractionType, MacroPhotonXS, Material, MaterialFastXS, PhotonXsCache, UrrMacroXs,
+    DensityUnits, FractionType, MacroPhotonXS, Material, MaterialFastXS, NeutronSide,
+    PhotonXsCache, UrrMacroXs,
 };
 
 pub(crate) use yamc_nuclide::interpolate_linear;

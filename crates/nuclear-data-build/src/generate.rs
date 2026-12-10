@@ -349,6 +349,7 @@ fn particle(part: Part) -> Option<Particle> {
         Part::Neutron => Some(Particle::Neutron),
         Part::Photon => Some(Particle::Photon),
         Part::Photonuclear => Some(Particle::Photonuclear),
+        Part::Proton => Some(Particle::Proton),
         Part::Thermal => Some(Particle::Thermal),
         _ => None,
     }
@@ -359,7 +360,7 @@ fn particle(part: Part) -> Option<Particle> {
 /// converters read all of them at once (the branching names its product
 /// levels against the library's decay data), so a subsection built alone
 /// reads what it reads in a whole build and comes out the same.
-fn sublibraries(recipe: &Recipe, parts: &[Part]) -> BTreeSet<Sublibrary> {
+pub(crate) fn sublibraries(recipe: &Recipe, parts: &[Part]) -> BTreeSet<Sublibrary> {
     let mut out = BTreeSet::new();
     for part in parts {
         match part {
@@ -382,6 +383,22 @@ fn sublibraries(recipe: &Recipe, parts: &[Part]) -> BTreeSet<Sublibrary> {
             }
             Part::Photonuclear => {
                 out.insert(Sublibrary::Photonuclear);
+            }
+            Part::Proton => {
+                out.insert(Sublibrary::Proton);
+            }
+            // The proton's reactions come from the proton evaluations, and
+            // its branching names its product levels against the library's
+            // decay data, as a neutron's does.
+            Part::ProtonReactions | Part::ProtonBranching => {
+                out.insert(Sublibrary::Proton);
+                if recipe
+                    .sources
+                    .iter()
+                    .any(|s| s.sublibrary == Sublibrary::Decay)
+                {
+                    out.insert(Sublibrary::Decay);
+                }
             }
             // THERMR reads the principal atom's neutron evaluation.
             Part::Thermal => {

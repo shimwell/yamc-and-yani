@@ -498,7 +498,7 @@ pub(crate) fn rates_without_terms(
                 .get(nuclide)
                 .and_then(|k| k.get(kind))
                 .is_some_and(|t| t.iter().sum::<f64>() > 0.0);
-            let refolded = kind == crate::branching_rule::INELASTIC
+            let refolded = crate::branching_rule::is_inelastic(kind)
                 && lists
                     .get(nuclide)
                     .zip(list_terms.get(nuclide))

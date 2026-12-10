@@ -1,13 +1,16 @@
-//! MT=5, `(n,anything)`: the products of the part of a reaction an
-//! evaluation does not split into reactions of its own.
+//! MT=5, `(n,anything)` or another projectile's `(p,anything)`: the products
+//! of the part of a reaction an evaluation does not split into reactions of
+//! its own.
 //!
 //! Where every other chain reaction names one residual, MT=5 is a total with
 //! several products, each with a multiplicity against incident energy, given
 //! in the evaluation's MF=6 MT=5. ENDF/B-VIII.1, JEFF-4.0 and FENDL-3.2d put
 //! reactions there well inside a fusion spectrum (Fe54's (n,np) and most of
 //! its (n,alpha), 0.54 b of MT=5 at 14 MeV); TENDL starts it at about 30 MeV.
-//! This module reads those products into `(n,X)` rows of
-//! `reactions/reactions.arrow`: one per residual nucleus and one per light
+//! JENDL-5's proton evaluations give almost every product there, over their
+//! whole range. This module reads those products into `(n,X)` rows of
+//! `reactions/reactions.arrow` (`(p,X)` for a proton evaluation, the
+//! projectile's [`endf::Projectile::anything`]): one per residual nucleus and one per light
 //! particle (H1, H2, H3, He3, He4), each carrying its multiplicity linearized
 //! exactly as the branching subsection linearizes its curves. Neutrons and
 //! photons are products too, but not inventory, and are read only to check
@@ -30,7 +33,7 @@
 //!
 //! * `not_conserving`: where the products, neutrons included and weighted by
 //!   multiplicity, do not give back the charge and mass number of the target
-//!   plus the projectile (the neutron), by more than
+//!   plus the projectile, by more than
 //!   [`CONSERVATION_TOLERANCE`] averaged over MT=5. ENDF/B-VIII.1's Cr50 to Cr54 are the large ones: their
 //!   V51 (Cr52) and similar "multiplicities" run to 1e9, a cross section in
 //!   barns divided by a vanishing MT=5. Every parent's worst imbalance is
@@ -53,6 +56,12 @@
 //!   same null-target row.
 //! * `unnamed_products`: a product that names no nuclide (a ZAP or LIP the
 //!   format does not allow), left out.
+//! * `unordered_products`: a product whose multiplicity is tabulated at
+//!   energies that go down somewhere, which the format does not allow and
+//!   which is no function of energy to fold. JENDL-5's proton evaluation of
+//!   O18 gives its He4 at 918600 eV and then at 915900 eV. The product is
+//!   left out, with the pair of energies named; putting the points in order
+//!   or moving one would be a guess at what the evaluator meant.
 //! * `mf10_mt5`: MF=9 or MF=10 MT=5 radionuclide production, which is not
 //!   read. Where both are given (ENDF/B-VIII.1's Cr and W isotopes, Pt190,
 //!   Pt192, Al27, Si29 and U235) MF=10 repeats MF=6's yield times MT=5 for the
@@ -68,7 +77,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use endf::function::Tabulated1D;
 use endf::Material;
 
-use crate::branching::{linearize, merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
+use crate::branching::{merge_duplicates, BranchingRow, DEFAULT_LINEARIZE_TOL};
 
 pub use endf::chain::ANYTHING;
 
@@ -119,7 +128,7 @@ pub struct Product {
 
 /// One evaluation's MT=5, read but not yet named against a decay library.
 ///
-/// What [`read`] takes from a neutron evaluation, so a converter streaming
+/// What [`read`] takes from a reaction evaluation, so a converter streaming
 /// the sublibrary holds this and not the evaluation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
@@ -127,9 +136,10 @@ pub struct Evaluation {
     pub parent: String,
     pub z: i64,
     pub a: i64,
-    /// The particle that induces the reaction. Only neutron evaluations are
-    /// read, but the balances below are of target plus projectile, so they
-    /// hold for any.
+    /// The particle that induces the reaction, which the evaluation's
+    /// sublibrary names ([`endf::Projectile::of`]). The balances below are of
+    /// target plus projectile, and the rows are its
+    /// [`endf::Projectile::anything`].
     pub projectile: endf::Projectile,
     /// MT=5's QI, the Q every other reaction row carries.
     pub q_value: f64,
@@ -191,7 +201,7 @@ pub fn read(material: &Material) -> Option<Evaluation> {
             // nothing a nucleus count can see.
             .filter(|p| p.zap > 0)
             .map(|p| {
-                let (energy, multiplicity) = linearize(&p.yield_, DEFAULT_LINEARIZE_TOL);
+                let (energy, multiplicity) = p.yield_.linearized(DEFAULT_LINEARIZE_TOL);
                 Product {
                     zap: p.zap,
                     lip: p.lip,
@@ -233,7 +243,7 @@ pub fn read(material: &Material) -> Option<Evaluation> {
         parent,
         z,
         a,
-        projectile: endf::NEUTRON,
+        projectile: endf::Projectile::of(material),
         q_value: mf3.qi,
         sigma: mf3.sigma.clone(),
         products,
@@ -405,6 +415,7 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
     let mut residuals_not_one = Vec::new();
     let mut no_product_data = Vec::new();
     let mut unnamed = Vec::new();
+    let mut unordered = Vec::new();
     let mut radionuclide = Vec::new();
     let mut zero_curves = 0usize;
 
@@ -435,6 +446,27 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
             );
             continue;
         };
+
+        // A multiplicity tabulated at energies that go down is no function
+        // to read, here or in the solver, so the product is left out.
+        let mut ordered: Vec<Product> = Vec::with_capacity(products.len());
+        for p in products {
+            match p
+                .energy
+                .windows(2)
+                .find(|w| w[0].is_nan() || w[1].is_nan() || w[0] > w[1])
+            {
+                Some(w) => unordered.push(serde_json::json!({
+                    "nuclide": parent,
+                    "zap": p.zap,
+                    "lip": p.lip,
+                    "energy_eV": w[0],
+                    "followed_by_eV": w[1],
+                })),
+                None => ordered.push(p.clone()),
+            }
+        }
+        let products = &ordered;
 
         let balance = conservation(evaluation, products);
         let worst = |key: &str| balance[key].as_f64().unwrap_or(0.0).abs();
@@ -514,7 +546,7 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
             };
             rows.push(BranchingRow {
                 nuclide: parent.clone(),
-                reaction: ANYTHING.to_string(),
+                reaction: evaluation.projectile.anything.to_string(),
                 target,
                 quantity: "yield".to_string(),
                 energy: p.energy.clone(),
@@ -600,6 +632,10 @@ pub fn name_all(evaluations: &BTreeMap<String, Evaluation>, parents: &BTreeSet<S
     );
     record.insert("unnamed_products".to_string(), serde_json::json!(unnamed));
     record.insert(
+        "unordered_products".to_string(),
+        serde_json::json!(unordered),
+    );
+    record.insert(
         "zero_multiplicities_left_out".to_string(),
         serde_json::json!(zero_curves),
     );
@@ -622,6 +658,70 @@ mod tests {
             curve_at(&[1.0, 2.0, 2.0, 3.0], &[0.0, 1.0, 5.0, 5.0], 2.0),
             5.0
         );
+    }
+
+    /// One evaluation of Fe56 plus a proton: MT=5 open from 1 to 10 MeV, a
+    /// residual Co56 per reaction with a neutron, and `extra` beside them.
+    fn iron(extra: Product) -> BTreeMap<String, Evaluation> {
+        let flat = |zap| Product {
+            zap,
+            lip: 0,
+            energy: vec![1.0e6, 1.0e7],
+            multiplicity: vec![1.0, 1.0],
+        };
+        let evaluation = Evaluation {
+            parent: "Fe56".to_string(),
+            z: 26,
+            a: 56,
+            projectile: endf::PROTON,
+            q_value: -5.0e6,
+            sigma: Tabulated1D::new(vec![1.0e6, 2.0e6, 1.0e7], vec![0.0, 1.0, 1.0]),
+            products: Some(vec![flat(1), flat(27056), extra]),
+            radionuclide_states: Vec::new(),
+        };
+        BTreeMap::from([("Fe56".to_string(), evaluation)])
+    }
+
+    #[test]
+    fn a_product_tabulated_at_energies_that_go_down_is_left_out_and_named() {
+        // JENDL-5's p+O18 gives its He4 like this: a point below the one
+        // before it, which no fold can read.
+        let alpha = |energy: Vec<f64>| Product {
+            zap: 2004,
+            lip: 0,
+            multiplicity: vec![0.1; energy.len()],
+            energy,
+        };
+        let parents = BTreeSet::from(["Fe56".to_string()]);
+        let targets = |named: &Named| -> Vec<Option<String>> {
+            named.rows["Fe56"]
+                .rows
+                .iter()
+                .map(|r| r.target.clone())
+                .collect()
+        };
+
+        let named = name_all(&iron(alpha(vec![1.0e6, 9.186e6, 9.159e6, 1.0e7])), &parents);
+        assert_eq!(targets(&named), vec![Some("Co56".to_string())]);
+        assert_eq!(
+            named.record["unordered_products"],
+            serde_json::json!([{
+                "nuclide": "Fe56", "zap": 2004, "lip": 0,
+                "energy_eV": 9.186e6, "followed_by_eV": 9.159e6,
+            }])
+        );
+        // Every curve written is one the chain reader takes.
+        for row in &named.rows["Fe56"].rows {
+            assert!(row.energy.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
+        }
+
+        // A repeated energy is a jump, which the format allows.
+        let named = name_all(&iron(alpha(vec![1.0e6, 9.186e6, 9.186e6, 1.0e7])), &parents);
+        assert_eq!(
+            targets(&named),
+            vec![Some("Co56".to_string()), Some("He4".to_string())]
+        );
+        assert_eq!(named.record["unordered_products"], serde_json::json!([]));
     }
 
     #[test]

@@ -34,7 +34,9 @@ pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-ins are a POSIX pipe and a shell script"
 )
 
-FIXTURES = Path(__file__).resolve().parents[3] / "crates" / "endf" / "fixtures"
+CRATES = Path(__file__).resolve().parents[3] / "crates"
+FIXTURES = CRATES / "endf" / "fixtures"
+PROTON_FIXTURES = CRATES / "yani-convert" / "tests" / "fixtures"
 
 #: How long each conversion is held inside Rust, in seconds.
 HOLD = 0.3
@@ -49,6 +51,7 @@ FEED = 'while :; do { sleep "$3"; cat "$1"; } > "$2"; sleep 1; done'
 
 FE56 = "n-026_Fe_056_trimmed.endf.xz"
 NB93 = "n-041_Nb_093_tendl2017_trimmed.endf.xz"
+BE9_PROTON = "p-004_Be_009_endfb81.endf.xz"
 NB_DECAY = [
     "dec-041_Nb_092.endf.xz",
     "dec-041_Nb_092m1.endf.xz",
@@ -61,9 +64,9 @@ def held(tmp_path):
     """Inputs for one conversion, and the stand-ins that hold it up."""
     writers = []
 
-    def plain(name):
+    def plain(name, fixtures=FIXTURES):
         target = tmp_path / name.removesuffix(".xz")
-        target.write_bytes(lzma.decompress((FIXTURES / name).read_bytes()))
+        target.write_bytes(lzma.decompress((fixtures / name).read_bytes()))
         return str(target)
 
     def late(path):
@@ -137,6 +140,9 @@ CASES = {
     "radionuclide_production": lambda h: partial(
         yamc.radionuclide_production, [h.late(h.plain(NB93))]
     ),
+    "convert_proton_xs": lambda h: partial(
+        yamc.convert_proton_xs, h.late(h.plain(BE9_PROTON, PROTON_FIXTURES)), h.out
+    ),
     "convert_photon": lambda h: partial(
         yamc.convert_photon, h.late(h.plain("photoat-001_H_000.endf.xz")), h.out
     ),
@@ -180,9 +186,9 @@ def _longest_stall(convert):
 def test_the_main_thread_keeps_running_during_a_conversion(binding, held):
     """Holding the GIL stops this thread for the whole conversion.
 
-    Released, it stops only for thread switches: under 17 ms in 16 runs of all
-    seven, pinned to one core beside a busy loop, against at least 93% of the
-    call when held.
+    Released, it stops only for thread switches: under 17 ms in 16 runs of the
+    seven bindings there were when this was measured, pinned to one core
+    beside a busy loop, against at least 93% of the call when held.
     """
     stall, duration = _longest_stall(CASES[binding](held))
     assert duration >= HOLD, (

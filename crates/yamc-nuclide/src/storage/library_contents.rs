@@ -3,8 +3,8 @@
 //!
 //! A release's `manifest.json` lists every file it publishes, so what the
 //! library holds (which nuclides have cross sections, which of them carry
-//! covariances, which thermal tables, photon elements, photonuclear targets
-//! and transmutation subsections) is read off the file list without
+//! covariances, which thermal tables, photon elements, photonuclear and
+//! proton targets and transmutation subsections) is read off the file list without
 //! downloading any of the data. The keyword resolves to the release a load
 //! would read: the current one, or offline the newest cached one.
 
@@ -29,11 +29,13 @@ pub const COVARIANCES: [(&str, &str); 5] = [
 
 /// The transmutation subsections, by the folder each one is published in:
 /// `(transmutation/<folder>.arrow, name)`.
-pub const SUBSECTIONS: [(&str, &str); 4] = [
+pub const SUBSECTIONS: [(&str, &str); 6] = [
     ("decay", "decay"),
     ("reactions", "reactions"),
     ("fission_yields", "fission_yields"),
     ("branching", "isomeric_branching"),
+    ("proton_reactions", "proton_reactions"),
+    ("proton_branching", "proton_isomeric_branching"),
 ];
 
 /// One upstream file a release was built from.
@@ -63,6 +65,8 @@ pub struct LibraryContents {
     pub photon: Vec<String>,
     /// Targets with photonuclear data.
     pub photonuclear: Vec<String>,
+    /// Targets with incident-proton cross sections.
+    pub proton: Vec<String>,
     /// Per subsection of [`SUBSECTIONS`], in that order, whether the release
     /// publishes it.
     pub transmutation: Vec<(&'static str, bool)>,
@@ -88,6 +92,7 @@ impl LibraryContents {
         let mut thermal = BTreeSet::new();
         let mut photon = BTreeSet::new();
         let mut photonuclear = BTreeSet::new();
+        let mut proton = BTreeSet::new();
         let mut subsections = BTreeSet::new();
         for (folder, name, file) in entries {
             match folder {
@@ -105,6 +110,9 @@ impl LibraryContents {
                 }
                 "photonuclear" => {
                     photonuclear.insert(name);
+                }
+                "proton" => {
+                    proton.insert(name);
                 }
                 "transmutation" => {
                     subsections.insert(name);
@@ -142,6 +150,7 @@ impl LibraryContents {
             thermal_scattering: owned(thermal),
             photon: owned(photon),
             photonuclear: owned(photonuclear),
+            proton: owned(proton),
             transmutation: SUBSECTIONS
                 .iter()
                 .map(|(folder, name)| (*name, subsections.contains(folder)))
@@ -224,8 +233,11 @@ mod tests {
                 "thermal/c_H_in_H2O.arrow/sab.arrow",
                 "photon/Fe.arrow/element.arrow",
                 "photonuclear/Fe56.arrow/photonuclear.arrow",
+                "proton/index.json",
+                "proton/Mo100.arrow/reactions.arrow",
                 "transmutation/decay.arrow/nuclides.arrow",
                 "transmutation/branching.arrow/branching.arrow",
+                "transmutation/proton_reactions.arrow/reactions.arrow",
             ]),
             false,
         );
@@ -239,13 +251,16 @@ mod tests {
         assert_eq!(c.thermal_scattering, ["c_H_in_H2O"]);
         assert_eq!(c.photon, ["Fe"]);
         assert_eq!(c.photonuclear, ["Fe56"]);
+        assert_eq!(c.proton, ["Mo100"]);
         assert_eq!(
             c.transmutation,
             [
                 ("decay", true),
                 ("reactions", false),
                 ("fission_yields", false),
-                ("isomeric_branching", true)
+                ("isomeric_branching", true),
+                ("proton_reactions", true),
+                ("proton_isomeric_branching", false)
             ]
         );
         assert_eq!(c.sources.len(), 2);
@@ -260,6 +275,7 @@ mod tests {
             true,
         );
         assert!(c.neutron.is_empty() && c.photon.is_empty() && c.photonuclear.is_empty());
+        assert!(c.proton.is_empty());
         assert!(c.covariances.iter().all(|(_, n)| n.is_empty()));
         assert_eq!(c.covariances.len(), COVARIANCES.len());
         assert!(c.offline);

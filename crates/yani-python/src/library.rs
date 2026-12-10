@@ -40,8 +40,11 @@ use yamc_nuclide::storage::library_contents::{self, LibraryContents};
 ///   reads;
 /// - ``photonuclear``: targets with photonuclear data, a different thing
 ///   from ``photon``;
-/// - ``decay``, ``reactions``, ``fission_yields``, ``isomeric_branching``:
-///   whether the library publishes that transmutation subsection;
+/// - ``proton``: targets with incident-proton cross sections, what a proton
+///   irradiation folds against its beam;
+/// - ``decay``, ``reactions``, ``fission_yields``, ``isomeric_branching``,
+///   ``proton_reactions``, ``proton_isomeric_branching``: whether the
+///   library publishes that transmutation subsection;
 /// - ``sources``: the upstream files the release was built from, each a dict
 ///   with ``name``, ``bytes`` and ``sha256``.
 ///
@@ -71,7 +74,7 @@ fn contents_dict<'py>(
     py: Python<'py>,
     contents: Result<LibraryContents, String>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    const KEYS: [&str; 12] = [
+    const KEYS: [&str; 15] = [
         "release",
         "offline",
         "neutron",
@@ -79,10 +82,13 @@ fn contents_dict<'py>(
         "thermal_scattering",
         "photon",
         "photonuclear",
+        "proton",
         "decay",
         "reactions",
         "fission_yields",
         "isomeric_branching",
+        "proton_reactions",
+        "proton_isomeric_branching",
         "sources",
     ];
     let d = PyDict::new(py);
@@ -107,6 +113,7 @@ fn contents_dict<'py>(
     d.set_item("thermal_scattering", &c.thermal_scattering)?;
     d.set_item("photon", &c.photon)?;
     d.set_item("photonuclear", &c.photonuclear)?;
+    d.set_item("proton", &c.proton)?;
     for (name, published) in &c.transmutation {
         d.set_item(*name, *published)?;
     }
@@ -239,8 +246,9 @@ pub fn verify_library(py: Python<'_>, path: &str) -> PyResult<Py<PyDict>> {
 ///     ``"ukdd-2012"``, ``"ukdd-2020"`` or ``"ukfy-4.2"``.
 /// parts : list of str, optional
 ///     Only these parts, of ``"neutron"``, ``"photon"``, ``"photonuclear"``,
-///     ``"thermal"``, ``"decay"``, ``"reactions"``, ``"fission_yields"`` and
-///     ``"branching"``, the names :func:`generate_library` uses. The default is
+///     ``"proton"``, ``"thermal"``, ``"decay"``, ``"reactions"``,
+///     ``"fission_yields"``, ``"branching"``, ``"proton_reactions"`` and
+///     ``"proton_branching"``, the names :func:`generate_library` uses. The default is
 ///     every part the release publishes, and a part it does not publish is
 ///     refused. The release's ``NOTICE.md`` (who made the library and what to
 ///     cite) comes with any selection. A copy of some parts keeps the whole
@@ -404,12 +412,17 @@ pub fn download_library(
 ///     earlier build of the same library, and not inside :func:`cache_dir`.
 /// parts : list of str, optional
 ///     What to build, of ``"neutron"``, ``"photon"``, ``"photonuclear"``,
-///     ``"thermal"``, ``"decay"``, ``"reactions"``, ``"fission_yields"`` and
-///     ``"branching"``. The default is every part the library's published
-///     release carries. Only ``"neutron"`` and ``"thermal"`` run NJOY, so a
-///     chain alone builds in minutes. ``"thermal"`` is the thermal scattering
-///     tables (``thermal/c_H_in_H2O.arrow/`` and so on), which only
-///     ``"endf-b8.1"``, ``"jeff-4.0"`` and ``"jendl-5.0"`` publish.
+///     ``"proton"``, ``"thermal"``, ``"decay"``, ``"reactions"``,
+///     ``"fission_yields"``, ``"branching"``, ``"proton_reactions"`` and
+///     ``"proton_branching"``. The default is every part the library's
+///     published release carries. Only ``"neutron"`` and ``"thermal"`` run
+///     NJOY, so a chain alone builds in minutes, and so do the three proton
+///     parts (``"proton"`` is the cross sections of an incident proton,
+///     ``proton/Mo100.arrow/`` and so on), which ``"endf-b8.1"``,
+///     ``"jeff-4.0"``, ``"jendl-5.0"`` and ``"tendl-2025"`` have. ``"thermal"``
+///     is the thermal scattering tables (``thermal/c_H_in_H2O.arrow/`` and so
+///     on), which only ``"endf-b8.1"``, ``"jeff-4.0"`` and ``"jendl-5.0"``
+///     publish.
 /// nuclides : list of str, optional
 ///     Only these nuclides (``"Fe56"``, ``"Am242_m1"``) and elements (``"Fe"``,
 ///     meaning every Fe evaluation and the Fe photon data), and thermal tables

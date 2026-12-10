@@ -15,10 +15,13 @@ KEYS = {
     "thermal_scattering",
     "photon",
     "photonuclear",
+    "proton",
     "decay",
     "reactions",
     "fission_yields",
     "isomeric_branching",
+    "proton_reactions",
+    "proton_isomeric_branching",
     "sources",
     "error",
 }
@@ -101,3 +104,18 @@ def test_a_ukaea_library_has_its_one_subsection(libraries, keyword, part):
     assert entry["neutron"] == [] and entry["photon"] == [] and entry["photonuclear"] == []
     others = {"decay", "reactions", "fission_yields"} - {part}
     assert not any(entry[k] for k in others) and not entry["isomeric_branching"]
+
+
+def test_the_proton_parts_are_listed_for_every_library(libraries):
+    """A list of targets and two flags, empty and false where a release has none."""
+    for keyword, entry in libraries.items():
+        if entry["error"] is not None:
+            continue
+        assert isinstance(entry["proton"], list), keyword
+        assert isinstance(entry["proton_reactions"], bool), keyword
+        assert isinstance(entry["proton_isomeric_branching"], bool), keyword
+        if not entry["proton"]:
+            continue
+        # Cross sections without the reactions that say what they make are
+        # no use to an irradiation.
+        assert entry["proton_reactions"], keyword

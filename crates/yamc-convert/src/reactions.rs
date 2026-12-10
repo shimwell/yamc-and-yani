@@ -67,7 +67,7 @@ fn partials_on_grid(
 
 /// One row of `reactions.arrow`: one MT at one temperature.
 #[allow(clippy::too_many_arguments)]
-fn row(
+pub(crate) fn row(
     mt: i32,
     label: &str,
     q_value: f64,

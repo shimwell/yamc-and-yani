@@ -61,8 +61,10 @@ fn detached<T: Send>(
 ///     ``(n,gamma)`` gives its whole rate to the ground state and the
 ///     metastable product is absent from the network entirely.
 /// subsections : list[str], optional
-///     Which of ``decay``, ``reactions`` and ``fission_yields`` to write.
-///     Defaults to all three. A caller assembling a chain from more than one
+///     Which of ``decay``, ``reactions``, ``fission_yields`` and
+///     ``proton_reactions`` to write. Defaults to the first three, and
+///     ``proton_reactions`` as well when ``proton_files`` is given. A caller
+///     assembling a chain from more than one
 ///     library writes each subsection from the library that has it, and the
 ///     manifest merges rather than being overwritten.
 /// reactions : list[str], optional
@@ -84,6 +86,16 @@ fn detached<T: Send>(
 /// decay_fill_library : str, optional
 ///     The library ``decay_fill_files`` came from, e.g. ``"jendl-5.0"``.
 ///     Required with ``decay_fill_files``.
+/// proton_files : list[str], optional
+///     Incident-proton evaluations (NSUB=10010), whose reactions are written
+///     to a subsection of their own, ``proton_reactions/``: ``(p,n)``,
+///     ``(p,2n)`` and the rest, which a proton irradiation reads through
+///     ``yamc.transmutation_proton_reactions``. Kept apart from
+///     ``neutron_files`` because the same MT number is a different reaction
+///     to each projectile; a file given under the wrong keyword is refused.
+///     Every reaction the evaluations give is followed, whatever
+///     ``reactions`` names, and ``branch_ratios`` is not applied (use
+///     :func:`convert_branching` with ``proton_files``).
 ///
 /// Returns
 /// -------
@@ -105,6 +117,7 @@ fn detached<T: Send>(
     subsections = None,
     decay_fill_files = Vec::new(),
     decay_fill_library = "",
+    proton_files = Vec::new(),
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn convert_transmutation(
@@ -122,15 +135,15 @@ pub fn convert_transmutation(
     subsections: Option<Vec<String>>,
     decay_fill_files: Vec<String>,
     decay_fill_library: &str,
+    proton_files: Vec<String>,
 ) -> PyResult<usize> {
     // Which inputs are required depends on what is being written. A caller
     // asking only for the reaction topology, to graft onto decay data from
     // another library, legitimately has no fission yields to give.
-    let wants = |name: &str| {
-        subsections
-            .as_ref()
-            .map(|s| s.iter().any(|x| x == name))
-            .unwrap_or(true)
+    const PROTON_REACTIONS: &str = "proton_reactions";
+    let wants = |name: &str| match &subsections {
+        Some(named) => named.iter().any(|x| x == name),
+        None => name != PROTON_REACTIONS || !proton_files.is_empty(),
     };
     if decay_files.is_empty() {
         return Err(PyValueError::new_err(
@@ -140,13 +153,25 @@ pub fn convert_transmutation(
     }
     if neutron_files.is_empty() && wants("reactions") {
         return Err(PyValueError::new_err(
-            "neutron_files is required to write the reactions subsection",
+            "neutron_files is required to write the reactions subsection; \
+             pass subsections=[...] without it to skip that subsection",
         ));
     }
     if fpy_files.is_empty() && wants("fission_yields") {
         return Err(PyValueError::new_err(
             "fpy_files is required to write the fission_yields subsection; \
              pass subsections=[...] without it to skip that subsection",
+        ));
+    }
+    if proton_files.is_empty() && wants(PROTON_REACTIONS) {
+        return Err(PyValueError::new_err(
+            "proton_files is required to write the proton_reactions subsection",
+        ));
+    }
+    if !proton_files.is_empty() && !wants(PROTON_REACTIONS) {
+        return Err(PyValueError::new_err(
+            "proton_files was given, but subsections does not name proton_reactions, \
+             the subsection they are written to",
         ));
     }
 
@@ -158,24 +183,55 @@ pub fn convert_transmutation(
         converter: crate::build_identity::converter(py),
     };
 
+    // One pass per projectile: a reactions subsection is one projectile's,
+    // and the core names it from the evaluations it is given, so a proton
+    // file among `neutron_files` is refused there rather than written as a
+    // neutron's.
+    let neutron_subsections: Vec<String> = ["decay", "reactions", "fission_yields"]
+        .into_iter()
+        .filter(|name| wants(name))
+        .map(str::to_string)
+        .collect();
+    let protons = wants(PROTON_REACTIONS);
+    let out = PathBuf::from(output_path);
     detached(py, || {
-        yani_convert::convert_transmutation_files(
-            &decay_files,
-            &fpy_files,
-            &neutron_files,
-            &decay_fill_files,
-            decay_fill_library,
-            reactions.as_deref(),
-            branch_ratios.map(PathBuf::from).as_deref(),
-            subsections.as_deref(),
-            &PathBuf::from(output_path),
-            &provenance,
-        )
+        let mut nuclides = None;
+        if !neutron_subsections.is_empty() {
+            nuclides = Some(yani_convert::convert_transmutation_files(
+                &decay_files,
+                &fpy_files,
+                &neutron_files,
+                &decay_fill_files,
+                decay_fill_library,
+                reactions.as_deref(),
+                branch_ratios.map(PathBuf::from).as_deref(),
+                Some(&neutron_subsections),
+                &out,
+                &provenance,
+            )?);
+        }
+        if protons {
+            let written = yani_convert::convert_transmutation_files(
+                &decay_files,
+                &[],
+                &proton_files,
+                &[],
+                "",
+                None,
+                None,
+                Some(&[PROTON_REACTIONS.to_string()]),
+                &out,
+                &provenance,
+            )?;
+            nuclides.get_or_insert(written);
+        }
+        Ok(nuclides.unwrap_or(0))
     })
 }
 
 /// Extract isomeric branching from neutron evaluations and write the
-/// ``branching/`` subsection.
+/// ``branching/`` subsection, or from proton evaluations and write
+/// ``proton_branching/``.
 ///
 /// Separate from :func:`convert_transmutation` because the branching curves and
 /// the decay data routinely come from different libraries: TENDL branching
@@ -193,6 +249,13 @@ pub fn convert_transmutation(
 ///     metastable ones suffice. A tape is read whole, as for the neutron files.
 /// output_path : str
 ///     The transmutation directory to write ``branching/`` into.
+/// proton_files : list[str], optional
+///     Incident-proton evaluations, in place of ``neutron_files`` (pass that
+///     empty): their isomeric branching, Mo100(p,2n) to Tc99 and Tc99m, is
+///     written to ``proton_branching/``, which a proton irradiation reads
+///     through ``yamc.transmutation_proton_branch_ratios``. One call
+///     converts one projectile's evaluations, since the statistics returned
+///     describe one sublibrary.
 /// library, data_version, created_utc
 ///     As for :func:`convert_transmutation`. The library here is the branching
 ///     source, which need not match the chain's.
@@ -273,6 +336,7 @@ pub fn convert_transmutation(
     created_utc = None,
     tol_ev = 3000.0,
     linearize_tol = yani_convert::branching::DEFAULT_LINEARIZE_TOL,
+    proton_files = Vec::new(),
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn convert_branching(
@@ -286,11 +350,21 @@ pub fn convert_branching(
     created_utc: Option<&str>,
     tol_ev: f64,
     linearize_tol: f64,
+    proton_files: Vec<String>,
 ) -> PyResult<Py<pyo3::types::PyDict>> {
-    if neutron_files.is_empty() || decay_files.is_empty() {
+    if !neutron_files.is_empty() && !proton_files.is_empty() {
         return Err(PyValueError::new_err(
-            "branching needs neutron_files for the production data and \
-             decay_files for the isomer table",
+            "give neutron_files or proton_files, not both: one call converts one \
+             projectile's evaluations, and the statistics it returns describe that \
+             sublibrary. Call it once for each",
+        ));
+    }
+    let protons = !proton_files.is_empty();
+    let reaction_files = if protons { proton_files } else { neutron_files };
+    if reaction_files.is_empty() || decay_files.is_empty() {
+        return Err(PyValueError::new_err(
+            "branching needs neutron_files (or proton_files) for the production data \
+             and decay_files for the isomer table",
         ));
     }
 
@@ -303,8 +377,10 @@ pub fn convert_branching(
     };
 
     let stats = detached(py, || {
+        let projectile = if protons { endf::PROTON } else { endf::NEUTRON };
         yani_convert::convert_branching_files(
-            &neutron_files,
+            &reaction_files,
+            projectile,
             &decay_files,
             &PathBuf::from(output_path),
             &provenance,
@@ -542,6 +618,63 @@ pub fn convert_neutron_transport(
         )
     })
     .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Convert an incident-proton ENDF evaluation into the cross sections a
+/// proton irradiation folds against its beam.
+///
+/// Writes ``{nuclide}.arrow/`` in the layout :func:`convert_neutron_xs`
+/// writes: every MF=3 reaction cross section of the evaluation, linearised to
+/// 0.1% and put on one energy grid. No NJOY: a charged particle has no
+/// resolved resonances to reconstruct, and the thermal motion of the target
+/// is nothing beside a beam's energy, so the tables are the evaluation's own.
+/// Elastic scattering is left out (it is not a reaction of the chain, and its
+/// MF=3 holds a nuclear-interference term rather than a cross section). Where
+/// the evaluation gives a reaction only as levels, ``(p,n)`` as MT=50 to 91,
+/// their sum is written under the reaction's own MT.
+///
+/// Point ``yamc.proton_cross_section_data`` at ``output_dir``, or at one
+/// nuclide's folder in a ``{nuclide: path}`` dict.
+///
+/// Parameters
+/// ----------
+/// input_path : str
+///     An incident-proton evaluation (NSUB=10010). One of another projectile
+///     is refused, since the same MT names a different reaction.
+/// output_dir : str
+///     Directory to write ``{nuclide}.arrow/`` into.
+/// library, data_version, created_utc
+///     Recorded in ``version.json``.
+///
+/// Returns
+/// -------
+/// str
+///     Path to the directory written.
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(signature = (input_path, output_dir, library = "", data_version = "", created_utc = None))]
+pub fn convert_proton_xs(
+    py: Python<'_>,
+    input_path: &str,
+    output_dir: &str,
+    library: &str,
+    data_version: &str,
+    created_utc: Option<&str>,
+) -> PyResult<String> {
+    let provenance = yamc_convert::entry::Provenance {
+        library: library.to_string(),
+        data_version: data_version.to_string(),
+        created_utc: created_utc.map(str::to_string).unwrap_or_default(),
+        converter: crate::build_identity::converter(py),
+    };
+    detached(py, || {
+        yamc_convert::proton::convert_proton_xs(
+            &PathBuf::from(input_path),
+            &PathBuf::from(output_dir),
+            &provenance,
+        )
+    })
+    .map(|summary| summary.dir.to_string_lossy().into_owned())
 }
 
 /// Preserve a photonuclear ENDF evaluation as lossless Arrow tables.

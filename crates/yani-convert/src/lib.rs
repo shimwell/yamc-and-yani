@@ -419,12 +419,14 @@ pub fn write_decay(
 /// The `Q` column is why this is written from `endf::Chain`: it is declared
 /// non-nullable and the yani chain types have nowhere to hold it.
 ///
-/// `anything` are the `(n,X)` rows of MT=5 by parent (see [`anything`]),
-/// written after each parent's other reactions. Their `branching_ratio` is
-/// NaN, since their split depends on incident energy, except on the row
-/// that says no residual is given, which makes nothing and carries 0.
+/// `anything` are the rows of MT=5 by parent (see [`anything`]), written
+/// after each parent's other reactions under `projectile`'s name for them
+/// (`(n,X)`, `(p,X)`). Their `branching_ratio` is NaN, since their split
+/// depends on incident energy, except on the row that says no residual is
+/// given, which makes nothing and carries 0.
 pub fn write_reactions(
     chain: &Chain,
+    projectile: endf::Projectile,
     anything: &BTreeMap<String, anything::Rows>,
     dir: &Path,
 ) -> Result<(), Box<dyn Error>> {
@@ -457,7 +459,7 @@ pub fn write_reactions(
         {
             let (q_value, row) = row;
             nuc.push(n.name.clone());
-            kind.push(anything::ANYTHING.to_string());
+            kind.push(projectile.anything.to_string());
             target.push(row.target.clone());
             q.push(q_value);
             let curve = row.target.is_some();
@@ -799,11 +801,14 @@ pub struct Provenance {
 pub struct Inputs<'a> {
     pub decay: &'a [Material],
     pub fpy: &'a [Material],
-    /// The neutron set as Q values rather than as evaluations, because that is
-    /// all a chain reads of it and because a caller whose neutron sublibrary
-    /// does not fit in memory can fill the map one file at a time.
-    /// [`convert_transmutation_files`] does exactly that.
+    /// The reaction evaluations as Q values rather than as evaluations,
+    /// because that is all a chain reads of them and because a caller whose
+    /// neutron sublibrary does not fit in memory can fill the map one file at
+    /// a time. [`convert_transmutation_files`] does exactly that.
     pub q_values: &'a QValues,
+    /// The projectile whose evaluations `q_values` and `anything` were read
+    /// from. The reactions subsection is one projectile's.
+    pub projectile: endf::Projectile,
     /// Decay evaluations from a second library, read only to replace the
     /// placeholder average decay energies in `decay` (see
     /// `endf::chain::Chain::fill_placeholder_decay_energies`). Empty for no
@@ -811,7 +816,7 @@ pub struct Inputs<'a> {
     pub decay_fill: &'a [Material],
     /// The library `decay_fill` came from, recorded per replaced nuclide.
     pub decay_fill_library: &'a str,
-    /// MT=5 of each neutron evaluation that has one, by parent, read with
+    /// MT=5 of each reaction evaluation that has one, by parent, read with
     /// [`anything::read`] in the same pass as the Q values. Empty writes no
     /// `(n,X)` rows, which is a chain that leaves MT=5 unmodelled.
     pub anything: &'a BTreeMap<String, anything::Evaluation>,
@@ -835,7 +840,7 @@ pub fn convert_transmutation(
     provenance: &Provenance,
 ) -> Result<Chain, Box<dyn Error>> {
     let (decay, fpy, q_values) = (inputs.decay, inputs.fpy, inputs.q_values);
-    let mut chain = Chain::from_endf(decay, fpy, q_values, reactions)?;
+    let mut chain = Chain::from_endf(decay, fpy, q_values, inputs.projectile, reactions)?;
     if let Some(path) = branch_ratios {
         apply_branch_ratios(&mut chain, path)?;
     }
@@ -854,12 +859,15 @@ pub fn convert_transmutation(
 
     std::fs::create_dir_all(out)?;
     let wants = |name: &str| subsections.contains(&name);
+    // The projectile's own subsection: a proton's reactions are not written
+    // where a neutron's are read from.
+    let reactions_name = nuclear_data_schema::projectile_subsections(inputs.projectile.symbol).0;
     if wants("decay") {
         write_decay(&chain, &sources, &out.join("decay"))?;
     }
     // MT=5's products, for the parents the chain carries, named as every
     // other reaction's are: as the evaluation gives them.
-    let named = if wants("reactions") {
+    let named = if wants(reactions_name) {
         let parents: std::collections::BTreeSet<String> =
             chain.nuclides.iter().map(|n| n.name.clone()).collect();
         anything::name_all(inputs.anything, &parents)
@@ -871,8 +879,13 @@ pub fn convert_transmutation(
         "mt5".to_string(),
         serde_json::Value::Object(named.record.clone()),
     );
-    if wants("reactions") {
-        write_reactions(&chain, &named.rows, &out.join("reactions"))?;
+    if wants(reactions_name) {
+        write_reactions(
+            &chain,
+            inputs.projectile,
+            &named.rows,
+            &out.join(reactions_name),
+        )?;
     }
     if wants("fission_yields") {
         write_fission_yields(&chain, &out.join("fission_yields"))?;
@@ -885,7 +898,7 @@ pub fn convert_transmutation(
             provenance,
             match *subsection {
                 "decay" => Some(&decay_record),
-                "reactions" => Some(&reactions_record),
+                name if name == reactions_name => Some(&reactions_record),
                 _ => None,
             },
         )?;
@@ -1034,9 +1047,14 @@ fn apply_branch_ratios(chain: &mut Chain, path: &Path) -> Result<(), Box<dyn Err
 /// the layering rather than a convenience. A yani user never types
 /// `import endf`, so `yani-python` should never `use endf` either.
 ///
-/// `reactions` defaults to every reaction the chain builder knows rather than
-/// the short default set, because a network quietly missing channels is worse
-/// than a slower conversion.
+/// `reaction_files` are one projectile's evaluations, a neutron's or a
+/// proton's, which each names in its sublibrary; the reactions subsection is
+/// that projectile's, and a set that mixes the two is refused, since an MT
+/// means a different reaction to each. With no files it is a neutron's.
+///
+/// `reactions` defaults to every reaction the chain builder knows for that
+/// projectile rather than the short default set, because a network quietly
+/// missing channels is worse than a slower conversion.
 ///
 /// `decay_fill_files` and `decay_fill_library` are the second decay library
 /// that replaces placeholder average energies; both empty for no fill.
@@ -1048,7 +1066,7 @@ fn apply_branch_ratios(chain: &mut Chain, path: &Path) -> Result<(), Box<dyn Err
 pub fn convert_transmutation_files(
     decay_files: &[String],
     fpy_files: &[String],
-    neutron_files: &[String],
+    reaction_files: &[String],
     decay_fill_files: &[String],
     decay_fill_library: &str,
     reactions: Option<&[String]>,
@@ -1070,7 +1088,7 @@ pub fn convert_transmutation_files(
     let decay_fill = read_all(decay_fill_files)?;
 
     // Read and dropped one file at a time, rather than collected like the
-    // others. A chain wants nothing from a neutron evaluation but its
+    // others. A chain wants nothing from a reaction evaluation but its
     // channels' Q values, and holding the parsed set to get them peaked at
     // 39 GB over TENDL's 2848 files, which is more than an ordinary machine
     // has: it was killed three times on a 45 GB one.
@@ -1087,34 +1105,61 @@ pub fn convert_transmutation_files(
     // MT=5's products are read in the same pass, for the same reason: they
     // are the one part of a neutron evaluation the reactions subsection needs
     // beyond its Q values.
-    type PerFile = Vec<(QValues, Option<anything::Evaluation>)>;
+    type PerFile = Vec<(endf::Projectile, QValues, Option<anything::Evaluation>)>;
     let read_q = |path: &String| -> Result<PerFile, String> {
         Ok(read_materials(Path::new(path))?
             .iter()
             .map(|material| {
                 let mut out = QValues::new();
                 collect_q_values(material, &mut out);
-                (out, anything::read(material))
+                (
+                    endf::Projectile::of(material),
+                    out,
+                    anything::read(material),
+                )
             })
             .collect())
     };
     #[cfg(not(target_arch = "wasm32"))]
     let per_file: Vec<PerFile> = {
         use rayon::prelude::*;
-        neutron_files
+        reaction_files
             .par_iter()
             .map(read_q)
             .collect::<Result<Vec<_>, _>>()?
     };
     #[cfg(target_arch = "wasm32")]
-    let per_file: Vec<PerFile> = neutron_files
+    let per_file: Vec<PerFile> = reaction_files
         .iter()
         .map(read_q)
         .collect::<Result<Vec<_>, _>>()?;
 
+    // One projectile's evaluations. The maps below are keyed by target and
+    // MT, so a second projectile's would overwrite the first's with reactions
+    // of another meaning.
+    let mut projectile: Option<(endf::Projectile, &String)> = None;
+    for (path, materials) in reaction_files.iter().zip(&per_file) {
+        for (found, _, _) in materials {
+            match projectile {
+                None => projectile = Some((*found, path)),
+                Some((first, first_path)) if first != *found => {
+                    return Err(format!(
+                        "the reaction evaluations are of more than one projectile: {first_path} \
+                         is an incident {} evaluation and {path} an incident {} one. A reactions \
+                         subsection is one projectile's; convert each sublibrary on its own",
+                        first.symbol, found.symbol
+                    )
+                    .into());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    let projectile = projectile.map_or(endf::NEUTRON, |(p, _)| p);
+
     let mut q_values = QValues::new();
     let mut anything_by_parent: BTreeMap<String, anything::Evaluation> = BTreeMap::new();
-    for (map, mt5) in per_file.into_iter().flatten() {
+    for (_, map, mt5) in per_file.into_iter().flatten() {
         for (nuclide, channels) in map {
             q_values.entry(nuclide).or_default().extend(channels);
         }
@@ -1132,16 +1177,20 @@ pub fn convert_transmutation_files(
     // converter passes the full set for the same reason.
     let owned: Vec<String> = match reactions {
         Some(names) => names.to_vec(),
-        None => endf::chain::transmutation_reactions()
+        None => endf::chain::transmutation_reactions(projectile)
             .iter()
             .map(|r| r.name.to_string())
             .collect(),
     };
     let names: Vec<&str> = owned.iter().map(String::as_str).collect();
 
+    // A projectile's reactions have their own subsection, and the other's
+    // name is refused rather than taken to mean it: a folder called
+    // `reactions` holding a proton's would be read as a neutron's.
+    let reactions_name = nuclear_data_schema::projectile_subsections(projectile.symbol).0;
     let default_subsections = [
         "decay".to_string(),
-        "reactions".to_string(),
+        reactions_name.to_string(),
         "fission_yields".to_string(),
     ];
     let wanted: Vec<&str> = subsections
@@ -1150,10 +1199,23 @@ pub fn convert_transmutation_files(
         .map(String::as_str)
         .collect();
     for s in &wanted {
-        if !["decay", "reactions", "fission_yields"].contains(s) {
+        if let Some(other) = endf::PROJECTILES
+            .into_iter()
+            .filter(|p| *p != projectile)
+            .find(|p| nuclear_data_schema::projectile_subsections(p.symbol).0 == *s)
+        {
             return Err(format!(
-                "unknown subsection {s:?}; expected decay, reactions or fission_yields. \
-                 Branching is written by convert_branching, not here"
+                "the subsection {s:?} holds the reactions of an incident {}, and these \
+                 evaluations are an incident {}'s: theirs is {reactions_name:?}",
+                other.name(),
+                projectile.name(),
+            )
+            .into());
+        }
+        if !["decay", reactions_name, "fission_yields"].contains(s) {
+            return Err(format!(
+                "unknown subsection {s:?}; expected decay, {reactions_name} or \
+                 fission_yields. Branching is written by convert_branching, not here"
             )
             .into());
         }
@@ -1164,6 +1226,7 @@ pub fn convert_transmutation_files(
             decay: &decay,
             fpy: &fpy,
             q_values: &q_values,
+            projectile,
             decay_fill: &decay_fill,
             decay_fill_library,
             anything: &anything_by_parent,
@@ -1186,9 +1249,14 @@ pub fn convert_transmutation_files(
 /// provenance and merged into the same manifest.
 ///
 /// Every material in each file is read, as for
-/// [`convert_transmutation_files`].
+/// [`convert_transmutation_files`]. `reaction_files` are `projectile`'s
+/// evaluations, and one of another projectile among them is refused: an MT
+/// means a different reaction to each. The rows are named for the projectile,
+/// a proton sublibrary's `(p,2n)` and the like, and so is the subsection they
+/// are written to (see [`nuclear_data_schema::projectile_subsections`]).
 pub fn convert_branching_files(
-    neutron_files: &[String],
+    reaction_files: &[String],
+    projectile: endf::Projectile,
     decay_files: &[String],
     out: &Path,
     provenance: &Provenance,
@@ -1211,21 +1279,33 @@ pub fn convert_branching_files(
     let extractor = branching::BranchingExtractor::new(&decay, tol_ev, linearize_tol);
     type PerFile = Vec<branching::BranchingPartial>;
     let extract = |path: &String| -> Result<PerFile, String> {
-        Ok(read_materials(Path::new(path))?
+        read_materials(Path::new(path))?
             .iter()
-            .map(|material| extractor.extract_one(material))
-            .collect())
+            .map(|material| {
+                let own = endf::Projectile::of(material);
+                if own != projectile {
+                    return Err(format!(
+                        "{path} is an incident {} evaluation among an incident {}'s: an MT \
+                         means a different reaction to each projectile, so one branching \
+                         subsection holds one projectile's",
+                        own.name(),
+                        projectile.name()
+                    ));
+                }
+                Ok(extractor.extract_one(material))
+            })
+            .collect()
     };
     #[cfg(not(target_arch = "wasm32"))]
     let partials: Vec<PerFile> = {
         use rayon::prelude::*;
-        neutron_files
+        reaction_files
             .par_iter()
             .map(extract)
             .collect::<Result<Vec<_>, _>>()?
     };
     #[cfg(target_arch = "wasm32")]
-    let partials: Vec<PerFile> = neutron_files
+    let partials: Vec<PerFile> = reaction_files
         .iter()
         .map(extract)
         .collect::<Result<Vec<_>, _>>()?;
@@ -1239,7 +1319,10 @@ pub fn convert_branching_files(
         covariance,
         stats,
     } = extractor.finish();
-    let dir = out.join("branching");
+    // One subsection holds one projectile's branching: a proton
+    // sublibrary's goes to its own folder.
+    let subsection = nuclear_data_schema::projectile_subsections(projectile.symbol).1;
+    let dir = out.join(subsection);
     branching::write_branching(&rows, &dir)?;
     branching::write_branching_covariance(&covariance, &dir)?;
     // What of MF=40 the covariance file does not show, beside the data rather
@@ -1258,13 +1341,13 @@ pub fn convert_branching_files(
     ] {
         mf40_gaps.insert(key.to_string(), serde_json::json!(lines));
     }
-    write_provenance(&dir, "branching", provenance, Some(&mf40_gaps))?;
+    write_provenance(&dir, subsection, provenance, Some(&mf40_gaps))?;
     let parents: Vec<String> = rows
         .iter()
         .map(|r| r.nuclide.clone())
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    merge_manifest(out, provenance, &["branching"], &parents)?;
+    merge_manifest(out, provenance, &[subsection], &parents)?;
     Ok(stats)
 }

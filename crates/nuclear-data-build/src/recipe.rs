@@ -23,6 +23,8 @@ pub enum Sublibrary {
     Photoatomic,
     AtomicRelaxation,
     Photonuclear,
+    /// Incident-proton evaluations (NSUB 10010).
+    Proton,
     Decay,
     FissionYields,
     /// Thermal neutron scattering laws (MF=7).
@@ -40,6 +42,7 @@ impl Sublibrary {
             Sublibrary::Neutron => 10,
             Sublibrary::FissionYields => 11,
             Sublibrary::ThermalScattering => 12,
+            Sublibrary::Proton => 10010,
         }
     }
 
@@ -50,6 +53,7 @@ impl Sublibrary {
             Sublibrary::Photoatomic => "photoatomic",
             Sublibrary::AtomicRelaxation => "atomic_relaxation",
             Sublibrary::Photonuclear => "photonuclear",
+            Sublibrary::Proton => "proton",
             Sublibrary::Decay => "decay",
             Sublibrary::FissionYields => "fission_yields",
             Sublibrary::ThermalScattering => "thermal_scattering",
@@ -65,10 +69,17 @@ pub enum Part {
     Neutron,
     Photon,
     Photonuclear,
+    /// An incident proton's cross sections (`proton/<name>.arrow/`), as
+    /// evaluated: what a proton irradiation folds against its beam.
+    Proton,
     Decay,
     Reactions,
     FissionYields,
     Branching,
+    /// The reactions of an incident proton, from the proton evaluations.
+    ProtonReactions,
+    /// The isomeric branching of those reactions.
+    ProtonBranching,
     /// Thermal scattering tables (`thermal/<name>.arrow/`), processed with
     /// NJOY against the library's own neutron evaluations.
     Thermal,
@@ -76,15 +87,18 @@ pub enum Part {
 
 impl Part {
     /// Every part, in the order they are listed.
-    pub const ALL: [Part; 8] = [
+    pub const ALL: [Part; 11] = [
         Part::Neutron,
         Part::Photon,
         Part::Photonuclear,
+        Part::Proton,
         Part::Thermal,
         Part::Decay,
         Part::Reactions,
         Part::FissionYields,
         Part::Branching,
+        Part::ProtonReactions,
+        Part::ProtonBranching,
     ];
 
     /// The name a caller gives it, which is also the name of its folder
@@ -94,10 +108,13 @@ impl Part {
             Part::Neutron => "neutron",
             Part::Photon => "photon",
             Part::Photonuclear => "photonuclear",
+            Part::Proton => "proton",
             Part::Decay => "decay",
             Part::Reactions => "reactions",
             Part::FissionYields => "fission_yields",
             Part::Branching => "branching",
+            Part::ProtonReactions => "proton_reactions",
+            Part::ProtonBranching => "proton_branching",
             Part::Thermal => "thermal",
         }
     }
@@ -120,9 +137,19 @@ impl Part {
     pub fn is_chain(self) -> bool {
         matches!(
             self,
-            Part::Decay | Part::Reactions | Part::FissionYields | Part::Branching
+            Part::Decay
+                | Part::Reactions
+                | Part::FissionYields
+                | Part::Branching
+                | Part::ProtonReactions
+                | Part::ProtonBranching
         )
     }
+
+    /// The parts made from a library's incident-proton evaluations: their
+    /// cross sections, and the reactions and isomeric branching a proton
+    /// irradiation follows.
+    pub const PROTON: [Part; 3] = [Part::Proton, Part::ProtonReactions, Part::ProtonBranching];
 }
 
 /// The size and sha256 a source file is pinned to.
@@ -193,9 +220,11 @@ pub struct Recipe<'a> {
     pub parts: &'static [Part],
     /// The NJOY its neutron evaluations are processed with.
     pub njoy: Flavour,
-    /// The evaluations NJOY cannot process, as `"<particle>/<Name>"`. A full
-    /// build without them is complete; one that converts any of them says
-    /// the list has gone stale. Each recipe says why next to its list.
+    /// The evaluations that cannot be converted, as `"<particle>/<Name>"`:
+    /// those NJOY cannot process, and a proton evaluation with no reaction
+    /// to fold. A full build without them is complete; one that converts any
+    /// of them says the list has gone stale. Each recipe says why next to
+    /// its list.
     pub unconvertible: &'static [&'static str],
     /// Which nuclides each thermal scattering evaluation binds to; empty for a
     /// library with no thermal scattering sublibrary.
@@ -278,15 +307,18 @@ fn jendl_stem(name: &str, prefix: &str, suffix: &str) -> bool {
 
 const GB: u64 = 1_000_000_000;
 
-/// Every part of a library with its own complete chain, photon data and
-/// thermal scattering tables.
+/// Every part of a library with its own complete chain, photon data, proton
+/// evaluations and thermal scattering tables.
 const FULL: &[Part] = &[
     Part::Neutron,
     Part::Photon,
+    Part::Proton,
     Part::Decay,
     Part::Reactions,
     Part::FissionYields,
     Part::Branching,
+    Part::ProtonReactions,
+    Part::ProtonBranching,
     Part::Thermal,
 ];
 
@@ -297,10 +329,15 @@ static RECIPES: &[Recipe<'static>] = &[
         sources: ENDF_B8_1,
         parts: FULL,
         njoy: Flavour::Upstream,
-        unconvertible: &[],
+        // Neither proton evaluation has a reaction to fold: H1 is elastic
+        // scattering alone (MF=3 MT=2, which for a charged particle is not a
+        // cross section that stands by itself), and He3 has no MF=3 beyond
+        // it either. Each reproduces converted alone, 2026-12-06.
+        unconvertible: &["proton/H1", "proton/He3"],
         thermal: crate::thermal::ENDF_B8_1,
         // 15 GB without the thermal part, which adds its 0.5 GB archive,
-        // 1.5 GB unpacked and about 8 GB of tables.
+        // 1.5 GB unpacked and about 8 GB of tables. The proton parts are
+        // 0.1 GB.
         disk_bytes: 25 * GB,
     },
     Recipe {
@@ -309,35 +346,44 @@ static RECIPES: &[Recipe<'static>] = &[
         // No photo-atomic sublibrary.
         parts: &[
             Part::Neutron,
+            Part::Proton,
             Part::Decay,
             Part::Reactions,
             Part::FissionYields,
             Part::Branching,
+            Part::ProtonReactions,
+            Part::ProtonBranching,
             Part::Thermal,
         ],
         njoy: Flavour::Upstream,
-        unconvertible: &[],
+        // Its proton evaluations of H1 and He3 have no reaction to fold, as
+        // ENDF/B-VIII.1's have none. The other 2853 convert.
+        unconvertible: &["proton/H1", "proton/He3"],
         thermal: crate::thermal::JEFF_4_0,
         // 15 GB without the thermal part, which adds its 1.5 GB archive,
-        // 5.2 GB unpacked and about 10 GB of tables.
-        disk_bytes: 32 * GB,
+        // 5.2 GB unpacked and about 10 GB of tables. The proton parts add
+        // their 1.9 GB archive, 8.1 GB unpacked and 0.3 GB of tables.
+        disk_bytes: 43 * GB,
     },
     Recipe {
         keyword: "jendl-5.0",
         sources: JENDL_5_0,
         parts: FULL,
         njoy: Flavour::Upstream,
-        // Every one of its 795 neutron evaluations converts.
-        unconvertible: &[],
+        // Every one of its 795 neutron evaluations converts. Its proton
+        // evaluation of H1 is elastic scattering alone (MF=3 MT=2), which
+        // is no reaction to fold.
+        unconvertible: &["proton/H1"],
         thermal: crate::thermal::JENDL_5_0,
         // 50 GB without the thermal part, which adds its 0.5 GB of archives,
-        // 1.8 GB unpacked and its tables.
-        disk_bytes: 55 * GB,
+        // 1.8 GB unpacked and its tables. The proton parts add their 1.0 GB
+        // archive and 3.6 GB unpacked.
+        disk_bytes: 60 * GB,
     },
     Recipe {
         keyword: "tendl-2025",
         sources: TENDL_2025,
-        parts: TENDL_PARTS,
+        parts: TENDL_2025_PARTS,
         njoy: Flavour::Upstream,
         // PURR stops on both building the unresolved range's probability
         // tables ("bad value for nres or emin>emax, increase dmin", STOP
@@ -345,9 +391,12 @@ static RECIPES: &[Recipe<'static>] = &[
         // a lower bound above its upper. Reproduced converting each alone on
         // 2026-08-08. Both are short-lived and far from stability. Ne24 also
         // fails in TENDL-2017, for another reason (see there).
+        // Every one of its 2850 proton evaluations converts.
         unconvertible: &["neutron/Ne24", "neutron/S42"],
         thermal: &[],
-        disk_bytes: 60 * GB,
+        // The proton parts add their 2.4 GB archive, 8.8 GB unpacked and
+        // 0.3 GB of tables.
+        disk_bytes: 72 * GB,
     },
     Recipe {
         keyword: "tendl-2017",
@@ -449,6 +498,18 @@ const TENDL_PARTS: &[Part] = &[
     Part::Branching,
 ];
 
+/// TENDL-2025's parts: [`TENDL_PARTS`] and the proton evaluations, with the
+/// reactions and isomeric branching of an incident proton from them.
+const TENDL_2025_PARTS: &[Part] = &[
+    Part::Neutron,
+    Part::Photonuclear,
+    Part::Proton,
+    Part::Reactions,
+    Part::Branching,
+    Part::ProtonReactions,
+    Part::ProtonBranching,
+];
+
 /// ENDF/B-VIII.1, released August 2024 by the CSEWG through the NNDC.
 static ENDF_B8_1: &[Source] = &[
     Source {
@@ -482,6 +543,18 @@ static ENDF_B8_1: &[Source] = &[
         },
         sublibrary: Sublibrary::AtomicRelaxation,
         keep: |n| named(n, "atom-", ".endf"),
+        name_of: file_name,
+    },
+    // 49 targets, light nuclides and structural ones, to 150 or 200 MeV.
+    Source {
+        name: "protons-version.VIII.1.tar.gz",
+        url: "https://www.nndc.bnl.gov/endf-releases/releases/B-VIII.1/protons/protons-version.VIII.1.tar.gz",
+        pin: Pin {
+            bytes: 12_313_116,
+            sha256: "0078fd75748f858de8b113557254431cdd0ba26a82d5cb42c419ed6c8f6a4e31",
+        },
+        sublibrary: Sublibrary::Proton,
+        keep: |n| named(n, "p-", ".endf"),
         name_of: file_name,
     },
     ENDF_B8_1_DECAY,
@@ -544,6 +617,21 @@ static JEFF_4_0: &[Source] = &[
         },
         sublibrary: Sublibrary::Neutron,
         keep: |n| named(n, "n_", ".jeff"),
+        name_of: file_name,
+    },
+    // The proton sublibrary (record ffpny-dng95): TENDL-2023's, except for
+    // 288 stable targets chosen between TENDL-2023, JENDL-5 and
+    // ENDF/B-VIII.1 with activation data folded in. Pinned from the copy
+    // downloaded on 2026-12-06.
+    Source {
+        name: "JEFF40-Evaluations-Proton.zip",
+        url: "https://data.oecd-nea.org/api/records/ffpny-dng95/files/JEFF40-Evaluations-Proton.zip/content",
+        pin: Pin {
+            bytes: 1_899_768_782,
+            sha256: "b6aa7497fcfe3829362a98d3d60f586609079f3453f428901d68adfb10168e5e",
+        },
+        sublibrary: Sublibrary::Proton,
+        keep: |n| named(n, "p_", ".jeff"),
         name_of: file_name,
     },
     Source {
@@ -702,6 +790,19 @@ static JENDL_5_0: &[Source] = &[
         keep: |n| jendl_stem(n, "ar_", ".dat"),
         name_of: file_name,
     },
+    // The proton sublibrary as of update 13, which re-issues it whole (239
+    // targets). Pinned from the copy downloaded on 2026-12-06.
+    Source {
+        name: "jendl5-p_upd13_all.tar.gz",
+        url: "https://wwwndc.jaea.go.jp/ftpnd/ftp/JENDL/jendl5-p_upd13_all.tar.gz",
+        pin: Pin {
+            bytes: 997_946_543,
+            sha256: "31415ee4b1d9cbe8214eccef23ea10017c4e37c001ad0241ec4ad361370f9c90",
+        },
+        sublibrary: Sublibrary::Proton,
+        keep: |n| jendl_stem(n, "p_", ".dat"),
+        name_of: file_name,
+    },
     jendl_decay(
         "jendl5-dec_upd5.tar.gz",
         "https://wwwndc.jaea.go.jp/ftpnd/ftp/JENDL/jendl5-dec_upd5.tar.gz",
@@ -787,7 +888,7 @@ const fn jendl_yields(name: &'static str, url: &'static str, pin: Pin) -> Source
 }
 
 /// TENDL-2025, released July 2025 (TALYS-based, Imperial College London).
-/// Neutron and photonuclear. TENDL has no decay or fission yield data.
+/// Neutron, photonuclear and proton. TENDL has no decay or fission yield data.
 static TENDL_2025: &[Source] = &[
     Source {
         name: "TENDL-n.tgz",
@@ -809,6 +910,19 @@ static TENDL_2025: &[Source] = &[
         },
         sublibrary: Sublibrary::Photonuclear,
         keep: |n| named(n, "g-", ".tendl"),
+        name_of: file_name,
+    },
+    // 2850 targets to 200 MeV. Pinned from the copy downloaded on
+    // 2026-12-06.
+    Source {
+        name: "TENDL-p.tgz",
+        url: "https://tendl.imperial.ac.uk/tendl_2025/tar_files/TENDL-p.tgz",
+        pin: Pin {
+            bytes: 2_352_215_809,
+            sha256: "49340a03b0d9ac86598c6b710c0bc2ec0babd3fa0717a9ff1d75f042fccc5b0b",
+        },
+        sublibrary: Sublibrary::Proton,
+        keep: |n| named(n, "p-", ".tendl"),
         name_of: file_name,
     },
 ];
@@ -1046,6 +1160,9 @@ mod tests {
                     Part::Neutron => &[Sublibrary::Neutron],
                     Part::Photon => &[Sublibrary::Photoatomic],
                     Part::Photonuclear => &[Sublibrary::Photonuclear],
+                    Part::Proton | Part::ProtonReactions | Part::ProtonBranching => {
+                        &[Sublibrary::Proton]
+                    }
                     Part::Decay => &[Sublibrary::Decay],
                     Part::FissionYields => &[Sublibrary::FissionYields],
                     Part::Reactions | Part::Branching => &[Sublibrary::Neutron],
@@ -1062,6 +1179,7 @@ mod tests {
                     Sublibrary::Decay => r.parts.contains(&Part::Decay),
                     Sublibrary::FissionYields => r.parts.contains(&Part::FissionYields),
                     Sublibrary::ThermalScattering => r.parts.contains(&Part::Thermal),
+                    Sublibrary::Proton => r.parts.contains(&Part::Proton),
                     _ => true,
                 };
                 assert!(
@@ -1181,9 +1299,14 @@ mod tests {
             let numbers: Vec<u32> = names
                 .iter()
                 .map(|n| {
-                    n.split("_upd")
-                        .nth(1)
-                        .map_or(0, |n| n.trim_end_matches(".tar.gz").parse().unwrap())
+                    // `_all` marks an update that re-issues its sublibrary
+                    // whole (the proton one, at update 13).
+                    n.split("_upd").nth(1).map_or(0, |n| {
+                        n.trim_end_matches(".tar.gz")
+                            .trim_end_matches("_all")
+                            .parse()
+                            .unwrap()
+                    })
                 })
                 .collect();
             assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{names:?}");
@@ -1257,6 +1380,10 @@ mod tests {
         assert!(keep(Sublibrary::Neutron, "n-026_Fe_056.endf"));
         assert!(!keep(Sublibrary::Neutron, "README.md"));
         assert!(!keep(Sublibrary::Neutron, "n-.endf"));
+        // A proton file is not a photo-atomic one, whose prefix it shares.
+        assert!(keep(Sublibrary::Proton, "p-013_Al_027.endf"));
+        assert!(!keep(Sublibrary::Proton, "photoat-013_Al_000.endf"));
+        assert!(!keep(Sublibrary::Photoatomic, "p-013_Al_027.endf"));
     }
 
     #[test]

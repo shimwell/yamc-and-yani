@@ -317,7 +317,7 @@ pub fn convert_neutron_xs(
     nuclide::write_urr(&data, &dir)?;
     let unconverted = write_covariance_if_asked(covariance, material.as_ref(), &dir)?;
 
-    write_version(&dir, provenance, &unconverted)?;
+    write_version(&dir, provenance, &unconverted, None)?;
     Ok(dir)
 }
 
@@ -376,10 +376,13 @@ fn unconverted_covariance(material: &Material) -> Vec<serde_json::Value> {
 /// Last, and only once everything else is on disk: its presence is what a
 /// resume takes as proof the conversion finished. `unconverted` lists the
 /// covariance sections the tape has and the output does not, if any.
-fn write_version(
+/// `particle` is recorded for a folder that is not an incident neutron's,
+/// whose marker has always gone without one.
+pub(crate) fn write_version(
     dir: &Path,
     provenance: &Provenance,
     unconverted: &[serde_json::Value],
+    particle: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let mut marker = serde_json::json!({
         "format_version": nuclear_data_schema::FORMAT_VERSION,
@@ -390,6 +393,9 @@ fn write_version(
     });
     if !unconverted.is_empty() {
         marker["unconverted_covariance"] = unconverted.into();
+    }
+    if let Some(particle) = particle {
+        marker["particle"] = particle.into();
     }
 
     // Where each (MT, temperature) record batch sits in reactions.arrow, so an
@@ -473,7 +479,7 @@ pub fn convert_neutron_transport(
     }
     let unconverted = write_covariance_if_asked(covariance, material.as_ref(), &dir)?;
 
-    write_version(&dir, provenance, &unconverted)?;
+    write_version(&dir, provenance, &unconverted, None)?;
     Ok(dir)
 }
 
@@ -574,7 +580,7 @@ pub fn convert_photon(
         let dir = output_dir.join(format!("{}.arrow", data.name()));
         std::fs::create_dir_all(&dir)?;
         crate::photon::write_photon(&data, &dir)?;
-        write_version(&dir, provenance, &[])?;
+        write_version(&dir, provenance, &[], None)?;
         written.push(dir);
     }
     Ok(written)
@@ -627,7 +633,7 @@ mod tests {
         // Na23 has no MF=33, so MF=32 was the only source of rows.
         assert!(!tmp.path().join("covariance.arrow").exists());
 
-        write_version(tmp.path(), &Provenance::default(), &unconverted).expect("writes");
+        write_version(tmp.path(), &Provenance::default(), &unconverted, None).expect("writes");
         let version: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(tmp.path().join("version.json")).expect("reads"),
         )
@@ -650,7 +656,7 @@ mod tests {
         assert!(unconverted.is_empty());
         assert!(tmp.path().join("resonance_parameters.arrow").exists());
 
-        write_version(tmp.path(), &Provenance::default(), &unconverted).expect("writes");
+        write_version(tmp.path(), &Provenance::default(), &unconverted, None).expect("writes");
         let version: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(tmp.path().join("version.json")).expect("reads"),
         )
@@ -667,7 +673,7 @@ mod tests {
             converter: "yani-python 0.0.0.dev0 (core 0123abc, dirty)".into(),
             ..Provenance::default()
         };
-        write_version(tmp.path(), &provenance, &[]).expect("writes");
+        write_version(tmp.path(), &provenance, &[], None).expect("writes");
         let version: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(tmp.path().join("version.json")).expect("reads"),
         )

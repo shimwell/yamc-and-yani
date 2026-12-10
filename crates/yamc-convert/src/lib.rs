@@ -26,6 +26,7 @@ pub mod nuclide;
 pub mod photon;
 pub mod photonuclear;
 pub mod products;
+pub mod proton;
 pub mod reaction_ranges;
 pub mod reactions;
 pub mod resonance_parameters;

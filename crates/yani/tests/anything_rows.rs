@@ -246,5 +246,5 @@ fn a_multiplicity_on_another_kind_is_refused() {
         .unwrap_err()
         .to_string();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(err.contains("only (n,X) rows"), "{err}");
+    assert!(err.contains("only (n,X) and (p,X) rows"), "{err}");
 }

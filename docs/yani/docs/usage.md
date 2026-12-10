@@ -1101,6 +1101,19 @@ Five module-level settings, read and written like attributes:
 | `transmutation_fission_yields` | fission product yields | what a fission makes | none: a calculation that reads it is refused, naming the setting; an irradiation reads it only when a material holds an actinide (Z of 90 or more) |
 | `transmutation_branch_ratios` | isomeric branching against incident energy | which product is left in a metastable state | no overlay, so every product lands in its ground state |
 
+A proton irradiation, a `Pulse` whose source is a `ProtonSource`, reads three
+settings of its own in place of the first two and the last, and the same
+`transmutation_decay_data`:
+
+| setting | supplies | left unset |
+| --- | --- | --- |
+| `proton_cross_section_data` | incident-proton cross sections per nuclide | a proton irradiation is refused, naming the setting |
+| `transmutation_proton_reactions` | which `(p,...)` reaction on which nuclide gives which product | a proton irradiation is refused, naming the setting |
+| `transmutation_proton_branch_ratios` | isomeric branching of the proton reactions, such as Mo100(p,2n) to Tc99 or Tc99m | no overlay, so every product lands in the state the reactions name |
+
+The neutron settings are never a fallback for them: the same MT number names a
+different reaction for each projectile.
+
 Each takes a library keyword or a path, and each can point somewhere different,
 so a network can mix libraries by subsection: a TENDL reactions network
 borrowing ENDF/B-VIII.1 decay data is the usual arrangement. The first two are

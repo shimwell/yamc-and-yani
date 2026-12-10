@@ -30,6 +30,36 @@ pub fn resolve_chain(chain_use: ChainUse) -> PyResult<LoadedChain> {
     let loaded = yani_transmute::load_chain_sources(&sources).map_err(|e| {
         pyo3::exceptions::PyIOError::new_err(format!("Failed to load transmutation chain: {e}"))
     })?;
+    log_chain(&loaded);
+    Ok(loaded)
+}
+
+/// The network a flux-given irradiation of `nuclides` by `projectile` reads.
+///
+/// A neutron's is [`resolve_chain`]'s. A proton's has the proton's reactions
+/// and isomeric branching in place of the neutron's
+/// (`yamc.transmutation_proton_reactions` / `_proton_branch_ratios`) and no
+/// fission yields; an unset source it reads raises `ValueError` the same way.
+pub fn resolve_chain_by<'a>(
+    projectile: endf::Projectile,
+    irradiates: bool,
+    nuclides: impl IntoIterator<Item = &'a str>,
+) -> PyResult<LoadedChain> {
+    if projectile != endf::PROTON {
+        return resolve_chain(ChainUse::transmutation(irradiates, nuclides));
+    }
+    let sources = Config::global()
+        .proton_transmutation_sources(irradiates)
+        .map_err(PyValueError::new_err)?;
+    let loaded = yani_transmute::load_proton_chain_sources(&sources).map_err(|e| {
+        pyo3::exceptions::PyIOError::new_err(format!("Failed to load transmutation chain: {e}"))
+    })?;
+    log_chain(&loaded);
+    Ok(loaded)
+}
+
+/// Say which chain was assembled, when loads are being logged.
+fn log_chain(loaded: &LoadedChain) {
     if yamc_nuclide::output::verbose().nuclear_data() {
         let sources: Vec<&str> = loaded
             .branch
@@ -47,7 +77,6 @@ pub fn resolve_chain(chain_use: ChainUse) -> PyResult<LoadedChain> {
             );
         }
     }
-    Ok(loaded)
 }
 
 /// Find unstable activation products from a list of nuclide names.

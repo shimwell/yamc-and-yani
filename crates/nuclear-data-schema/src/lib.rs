@@ -49,6 +49,22 @@ pub mod reaction_ranges;
 /// versions move with it (`docs/developer/developer_info.md`, "Bumping a version").
 pub const FORMAT_VERSION: u32 = 2;
 
+/// The names of the transmutation subsections that hold a projectile's
+/// reactions and the isomeric branching of them, in that order: a release's
+/// `transmutation/<name>.arrow/` and a converter's `<name>/`. `symbol` is the
+/// letter a reaction name opens with, the `p` of `(p,2n)`.
+///
+/// A neutron's are the unprefixed `reactions` and `branching`. A proton's are
+/// named for it, so one library, and one folder, holds both without either
+/// being read as the other: the same MT number is a different reaction to
+/// each projectile, and the two tables have the same columns.
+pub fn projectile_subsections(symbol: &str) -> (&'static str, &'static str) {
+    match symbol {
+        "p" => ("proton_reactions", "proton_branching"),
+        _ => ("reactions", "branching"),
+    }
+}
+
 /// Every section, keyed by its path within the output directory.
 ///
 /// The key is exactly the relative path the file is written to, so a consumer
@@ -1167,6 +1183,12 @@ pub fn reactions() -> Schema {
 ///
 /// One row per channel: a parent, a reaction kind, the product it leaves
 /// (null for fission) and the fraction of the kind's rate that goes there.
+///
+/// A table holds one projectile's reactions, and every kind opens with its
+/// symbol: `(n,2n)` in a table built from neutron evaluations, `(p,2n)` in
+/// one built from proton evaluations, whose MT=5 rows are `(p,X)` and whose
+/// fission is `(p,fission)`. What follows describes the neutron's, and holds
+/// for a proton's with the names changed.
 ///
 /// The `(n,X)` rows are MT=5, `(n,anything)`, and differ in two ways. Their
 /// split depends on incident energy, so `branching_ratio` is NaN, not a

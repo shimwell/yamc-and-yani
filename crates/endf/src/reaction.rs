@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use crate::ace::Table;
 use crate::angle_energy::{AngleEnergy, UncorrelatedAngleEnergy};
+use crate::chain::{Projectile, NEUTRON, PROJECTILES};
 use crate::data::{gnds_name, temperature_str, ATOMIC_SYMBOL, EV_PER_MEV};
 use crate::error::{Error, Result};
 use crate::function::{Polynomial, Tabulated1D};
@@ -24,8 +25,9 @@ pub const FISSION_MTS: [i32; 5] = [18, 19, 20, 21, 38];
 
 /// The reactions whose names the format states outright, for an incident
 /// neutron. ENDF gives some MTs another meaning for an incident charged
-/// particle (MT=50 to 91 are then `(z,n)` to discrete levels), so another
-/// projectile needs a table of its own, as the photon has
+/// particle (MT=4 is then `(z,n)` and MT=50 to 91 its discrete levels), so
+/// another projectile's names are worked out from these by the format's rules
+/// ([`ReactionNames`]). The photon has a table of its own
 /// (`incident_photon::PHOTON_REACTION_NAME_BASE`).
 ///
 /// The level reactions are not here: their names follow from the MT number by
@@ -160,6 +162,133 @@ pub(crate) const NEUTRON_LEVEL_FAMILIES: [(i32, i32, &str, i32); 7] = [
     (875, 891, "2n", 875),
 ];
 
+/// One projectile's names for the reactions the format numbers.
+///
+/// The format defines an MT by what leaves, `(z,2n)` for MT=16 whatever `z`
+/// is, so most of a charged projectile's names are the neutron's with its own
+/// symbol. Three rules differ, each because the neutron's own scattering is
+/// numbered apart from every other particle's:
+///
+/// - MT=4 is `(z,n)`, a neutron out. For a neutron that is inelastic
+///   scattering and is named `(n,level)`; for a proton it is `(p,n)`, a
+///   reaction that changes the target, and MT=50 is its ground-state level
+///   (unused for a neutron, where it would be elastic scattering).
+/// - The MT that emits the projectile itself (MT=103, `(z,p)`, for a proton)
+///   is then the inelastic scattering, named `(p,level)`, and its levels
+///   start one MT later (601, since MT=600 would be elastic scattering).
+/// - MT=1, the total, is not defined for a charged particle, whose elastic
+///   scattering includes Coulomb scattering.
+pub(crate) struct ReactionNames {
+    /// The reactions named outright, in MT order.
+    pub(crate) base: Vec<(i32, &'static str)>,
+    /// The level runs, as [`NEUTRON_LEVEL_FAMILIES`] gives the neutron's.
+    pub(crate) families: Vec<(i32, i32, &'static str, i32)>,
+    symbol: &'static str,
+    by_name: BTreeMap<String, i32>,
+}
+
+impl ReactionNames {
+    fn new(projectile: &Projectile) -> Self {
+        let symbol = projectile.symbol;
+        let (base, families): (Vec<(i32, &'static str)>, Vec<_>) = if *projectile == NEUTRON {
+            (
+                NEUTRON_REACTION_NAME_BASE.to_vec(),
+                NEUTRON_LEVEL_FAMILIES.to_vec(),
+            )
+        } else {
+            // The reaction that emits the projectile and nothing else, which
+            // is its inelastic scattering.
+            let scatter = format!("(n,{symbol})");
+            let base = NEUTRON_REACTION_NAME_BASE
+                .iter()
+                .filter(|&&(mt, _)| mt != 1)
+                .map(|&(mt, name)| {
+                    let name = if mt == 4 {
+                        format!("({symbol},n)")
+                    } else if name == scatter {
+                        format!("({symbol},level)")
+                    } else if let Some(rest) = name.strip_prefix("(n,") {
+                        format!("({symbol},{rest}")
+                    } else {
+                        return (mt, name);
+                    };
+                    // Built once per projectile and kept for the process.
+                    (mt, &*name.leak())
+                })
+                .collect();
+            let families = NEUTRON_LEVEL_FAMILIES
+                .iter()
+                .map(|&(first, end, particle, offset)| {
+                    if particle == "n" {
+                        (offset, end, particle, offset)
+                    } else if particle == symbol {
+                        (offset + 1, end, particle, offset)
+                    } else {
+                        (first, end, particle, offset)
+                    }
+                })
+                .collect();
+            (base, families)
+        };
+        let mut by_name = BTreeMap::new();
+        for &(mt, name) in &base {
+            by_name.insert(name.to_string(), mt);
+        }
+        for &(first, end, particle, offset) in &families {
+            for mt in first..end {
+                by_name.insert(format!("({symbol},{particle}{})", mt - offset), mt);
+            }
+        }
+        ReactionNames {
+            base,
+            families,
+            symbol,
+            by_name,
+        }
+    }
+
+    fn name(&self, mt: i32) -> Option<String> {
+        for &(first, end, particle, offset) in &self.families {
+            if (first..end).contains(&mt) {
+                return Some(format!("({},{particle}{})", self.symbol, mt - offset));
+            }
+        }
+        self.base
+            .iter()
+            .find(|&&(m, _)| m == mt)
+            .map(|&(_, name)| name.to_string())
+    }
+}
+
+/// The names of `projectile`'s reactions, built once per projectile.
+///
+/// Panics for a projectile that is not one of [`PROJECTILES`], which no
+/// reaction name can open with either.
+pub(crate) fn reaction_names(projectile: Projectile) -> &'static ReactionNames {
+    static TABLES: OnceLock<Vec<ReactionNames>> = OnceLock::new();
+    let tables = TABLES.get_or_init(|| PROJECTILES.iter().map(ReactionNames::new).collect());
+    let index = PROJECTILES
+        .iter()
+        .position(|p| *p == projectile)
+        .unwrap_or_else(|| panic!("{projectile:?} is not a projectile with named reactions"));
+    &tables[index]
+}
+
+impl Projectile {
+    /// The name of reaction `mt` for this projectile: `"(p,n)"` for a
+    /// proton's MT=4, `"(p,n3)"` for its MT=53 and `"(p,level)"` for its
+    /// MT=103. `None` for an MT the format does not name for it.
+    pub fn reaction_name(self, mt: i32) -> Option<String> {
+        reaction_names(self).name(mt)
+    }
+
+    /// The MT of one of this projectile's reactions, by the name
+    /// [`Projectile::reaction_name`] gives it.
+    pub fn reaction_mt(self, name: &str) -> Option<i32> {
+        reaction_names(self).by_name.get(name).copied()
+    }
+}
+
 /// The names by which a reaction may be asked for besides its own.
 const REACTION_ALIASES: [(&str, i32); 5] = [
     ("total", 1),
@@ -169,10 +298,6 @@ const REACTION_ALIASES: [(&str, i32); 5] = [
     ("capture", 102),
 ];
 
-/// The name of a reaction, e.g. `"(n,2n)"` for MT=16 or `"(n,n3)"` for MT=53.
-///
-/// `None` for an MT the format does not name, which includes every MT a
-/// particular evaluation may have invented.
 /// How many protons, deuterons, tritons, helions and alphas reaction `mt`
 /// emits, in that order, from its ENDF definition: the level families by MT
 /// range (600 to 649 emit one proton, 700 to 749 one triton, ...) and every
@@ -214,41 +339,23 @@ pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
     Some(counts)
 }
 
+/// The name of a neutron reaction, e.g. `"(n,2n)"` for MT=16 or `"(n,n3)"`
+/// for MT=53. Another projectile's are [`Projectile::reaction_name`].
+///
+/// `None` for an MT the format does not name, which includes every MT a
+/// particular evaluation may have invented.
 pub fn reaction_name(mt: i32) -> Option<String> {
-    for &(first, end, particle, offset) in &NEUTRON_LEVEL_FAMILIES {
-        if (first..end).contains(&mt) {
-            return Some(format!("(n,{particle}{})", mt - offset));
-        }
-    }
-    NEUTRON_REACTION_NAME_BASE
-        .iter()
-        .find(|&&(m, _)| m == mt)
-        .map(|&(_, name)| name.to_string())
+    NEUTRON.reaction_name(mt)
 }
 
-/// Every name a reaction goes by, to its MT. Built once, on first use.
-fn reaction_mt_table() -> &'static BTreeMap<String, i32> {
-    static TABLE: OnceLock<BTreeMap<String, i32>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut map = BTreeMap::new();
-        for &(mt, name) in &NEUTRON_REACTION_NAME_BASE {
-            map.insert(name.to_string(), mt);
-        }
-        for &(first, end, particle, offset) in &NEUTRON_LEVEL_FAMILIES {
-            for mt in first..end {
-                map.insert(format!("(n,{particle}{})", mt - offset), mt);
-            }
-        }
-        for &(name, mt) in &REACTION_ALIASES {
-            map.insert(name.to_string(), mt);
-        }
-        map
-    })
-}
-
-/// The MT of a named reaction, by its own name or by an alias.
+/// The MT of a named neutron reaction, by its own name or by an alias.
 pub fn reaction_mt(name: &str) -> Option<i32> {
-    reaction_mt_table().get(name).copied()
+    NEUTRON.reaction_mt(name).or_else(|| {
+        REACTION_ALIASES
+            .iter()
+            .find(|&&(alias, _)| alias == name)
+            .map(|&(_, mt)| mt)
+    })
 }
 
 /// One reaction channel of a nuclide.
@@ -1114,6 +1221,45 @@ mod tests {
         assert_eq!(reaction_name(891).as_deref(), Some("(n,2nc)"));
     }
 
+    /// A proton's MTs by the format's rules: a neutron out is MT=4 with its
+    /// levels from MT=50, and a proton out is the inelastic scattering.
+    #[test]
+    fn names_a_protons_reactions_by_the_formats_rules() {
+        use crate::chain::PROTON;
+        assert_eq!(PROTON.reaction_name(2).as_deref(), Some("(p,elastic)"));
+        assert_eq!(PROTON.reaction_name(4).as_deref(), Some("(p,n)"));
+        assert_eq!(PROTON.reaction_name(5).as_deref(), Some("(p,misc)"));
+        assert_eq!(PROTON.reaction_name(16).as_deref(), Some("(p,2n)"));
+        assert_eq!(PROTON.reaction_name(102).as_deref(), Some("(p,gamma)"));
+        assert_eq!(PROTON.reaction_name(103).as_deref(), Some("(p,level)"));
+        assert_eq!(PROTON.reaction_name(107).as_deref(), Some("(p,a)"));
+        // The neutron's ground-state level, which a neutron has no use for.
+        assert_eq!(PROTON.reaction_name(50).as_deref(), Some("(p,n0)"));
+        assert_eq!(PROTON.reaction_name(51).as_deref(), Some("(p,n1)"));
+        assert_eq!(PROTON.reaction_name(91).as_deref(), Some("(p,nc)"));
+        assert_eq!(reaction_name(50), None);
+        // The proton's own levels start at the first excited one: MT=600
+        // would be its elastic scattering.
+        assert_eq!(PROTON.reaction_name(600), None);
+        assert_eq!(PROTON.reaction_name(601).as_deref(), Some("(p,p1)"));
+        assert_eq!(PROTON.reaction_name(649).as_deref(), Some("(p,pc)"));
+        assert_eq!(PROTON.reaction_name(650).as_deref(), Some("(p,d0)"));
+        assert_eq!(PROTON.reaction_name(800).as_deref(), Some("(p,a0)"));
+        // No total for a charged particle, and what is not a reaction of the
+        // projectile keeps its name.
+        assert_eq!(PROTON.reaction_name(1), None);
+        assert_eq!(PROTON.reaction_name(444).as_deref(), Some("damage-energy"));
+        assert_eq!(PROTON.reaction_name(999), None);
+
+        assert_eq!(PROTON.reaction_mt("(p,n)"), Some(4));
+        assert_eq!(PROTON.reaction_mt("(p,n0)"), Some(50));
+        assert_eq!(PROTON.reaction_mt("(p,p1)"), Some(601));
+        // A neutron's names and aliases are not a proton's.
+        assert_eq!(PROTON.reaction_mt("(n,2n)"), None);
+        assert_eq!(PROTON.reaction_mt("capture"), None);
+        assert_eq!(NEUTRON.reaction_mt("(p,n)"), None);
+    }
+
     #[test]
     fn looks_up_reactions_by_name_and_by_alias() {
         assert_eq!(reaction_mt("(n,elastic)"), Some(2));
@@ -1133,7 +1279,23 @@ mod tests {
             if let Some(name) = reaction_name(mt) {
                 assert_eq!(reaction_mt(&name), Some(mt), "{name} came back wrong");
             }
+            for projectile in PROJECTILES {
+                if let Some(name) = projectile.reaction_name(mt) {
+                    assert_eq!(projectile.reaction_mt(&name), Some(mt), "{name}");
+                }
+            }
         }
+    }
+
+    /// The neutron's names are the table's, untouched by the rules that
+    /// derive another projectile's from it.
+    #[test]
+    fn the_neutrons_names_are_the_tables() {
+        for &(mt, name) in &NEUTRON_REACTION_NAME_BASE {
+            assert_eq!(reaction_name(mt).as_deref(), Some(name));
+        }
+        assert_eq!(reaction_name(4).as_deref(), Some("(n,level)"));
+        assert_eq!(reaction_name(1).as_deref(), Some("(n,total)"));
     }
 
     #[test]

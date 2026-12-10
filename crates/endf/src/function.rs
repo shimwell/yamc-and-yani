@@ -24,6 +24,37 @@ pub struct Tabulated1D {
     pub threshold_idx: Option<usize>,
 }
 
+/// Depth cap on the adaptive bisection of [`Tabulated1D::linearized`], so a
+/// pathological interval terminates.
+const LINEARIZE_MAX_DEPTH: u32 = 24;
+
+/// Evaluate an ENDF interpolation law on one interval.
+pub fn law_value(law: i32, x0: f64, y0: f64, x1: f64, y1: f64, xm: f64) -> f64 {
+    match law {
+        1 => y0,
+        // y linear in ln(x)
+        3 => y0 + (xm / x0).ln() / (x1 / x0).ln() * (y1 - y0),
+        // ln(y) linear in x
+        4 => y0 * ((xm - x0) / (x1 - x0) * (y1 / y0).ln()).exp(),
+        // ln(y) linear in ln(x)
+        5 => y0 * ((xm / x0).ln() / (x1 / x0).ln() * (y1 / y0).ln()).exp(),
+        _ => y0 + (xm - x0) / (x1 - x0) * (y1 - y0),
+    }
+}
+
+/// Whether a law is defined on an interval. A log of a non-positive number is
+/// not an error in the evaluation, it just means this pair cannot be resampled
+/// under that law, so the stored pair stands.
+pub fn law_defined(law: i32, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    if matches!(law, 3 | 5) && (x0 <= 0.0 || x1 <= 0.0) {
+        return false;
+    }
+    if matches!(law, 4 | 5) && (y0 <= 0.0 || y1 <= 0.0) {
+        return false;
+    }
+    true
+}
+
 impl Tabulated1D {
     /// A function with a single linear-linear region, the format's default.
     pub fn new(x: Vec<f64>, y: Vec<f64>) -> Self {
@@ -106,6 +137,81 @@ impl Tabulated1D {
             5 => yi * ((x / xi).ln() / (xi1 / xi).ln() * (yi1 / yi).ln()).exp(),
             _ => yi + (x - xi) / (xi1 - xi) * (yi1 - yi),
         }
+    }
+
+    /// Whether every interpolation region is lin-lin (ENDF law 2).
+    pub fn is_linear(&self) -> bool {
+        self.interpolation.iter().all(|&law| law == 2)
+    }
+
+    /// The function resampled onto a single lin-lin region, as `(x, y)`.
+    ///
+    /// Law 2 passes through untouched, so an already-linear function keeps its
+    /// exact points. Law 1 is exact rather than approximated: each step becomes
+    /// a duplicated breakpoint carrying the jump. The smooth laws are
+    /// adaptively bisected until the chord sits within `rel_tol` of the law at
+    /// each midpoint.
+    pub fn linearized(&self, rel_tol: f64) -> (Vec<f64>, Vec<f64>) {
+        if self.is_linear() {
+            return (self.x.clone(), self.y.clone());
+        }
+
+        let mut out_x: Vec<f64> = Vec::new();
+        let mut out_y: Vec<f64> = Vec::new();
+        let emit = |px: f64, py: f64, out_x: &mut Vec<f64>, out_y: &mut Vec<f64>| {
+            // Skip an exact repeat of the previous pair, which is what a
+            // shared region boundary produces, while keeping a deliberate
+            // duplicate-x jump pair.
+            if out_x.last() == Some(&px) && out_y.last() == Some(&py) {
+                return;
+            }
+            out_x.push(px);
+            out_y.push(py);
+        };
+
+        for (k, &law) in self.interpolation.iter().enumerate() {
+            let i_begin = if k > 0 {
+                self.breakpoints[k - 1] as usize - 1
+            } else {
+                0
+            };
+            let i_end = self.breakpoints[k] as usize - 1;
+            for i in i_begin..i_end {
+                let (x0, y0, x1, y1) = (self.x[i], self.y[i], self.x[i + 1], self.y[i + 1]);
+                emit(x0, y0, &mut out_x, &mut out_y);
+                if x1 <= x0 || law == 2 {
+                    continue;
+                }
+                if law == 1 {
+                    // Hold y0 up to x1 and jump there.
+                    emit(x1, y0, &mut out_x, &mut out_y);
+                    continue;
+                }
+                if !law_defined(law, x0, y0, x1, y1) {
+                    continue;
+                }
+                // Depth first, left interval first, so the emitted points come
+                // out in increasing x.
+                let mut stack = vec![(x0, y0, x1, y1, 0u32)];
+                while let Some((a, fa, b, fb, depth)) = stack.pop() {
+                    let m = 0.5 * (a + b);
+                    if m <= a || m >= b || depth >= LINEARIZE_MAX_DEPTH {
+                        emit(b, fb, &mut out_x, &mut out_y);
+                        continue;
+                    }
+                    let fm = law_value(law, x0, y0, x1, y1, m);
+                    let f_lin = 0.5 * (fa + fb);
+                    if (fm - f_lin).abs() <= rel_tol * fm.abs().max(f_lin.abs()) {
+                        emit(b, fb, &mut out_x, &mut out_y);
+                        continue;
+                    }
+                    stack.push((m, fm, b, fb, depth + 1));
+                    stack.push((a, fa, m, fm, depth + 1));
+                }
+            }
+            emit(self.x[i_end], self.y[i_end], &mut out_x, &mut out_y);
+        }
+        (out_x, out_y)
     }
 
     /// Partial integrals from the start of the range to each tabulated point.

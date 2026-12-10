@@ -1285,7 +1285,7 @@ fn overlay_branching_bounds<'a>(
     // MT=5's split is assigned outright: a residual's is a share of the
     // reaction, at most one, and a light particle's is its multiplicity
     // folded over the spectrum, at most the largest value its curve takes.
-    if kind == crate::reactions::ANYTHING {
+    if crate::reactions::is_anything(kind) {
         let mut bounds = HashMap::new();
         for c in curves.iter().filter(well_formed) {
             let bound = match c.quantity {
@@ -1297,7 +1297,7 @@ fn overlay_branching_bounds<'a>(
         }
         return bounds;
     }
-    let selected: Vec<&BranchCurve> = if kind == "(n,n')" {
+    let selected: Vec<&BranchCurve> = if crate::reactions::is_inelastic(kind) {
         curves
             .iter()
             .filter(well_formed)
@@ -1321,7 +1321,7 @@ fn overlay_branching_bounds<'a>(
     let negative = selected.iter().any(|c| c.values.iter().any(|&v| v < 0.0));
 
     let mut bounds = HashMap::new();
-    if kind == "(n,n')" {
+    if crate::reactions::is_inelastic(kind) {
         // The share is of every partial, whether or not the chain carries its
         // target, and is assigned as the branching outright.
         for c in &selected {

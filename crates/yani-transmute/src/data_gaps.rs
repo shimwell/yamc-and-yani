@@ -1,6 +1,7 @@
 //! What a solve's answer rests on that the nuclear data does not give, per
-//! material: products whose decay the decay library has no record for, and
-//! fission whose products the library gives no yields for.
+//! material: products whose decay the decay library has no record for,
+//! fission whose products the library gives no yields for, and products whose
+//! cross sections end below the spectrum.
 //!
 //! Nothing here fills a gap. A product with no decay record is never booked
 //! onto another nuclide, and a nuclide's fission products are never another
@@ -56,6 +57,21 @@ pub struct FissionWithoutYields {
     pub fission_rate: Vec<f64>,
 }
 
+/// One product whose evaluation ends below the top of the spectrum.
+///
+/// A nuclide the material starts with is refused when that happens, since
+/// every rate on it would be understated. A product is not: a library with no
+/// evaluation of it at all leaves it unreacted and the run goes on, so one
+/// with an evaluation that stops short is not treated worse. What the run
+/// does not count is the reactions on the product above `top_energy`.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct AboveEvaluation {
+    /// The last energy of the product's evaluation, in eV.
+    pub top_energy: f64,
+    /// The share of the flux above it, the largest over the run's spectra.
+    pub flux_share: f64,
+}
+
 /// Everything one material's answer rests on that the data does not give.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct DataGaps {
@@ -70,6 +86,10 @@ pub struct DataGaps {
     /// The share of the material's whole fission rate in each step whose
     /// products are unknown.
     pub unknown_fission_share: Vec<f64>,
+    /// The products whose cross sections end below the spectrum. Absent from
+    /// a result saved before it was recorded.
+    #[serde(default)]
+    pub above_evaluation: BTreeMap<String, AboveEvaluation>,
 }
 
 impl DataGaps {
@@ -79,6 +99,15 @@ impl DataGaps {
             .values()
             .all(|f| f.atoms_per_barn_cm.iter().all(|&a| a == 0.0))
             && self.fission_without_yields.is_empty()
+            && self.above_evaluation.is_empty()
+    }
+
+    /// Record that `share` of a spectrum's flux lies above `top`, the last
+    /// energy of the product `name`'s evaluation.
+    pub(crate) fn record_above_evaluation(&mut self, name: &str, top: f64, share: f64) {
+        let entry = self.above_evaluation.entry(name.to_string()).or_default();
+        entry.top_energy = top;
+        entry.flux_share = entry.flux_share.max(share);
     }
 
     /// The products of unknown fate the run made any of, largest final
@@ -384,6 +413,44 @@ impl crate::results::TransmutationResults {
                 } else {
                     String::new()
                 },
+            ));
+        }
+
+        // Products whose evaluation ends below the spectrum: the one with
+        // the most flux above it, over every material.
+        let mut short: BTreeMap<&str, &AboveEvaluation> = BTreeMap::new();
+        for gaps in self.data_gaps.values() {
+            for (name, above) in &gaps.above_evaluation {
+                let worst = short.entry(name.as_str()).or_insert(above);
+                if above.flux_share > worst.flux_share {
+                    *worst = above;
+                }
+            }
+        }
+        if let Some((name, worst)) = short
+            .iter()
+            .max_by(|a, b| a.1.flux_share.total_cmp(&b.1.flux_share).then(b.0.cmp(a.0)))
+        {
+            let names: Vec<&str> = short.keys().take(SHOWN).copied().collect();
+            let more = short.len().saturating_sub(names.len());
+            let n = short.len();
+            let (s, them, end) = if n == 1 {
+                ("", "it", "ends")
+            } else {
+                ("s", "them", "end")
+            };
+            lines.push(format!(
+                "  cross sections  the evaluation{s} of {n} nuclide{s} this run produces \
+                 ({}{}) {end} below the top of the spectrum ({name}'s at {:.4e} eV, with {} of \
+                 the flux above it); reactions on {them} above that are not counted",
+                names.join(", "),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                },
+                worst.top_energy,
+                percent(worst.flux_share),
             ));
         }
 

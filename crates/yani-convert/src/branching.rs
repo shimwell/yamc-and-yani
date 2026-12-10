@@ -32,7 +32,7 @@ use std::sync::Arc;
 use arrow_array::builder::{
     BooleanBuilder, Float64Builder, Int32Builder, ListBuilder, StringBuilder,
 };
-use endf::function::Tabulated1D;
+use endf::function::{law_defined, law_value, Tabulated1D};
 use endf::mf::covariance::{Mf33Subsection, Mf40, Mf40Subsection};
 use endf::radionuclide_production::{
     LevelRoute, RadionuclideProduction, ISOMER_ENERGY_RELATIVE_TOLERANCE,
@@ -45,9 +45,6 @@ use crate::{floats, list_of, opt_list_of, opt_strings, strings, write_section};
 
 /// Relative tolerance for resampling a non-lin-lin region.
 pub const DEFAULT_LINEARIZE_TOL: f64 = 1e-3;
-
-/// Depth cap on the adaptive bisection, so a pathological interval terminates.
-const MAX_DEPTH: u32 = 24;
 
 /// How far a reaction's summed partials may sit from the total they should
 /// reconstruct (MF=10 cross sections from MF=3, MF=9 yields from one) before
@@ -316,107 +313,6 @@ pub struct BranchingCovarianceRow {
     pub subsection: Mf33Subsection,
 }
 
-/// Whether every interpolation region is lin-lin (ENDF law 2).
-fn is_linear(t: &Tabulated1D) -> bool {
-    t.interpolation.iter().all(|&law| law == 2)
-}
-
-/// Evaluate an ENDF interpolation law on one interval.
-fn law_value(law: i32, x0: f64, y0: f64, x1: f64, y1: f64, xm: f64) -> f64 {
-    match law {
-        1 => y0,
-        // y linear in ln(x)
-        3 => y0 + (xm / x0).ln() / (x1 / x0).ln() * (y1 - y0),
-        // ln(y) linear in x
-        4 => y0 * ((xm - x0) / (x1 - x0) * (y1 / y0).ln()).exp(),
-        // ln(y) linear in ln(x)
-        5 => y0 * ((xm / x0).ln() / (x1 / x0).ln() * (y1 / y0).ln()).exp(),
-        _ => y0 + (xm - x0) / (x1 - x0) * (y1 - y0),
-    }
-}
-
-/// Whether a law is defined on an interval. A log of a non-positive number is
-/// not an error in the evaluation, it just means this pair cannot be resampled
-/// under that law, so the stored pair stands.
-fn law_defined(law: i32, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
-    if matches!(law, 3 | 5) && (x0 <= 0.0 || x1 <= 0.0) {
-        return false;
-    }
-    if matches!(law, 4 | 5) && (y0 <= 0.0 || y1 <= 0.0) {
-        return false;
-    }
-    true
-}
-
-/// Resample onto a single lin-lin region.
-///
-/// Law 2 passes through untouched, so an already-linear function keeps its
-/// exact points. Law 1 is exact rather than approximated: each step becomes a
-/// duplicated breakpoint carrying the jump, which is the same convention the
-/// merge below relies on. The smooth laws are adaptively bisected.
-pub fn linearize(t: &Tabulated1D, rel_tol: f64) -> (Vec<f64>, Vec<f64>) {
-    if is_linear(t) {
-        return (t.x.clone(), t.y.clone());
-    }
-
-    let mut out_x: Vec<f64> = Vec::new();
-    let mut out_y: Vec<f64> = Vec::new();
-    let emit = |px: f64, py: f64, out_x: &mut Vec<f64>, out_y: &mut Vec<f64>| {
-        // Skip an exact repeat of the previous pair, which is what a shared
-        // region boundary produces, while keeping a deliberate duplicate-x
-        // jump pair.
-        if out_x.last() == Some(&px) && out_y.last() == Some(&py) {
-            return;
-        }
-        out_x.push(px);
-        out_y.push(py);
-    };
-
-    for (k, &law) in t.interpolation.iter().enumerate() {
-        let i_begin = if k > 0 {
-            t.breakpoints[k - 1] as usize - 1
-        } else {
-            0
-        };
-        let i_end = t.breakpoints[k] as usize - 1;
-        for i in i_begin..i_end {
-            let (x0, y0, x1, y1) = (t.x[i], t.y[i], t.x[i + 1], t.y[i + 1]);
-            emit(x0, y0, &mut out_x, &mut out_y);
-            if x1 <= x0 || law == 2 {
-                continue;
-            }
-            if law == 1 {
-                // Hold y0 up to x1 and jump there.
-                emit(x1, y0, &mut out_x, &mut out_y);
-                continue;
-            }
-            if !law_defined(law, x0, y0, x1, y1) {
-                continue;
-            }
-            // Depth first, left interval first, so the emitted points come out
-            // in increasing x.
-            let mut stack = vec![(x0, y0, x1, y1, 0u32)];
-            while let Some((a, fa, b, fb, depth)) = stack.pop() {
-                let m = 0.5 * (a + b);
-                if m <= a || m >= b || depth >= MAX_DEPTH {
-                    emit(b, fb, &mut out_x, &mut out_y);
-                    continue;
-                }
-                let fm = law_value(law, x0, y0, x1, y1, m);
-                let f_lin = 0.5 * (fa + fb);
-                if (fm - f_lin).abs() <= rel_tol * fm.abs().max(f_lin.abs()) {
-                    emit(b, fb, &mut out_x, &mut out_y);
-                    continue;
-                }
-                stack.push((m, fm, b, fb, depth + 1));
-                stack.push((a, fa, m, fm, depth + 1));
-            }
-        }
-        emit(t.x[i_end], t.y[i_end], &mut out_x, &mut out_y);
-    }
-    (out_x, out_y)
-}
-
 /// Left and right limits of a stored curve at `u`, under the conventions a
 /// consumer applies: zero below the first point, lin-lin between points, flat
 /// above the last, and a duplicated breakpoint carrying a step jump.
@@ -512,20 +408,23 @@ pub fn merge_duplicates(rows: Vec<BranchingRow>) -> (Vec<BranchingRow>, usize) {
     (merged_rows, merged)
 }
 
-/// MT number to transmutation reaction name.
+/// MT number to transmutation reaction name, for one projectile.
 ///
 /// Built from the chain's own reaction set so the names match the reactions
-/// subsection exactly, plus MT 4 for inelastic isomeric transitions, which the
-/// chain's set omits because it produces no new nuclide.
-pub(crate) fn mt_to_type() -> BTreeMap<i64, String> {
+/// subsection exactly, plus the projectile's inelastic scattering (MT 4 as
+/// `(n,n')` for a neutron, MT 103 as `(p,p')` for a proton) for inelastic
+/// isomeric transitions, which the chain's set omits because it produces no
+/// new nuclide.
+pub(crate) fn mt_to_type(projectile: endf::Projectile) -> BTreeMap<i64, String> {
     let mut map: BTreeMap<i64, String> = BTreeMap::new();
-    for info in endf::chain::transmutation_reactions() {
+    for info in endf::chain::transmutation_reactions(projectile) {
         for &mt in info.mts.iter() {
             map.entry(mt as i64)
                 .or_insert_with(|| info.name.to_string());
         }
     }
-    map.entry(4).or_insert_with(|| "(n,n')".to_string());
+    map.entry(projectile.inelastic_mt() as i64)
+        .or_insert_with(|| projectile.inelastic.to_string());
     map
 }
 
@@ -787,7 +686,8 @@ fn partial_sum(
 /// than anything this enforces, so an unscoped call is the 39 GB that used to
 /// be fatal. [`extract_branching`] is this driven over a slice.
 pub struct BranchingExtractor {
-    mt2type: BTreeMap<i64, String>,
+    /// The MT names of each projectile, by its symbol.
+    mt2type: BTreeMap<&'static str, BTreeMap<i64, String>>,
     isomers: endf::radionuclide_production::IsomerTable,
     tol_ev: f64,
     linearize_tol: f64,
@@ -839,7 +739,10 @@ impl BranchingExtractor {
     /// suffice.
     pub fn new(decay: &[Material], tol_ev: f64, linearize_tol: f64) -> BranchingExtractor {
         BranchingExtractor {
-            mt2type: mt_to_type(),
+            mt2type: endf::PROJECTILES
+                .into_iter()
+                .map(|p| (p.symbol, mt_to_type(p)))
+                .collect(),
             isomers: endf::radionuclide_production::isomer_table_from_materials(decay),
             tol_ev,
             linearize_tol,
@@ -860,8 +763,9 @@ impl BranchingExtractor {
     /// accumulator, so callers can do this for many evaluations at once and
     /// [`Self::absorb`] the results in file order afterwards.
     pub fn extract_one(&self, material: &Material) -> BranchingPartial {
+        // An MT names a reaction of the evaluation's own projectile.
         let (mt2type, isomers, tol_ev, linearize_tol) = (
-            &self.mt2type,
+            &self.mt2type[endf::Projectile::of(material).symbol],
             &self.isomers,
             self.tol_ev,
             self.linearize_tol,
@@ -1036,10 +940,10 @@ impl BranchingExtractor {
                         .enumerate()
                 {
                     let Some(tab) = tab else { continue };
-                    if !is_linear(tab) {
+                    if !tab.is_linear() {
                         stats.linearized_curves += 1;
                     }
-                    let (energy, values) = linearize(tab, linearize_tol);
+                    let (energy, values) = tab.linearized(linearize_tol);
                     let list_complete = states.iter().any(|g| {
                         g.zap == s.zap
                             && g.lfs == 0
@@ -1862,7 +1766,7 @@ mod tests {
     #[test]
     fn linear_regions_pass_through_untouched() {
         let t = tab(vec![1.0, 2.0, 4.0], vec![10.0, 20.0, 5.0], 2);
-        let (x, y) = linearize(&t, DEFAULT_LINEARIZE_TOL);
+        let (x, y) = t.linearized(DEFAULT_LINEARIZE_TOL);
         assert_eq!(x, t.x);
         assert_eq!(y, t.y);
     }
@@ -1886,7 +1790,7 @@ mod tests {
     #[test]
     fn histogram_becomes_a_duplicated_breakpoint() {
         let t = tab(vec![1.0, 2.0, 3.0], vec![7.0, 9.0, 0.0], 1);
-        let (x, y) = linearize(&t, DEFAULT_LINEARIZE_TOL);
+        let (x, y) = t.linearized(DEFAULT_LINEARIZE_TOL);
         // Held flat to the end of each bin, then jumping.
         assert_eq!(x, vec![1.0, 2.0, 2.0, 3.0, 3.0]);
         assert_eq!(y, vec![7.0, 7.0, 9.0, 9.0, 0.0]);
@@ -1899,7 +1803,7 @@ mod tests {
         // y = x^2 is exactly linear in log-log, and badly wrong read as lin-lin.
         let t = tab(vec![1.0, 100.0], vec![1.0, 10000.0], 5);
         let rel_tol = 1e-3;
-        let (x, y) = linearize(&t, rel_tol);
+        let (x, y) = t.linearized(rel_tol);
         assert!(x.len() > 2, "nothing was resampled");
         assert!(
             x.windows(2).all(|w| w[1] >= w[0]),
@@ -1924,7 +1828,7 @@ mod tests {
     fn an_undefined_law_falls_back_to_the_stored_pair() {
         // Log-log with a zero ordinate: ln(0) is not a number to resample with.
         let t = tab(vec![1.0, 10.0], vec![0.0, 5.0], 5);
-        let (x, y) = linearize(&t, DEFAULT_LINEARIZE_TOL);
+        let (x, y) = t.linearized(DEFAULT_LINEARIZE_TOL);
         assert_eq!(x, vec![1.0, 10.0]);
         assert_eq!(y, vec![0.0, 5.0]);
         assert!(y.iter().all(|v| v.is_finite()));

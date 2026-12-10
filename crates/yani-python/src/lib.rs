@@ -106,6 +106,9 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     m.add_class::<processing::PyProcessing>()?;
 
     m.add_class::<distribution::PyNeutronSource>()?;
+    // A proton beam is what a flux-given irradiation reads, and both wheels
+    // run those.
+    m.add_class::<distribution::PyProtonSource>()?;
     // PhotonSource takes the (x, p) pair `decay_photon_spectrum()` returns, but
     // the round-trip it exists for is a transport run, which this wheel cannot
     // do. Exposing it here would only advertise a dead end.
@@ -141,6 +144,7 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     m.add_function(wrap_pyfunction!(convert::convert_neutron_transport, m)?)?;
     m.add_function(wrap_pyfunction!(convert::convert_photon, m)?)?;
     m.add_function(wrap_pyfunction!(convert::convert_photonuclear, m)?)?;
+    m.add_function(wrap_pyfunction!(convert::convert_proton_xs, m)?)?;
     // Outside the `transport` gate with the converters: reading a written
     // directory back through the real loader is the gate on a conversion, and
     // both wheels convert.
@@ -181,6 +185,24 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     )?)?;
     m.add_function(wrap_pyfunction!(config::get_verbose, m)?)?;
     m.add_function(wrap_pyfunction!(config::set_verbose, m)?)?;
+    m.add_function(wrap_pyfunction!(config::get_proton_cross_section_data, m)?)?;
+    m.add_function(wrap_pyfunction!(config::set_proton_cross_section_data, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        config::get_transmutation_proton_reactions,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        config::set_transmutation_proton_reactions,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        config::get_transmutation_proton_branch_ratios,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        config::set_transmutation_proton_branch_ratios,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::set_transmutation_decay_data, m)?)?;
     m.add_function(wrap_pyfunction!(config::get_transmutation_reactions, m)?)?;

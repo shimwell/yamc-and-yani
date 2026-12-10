@@ -499,7 +499,9 @@ pub(crate) fn walk_list_group(
             let point = bound.point(e, t, cur);
             let phi = phi_at(e);
             let de = e - prev_e;
-            let held = prev_point.extrapolated || point.extrapolated;
+            // What of the segment rests on a held value: the larger share of
+            // its two ends.
+            let held = prev_point.held_share.max(point.held_share);
             let lethargic = de > 0.0 && prev_e > 0.0 && e > 0.0;
             let (w_prev, w) = if lethargic {
                 (1.0 / prev_e, 1.0 / e)
@@ -539,7 +541,7 @@ pub(crate) fn walk_list_group(
             }
             let t_seg = 0.5 * (prev_t + t) * de;
             let c_seg = 0.5 * (prev_point.clipped + point.clipped) * de;
-            let x_seg = if held { seg_sum } else { 0.0 };
+            let x_seg = held * seg_sum;
             t_flat += t_seg;
             c_flat += c_seg;
             x_flat += x_seg;
@@ -547,7 +549,7 @@ pub(crate) fn walk_list_group(
                 if lethargic {
                     t_leth += 0.5 * (prev_t * w_prev + t * w) * de;
                     c_leth += 0.5 * (prev_point.clipped * w_prev + point.clipped * w) * de;
-                    if held && seg_sum > 0.0 {
+                    if held > 0.0 && seg_sum > 0.0 {
                         let leth_sum: f64 = (0..n)
                             .map(|k| {
                                 if absolute {
@@ -557,7 +559,7 @@ pub(crate) fn walk_list_group(
                                 }
                             })
                             .sum();
-                        x_leth += leth_sum;
+                        x_leth += held * leth_sum;
                     }
                     leth_den += 0.5 * (w_prev + w) * de;
                 }
@@ -2092,7 +2094,7 @@ pub(crate) fn per_group_list_rates(
             None => rules
                 .iter()
                 .map(|rule| {
-                    (rule.kind == crate::branching_rule::INELASTIC).then(|| {
+                    crate::branching_rule::is_inelastic(&rule.kind).then(|| {
                         let bound = Bound {
                             rule,
                             total: None,

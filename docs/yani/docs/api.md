@@ -27,6 +27,7 @@ listed below under the names used in examples, such as
 ::: yani.pulse_train
 ::: yani.PulseSchedule
 ::: yani.NeutronSource
+::: yani.ProtonSource
 
 ## Continuous processing
 
@@ -78,6 +79,7 @@ covers, and what a sigma of zero does and does not mean, is in
 
 ::: yani.generate_library
 ::: yani.convert_neutron_xs
+::: yani.convert_proton_xs
 ::: yani.convert_transmutation
 ::: yani.convert_branching
 ::: yani.radionuclide_production

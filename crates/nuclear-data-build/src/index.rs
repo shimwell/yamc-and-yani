@@ -31,6 +31,16 @@
 //! {"format":1,"library":"tendl-2025","nuclides":{"Fe56":{"energy_points":{"5":120},
 //!  "mts":[5]}},"particle":"photonuclear","scope":"evaluated"}
 //! ```
+//!
+//! proton, in the neutron's shape and from the same range indexes. The cross
+//! sections are the evaluation's own, under the one label `"0K"`, so every
+//! MT has the full mask:
+//!
+//! ```text
+//! {"data_version":"2026-12-06","format":1,"full_mask":1,"library":"tendl-2025",
+//!  "nuclides":{"Mo100":{"mts":[4,5,16,102]}},"particle":"proton",
+//!  "temperatures":["0K"]}
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -57,9 +67,10 @@ pub fn write(root: &Path, particle: Particle, library: &str) -> Result<usize, St
         return Ok(0);
     }
     let (body, count) = match particle {
-        Particle::Neutron => neutron(&dir, &folders, library)?,
+        Particle::Neutron => ranged(&dir, &folders, library, "neutron")?,
         Particle::Photon => photon(&dir, &folders, library)?,
         Particle::Photonuclear => photonuclear(&dir, &folders, library)?,
+        Particle::Proton => ranged(&dir, &folders, library, "proton")?,
         Particle::Thermal => thermal(&dir, &folders, library)?,
     };
     let path = dir.join("index.json");
@@ -134,7 +145,14 @@ fn kelvin(label: &str) -> Option<f64> {
 /// An MT and the temperature labels it has a table at.
 type MtTemperatures = (i64, BTreeSet<String>);
 
-fn neutron(dir: &Path, folders: &[String], library: &str) -> Result<(Value, usize), String> {
+/// The index of a particle whose folders carry byte-range indexes in their
+/// `version.json`: a neutron's, and a proton's, which is laid out the same.
+fn ranged(
+    dir: &Path,
+    folders: &[String],
+    library: &str,
+    particle: &str,
+) -> Result<(Value, usize), String> {
     // name -> mt -> temperature labels, in the order the markers give them.
     let mut per_nuclide: Vec<(String, Vec<MtTemperatures>)> = Vec::new();
     let mut labels: BTreeSet<String> = BTreeSet::new();
@@ -226,7 +244,7 @@ fn neutron(dir: &Path, folders: &[String], library: &str) -> Result<(Value, usiz
     let body = json!({
         "format": FORMAT,
         "library": library,
-        "particle": "neutron",
+        "particle": particle,
         "data_version": most_common(&data_versions).unwrap_or_default(),
         "temperatures": temperatures,
         "full_mask": full_mask,

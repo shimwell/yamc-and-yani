@@ -132,7 +132,7 @@ use yamc_nuclide::covariance::expand::{expand_ni, ExpandedBlock, Scale, Unsuppor
 use yamc_nuclide::covariance::{BranchingCovarianceBlock, CovarianceData};
 use yani::BranchQuantity;
 
-use crate::branching_rule::{curve_interp, ListRates, ListRule, Lists, ANYTHING};
+use crate::branching_rule::{curve_interp, ListRates, ListRule, Lists};
 use crate::covariance_sample::{FieldRepair, LognormalLimit, RelativeLognormal};
 
 /// Keeps a parent's MF=40 stream clear of its MF=33 one, which draws on the
@@ -910,7 +910,7 @@ impl IsomerRun {
                 };
                 for (rule, folded) in rules.iter().zip(per) {
                     let Some(folded) = folded else { continue };
-                    if rule.emits || rule.kind == ANYTHING {
+                    if rule.emits || crate::branching_rule::is_anything(&rule.kind) {
                         continue;
                     }
                     let made: f64 = folded

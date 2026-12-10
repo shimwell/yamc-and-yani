@@ -10,6 +10,7 @@
 //! <origin>/<keyword>/<release>/neutron/<Name>.arrow/...
 //! <origin>/<keyword>/<release>/photon/<Name>.arrow/...
 //! <origin>/<keyword>/<release>/photonuclear/<Name>.arrow/...
+//! <origin>/<keyword>/<release>/proton/<Name>.arrow/...
 //! <origin>/<keyword>/<release>/<particle>/index.json
 //! <origin>/<keyword>/<release>/transmutation/<subsection>.arrow/...
 //! ```
@@ -77,7 +78,7 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 
 /// The particle folders a release can carry, in the order a manifest lists
 /// them under `particles`.
-pub const PARTICLES: [&str; 4] = ["neutron", "photon", "photonuclear", "thermal"];
+pub const PARTICLES: [&str; 5] = ["neutron", "photon", "photonuclear", "proton", "thermal"];
 
 /// `<origin>/<keyword>/<release>/NOTICE.md`: who made the library, what to
 /// cite, the terms it is redistributed under, and what the conversion changed,
@@ -92,15 +93,18 @@ const TRANSMUTATION: &str = "transmutation";
 /// makes them under and a library download selects them by: the particle
 /// folders ([`PARTICLES`]), then the transmutation subsections, each published
 /// as `transmutation/<part>.arrow/`.
-pub const PARTS: [&str; 8] = [
+pub const PARTS: [&str; 11] = [
     "neutron",
     "photon",
     "photonuclear",
+    "proton",
     "thermal",
     "decay",
     "reactions",
     "fission_yields",
     "branching",
+    "proton_reactions",
+    "proton_branching",
 ];
 
 /// The part of [`PARTS`] the release path `path` belongs to, or `None` for a

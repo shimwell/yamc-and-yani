@@ -2002,7 +2002,7 @@ fn a_library_download_refuses_what_it_cannot_fetch_before_fetching_anything() {
         .unwrap_err();
     assert!(
         err.contains("\"gamma\" is not a part of a library")
-            && err.contains("neutron, photon, photonuclear, thermal, decay"),
+            && err.contains("neutron, photon, photonuclear, proton, thermal, decay"),
         "{err}"
     );
     let err = reg

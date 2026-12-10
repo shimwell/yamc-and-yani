@@ -453,6 +453,26 @@ impl TransmutationResults {
         self.decay_library = decay_library;
     }
 
+    /// Record a product of `material_id` whose evaluation ends at `top` eV,
+    /// with `share` of a spectrum's flux above it (see
+    /// [`crate::data_gaps::AboveEvaluation`]).
+    pub(crate) fn record_above_evaluation(
+        &mut self,
+        material_id: u32,
+        name: &str,
+        top: f64,
+        share: f64,
+    ) {
+        let decay_library = self.decay_library.clone();
+        self.data_gaps
+            .entry(material_id)
+            .or_insert_with(|| crate::data_gaps::DataGaps {
+                decay_library,
+                ..Default::default()
+            })
+            .record_above_evaluation(name, top, share);
+    }
+
     /// Take the products of unknown fate out of a state and record them, after
     /// a step of length `dt` (0.0 for the initial composition).
     fn record_gaps(&mut self, material_id: u32, material: Material, dt: f64) -> Material {

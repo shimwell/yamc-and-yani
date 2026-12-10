@@ -7,7 +7,6 @@ use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use crate::distribution::PyPulseSchedule;
 use crate::material::PyMaterial;
 use crate::transmutation_results::PyTransmutationResults;
-use yamc_nuclide::config::ChainUse;
 
 /// Transmute several materials over one timeline in one call.
 ///
@@ -157,15 +156,33 @@ pub fn transmute(
         .transpose()?;
     let mut plans = Vec::with_capacity(materials.len());
     let mut guards = Vec::with_capacity(materials.len());
+    let mut projectile: Option<endf::Projectile> = None;
     for (i, (material, schedule)) in materials.iter().zip(&schedules).enumerate() {
         // Each irradiation pulse carries its spectrum (a Histogram-energy
-        // NeutronSource) and a magnitude (rate); cooldowns are decay-only.
-        let (spectra, steps) = schedule.borrow().transmute_plan(py)?;
+        // NeutronSource, or a ProtonSource) and a magnitude (rate); cooldowns
+        // are decay-only.
+        let plan = schedule.borrow().transmute_plan(py)?;
+        // One solve reads one particle's reactions. A schedule that only
+        // cools reads none, and goes with either.
+        if plan.irradiates() {
+            match projectile {
+                None => projectile = Some(plan.projectile),
+                Some(first) if first != plan.projectile => {
+                    return Err(PyValueError::new_err(format!(
+                        "schedules[{i}] irradiates with a different particle from the ones \
+                         before it: one call irradiates with neutrons or with protons. Run \
+                         the two as separate calls"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
         let guard = material.try_borrow_mut().map_err(|_| {
             PyTypeError::new_err(format!(
                 "materials[{i}] appears more than once; give each material once"
             ))
         })?;
+        let (spectra, steps) = plan.case(&guard.internal)?;
         let shielding = crate::material::shielding_request(
             &guard.internal,
             self_shielding_chord,
@@ -176,14 +193,16 @@ pub fn transmute(
     }
     // After the plans, which say whether anything irradiates, and before any
     // data is read: an unset source the schedules read is refused here.
-    let loaded = crate::distribution::resolve_chain(ChainUse::transmutation(
+    let projectile = projectile.unwrap_or(endf::NEUTRON);
+    let loaded = crate::distribution::resolve_chain_by(
+        projectile,
         plans
             .iter()
             .any(|(_, steps, _)| steps.iter().any(|step| step.irradiation.is_some())),
         guards
             .iter()
             .flat_map(|g| g.internal.nuclides.keys().map(String::as_str)),
-    ))?;
+    )?;
 
     // Everything the solve needs is owned or borrowed from the guards, which
     // outlive it, so the GIL can be released for the length of the solve as
@@ -205,7 +224,8 @@ pub fn transmute(
                 },
             )
             .collect();
-        yani_transmute::transmute_materials(
+        yani_transmute::transmute_materials_by(
+            projectile,
             cases,
             loaded.chain,
             &loaded.branch,

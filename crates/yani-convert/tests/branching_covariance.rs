@@ -493,10 +493,11 @@ fn merged_targets_carry_their_own_curve() {
             .iter()
             .find(|s| s.lfs == row.lfs)
             .expect("the MF=10 state");
-        let (energy, values) = yani_convert::branching::linearize(
-            state.cross_section.as_ref().expect("an MF=10 partial"),
-            DEFAULT_LINEARIZE_TOL,
-        );
+        let (energy, values) = state
+            .cross_section
+            .as_ref()
+            .expect("an MF=10 partial")
+            .linearized(DEFAULT_LINEARIZE_TOL);
         assert_eq!(row.energy.as_ref(), Some(&energy), "LFS {}", row.lfs);
         assert_eq!(row.values.as_ref(), Some(&values), "LFS {}", row.lfs);
         assert_eq!(row.quantity.as_deref(), Some("cross_section"));
@@ -1176,10 +1177,11 @@ fn a_state_on_a_merged_mf9_yield_carries_its_own_yield() {
         .iter()
         .find(|s| s.lfs == 0)
         .expect("the MF=9 ground state");
-    let (energy, values) = yani_convert::branching::linearize(
-        state.yields.as_ref().expect("an MF=9 yield"),
-        DEFAULT_LINEARIZE_TOL,
-    );
+    let (energy, values) = state
+        .yields
+        .as_ref()
+        .expect("an MF=9 yield")
+        .linearized(DEFAULT_LINEARIZE_TOL);
     assert_eq!(row.energy.as_ref(), Some(&energy));
     assert_eq!(row.values.as_ref(), Some(&values));
     assert_eq!(row.quantity.as_deref(), Some("yield"));
