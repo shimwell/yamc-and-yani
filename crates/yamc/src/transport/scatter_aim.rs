@@ -645,6 +645,19 @@ pub(crate) fn research_env(name: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// RESEARCH: time (ns) and counts: sight tests, aimed resamples.
+pub(crate) static STATS: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+fn stat(i: usize, since: std::time::Instant) {
+    STATS[i].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    STATS[i + 1].fetch_add(1, Ordering::Relaxed);
+}
+
 /// RESEARCH: YAMC_AIM_SIGHT_GAIN, read once (0 when unset).
 fn sight_gain() -> f64 {
     static GAIN: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
@@ -1057,11 +1070,19 @@ impl ScatterAimSetup {
             return None;
         }
         let gain = sight_gain();
+        let known = wa
+            .sight
+            .get(if gain > 0.0 { bin } else { bin % nv })
+            .is_some_and(|s| s.load(Ordering::Relaxed) != 0);
+        let t0 = std::time::Instant::now();
         let seen = if gain > 0.0 {
             self.in_sight_gain(wa, ww, geometry, bin, lower, gain)
         } else {
             self.in_sight(wa, ww, geometry, bin % nv)
         };
+        if !known {
+            stat(0, t0);
+        }
         if !seen {
             return None;
         }
@@ -1178,9 +1199,10 @@ impl ScatterAim<'_> {
         draw: impl FnMut(&mut R) -> (f64, f64, u32),
         toward: Option<&Toward>,
     ) -> Aimed {
+        let t0 = std::time::Instant::now();
         let pos = particle.position;
         let mut fallback = None;
-        choose(
+        let aimed = choose(
             &self.setup.targets,
             pos,
             particle.direction,
@@ -1202,7 +1224,9 @@ impl ScatterAim<'_> {
                 });
                 (i, u8::from(streams))
             },
-        )
+        );
+        stat(2, t0);
+        aimed
     }
 
     /// Aims the two photons of a positron's annihilation, `particle` and

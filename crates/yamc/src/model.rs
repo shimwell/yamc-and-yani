@@ -5293,6 +5293,16 @@ impl Model {
             } else {
                 None
             };
+            if std::env::var("YAMC_NAIM_STATS").is_ok() {
+                let st: Vec<u64> = crate::transport::scatter_aim::STATS
+                    .iter()
+                    .map(|x| x.swap(0, std::sync::atomic::Ordering::Relaxed))
+                    .collect();
+                eprintln!(
+                    "naim stats (previous run): sight {:.3} s over {} bins, resample {:.3} s over {}",
+                    st[0] as f64 * 1e-9, st[1], st[2] as f64 * 1e-9, st[3]
+                );
+            }
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
