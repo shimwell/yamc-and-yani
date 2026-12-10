@@ -1061,9 +1061,17 @@ grows with its importance, and corrects the weight so every result's
 expectation is unchanged (see [the method](method.md#aimed-photon-scatters)).
 An outcome's importance is the larger of what its window toward its direction
 says and how much uncollided track its ray makes in a tally region, on the
-windows' scale. The rare scatter into the streaming cone is kept about six
-times as often at about a sixth of the weight, and the photons it sends up
-the duct arrive nearer the weight the windows expect there.
+windows' scale.
+
+Eight physical draws find the narrow cone that streams up a duct only as
+often as the physics sends a photon there, so the scatter also draws one
+outcome heading straight at a tally region. That outcome counts for
+the physics' chance of the direction over its own; the physical draws heading
+into a region count for nothing, so each direction is still covered exactly
+once. The streaming direction is then found at every scatter, with the small
+weight the physics gives it, and the photons it sends up the duct arrive near
+the weight the windows expect there. Prompt photons emitted evenly by neutron
+collisions in such a bin are aimed the same way when they are born.
 
 The regions aimed at are the cells of photon tallies binned by cell and the
 boxes of photon tallies binned by a mesh. A tally binned by material or

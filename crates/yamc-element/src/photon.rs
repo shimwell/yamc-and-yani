@@ -606,6 +606,61 @@ pub fn isotropic_direction<R: rand::Rng + ?Sized>(rng: &mut R) -> [f64; 3] {
 // PHYSICS: Klein-Nishina sampling (free function)
 // ============================================================================
 
+/// The Klein-Nishina density of the scattering cosine `mu` of a photon
+/// with `alpha` = E / m_e c^2: what [`klein_nishina`] samples.
+pub fn klein_nishina_density(alpha: f64, mu: f64) -> f64 {
+    let shape = |mu: f64| {
+        let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+        r * r * (r + 1.0 / r - 1.0 + mu * mu)
+    };
+    shape(mu) / klein_nishina_norm(alpha)
+}
+
+/// The integral of the Klein-Nishina shape `r^2 (r + 1/r - sin^2)` over
+/// the cosine, `r` the outgoing over incoming energy: the cross section
+/// over pi r_e^2. Closed form from alpha = 0.1, where its cancellation
+/// costs a few units in the fourteenth digit; below, 16-point
+/// Gauss-Legendre, exact to rounding there (the shape's poles sit at
+/// cosines of 11 and beyond).
+pub fn klein_nishina_norm(alpha: f64) -> f64 {
+    if alpha >= 0.1 {
+        let b = 1.0 + 2.0 * alpha;
+        let l = b.ln();
+        2.0 * ((1.0 + alpha) / (alpha * alpha) * (2.0 * (1.0 + alpha) / b - l / alpha)
+            + l / (2.0 * alpha)
+            - (1.0 + 3.0 * alpha) / (b * b))
+    } else {
+        const X: [f64; 8] = [
+            0.095_012_509_837_637_44,
+            0.281_603_550_779_258_9,
+            0.458_016_777_657_227_4,
+            0.617_876_244_402_643_7,
+            0.755_404_408_355_003,
+            0.865_631_202_387_831_7,
+            0.944_575_023_073_232_6,
+            0.989_400_934_991_649_9,
+        ];
+        const W: [f64; 8] = [
+            0.189_450_610_455_068_5,
+            0.182_603_415_044_923_6,
+            0.169_156_519_395_002_5,
+            0.149_595_988_816_576_7,
+            0.124_628_971_255_533_9,
+            0.095_158_511_682_492_78,
+            0.062_253_523_938_647_89,
+            0.027_152_459_411_754_09,
+        ];
+        let shape = |mu: f64| {
+            let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+            r * r * (r + 1.0 / r - 1.0 + mu * mu)
+        };
+        X.iter()
+            .zip(W)
+            .map(|(&x, w)| w * (shape(x) + shape(-x)))
+            .sum()
+    }
+}
+
 /// Sample outgoing photon energy and scattering cosine from Klein-Nishina.
 ///
 /// Uses Kahn's rejection method when `alpha < 3` and Koblinger's direct method
@@ -846,9 +901,23 @@ impl PhotonInteraction {
     /// # Returns
     /// Cosine of the scattering angle, mu in [-1, 1].
     pub fn rayleigh_scatter<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> f64 {
+        self.rayleigh_scatter_counted(alpha, rng).0
+    }
+
+    /// [`Self::rayleigh_scatter`], with the number of trials its rejection
+    /// loop drew. The count is independent of the cosine kept and averages
+    /// to the inverse of the acceptance probability, so it turns
+    /// [`Self::rayleigh_trial_density`] into the density of the cosine.
+    pub fn rayleigh_scatter_counted<R: rand::Rng + ?Sized>(
+        &self,
+        alpha: f64,
+        rng: &mut R,
+    ) -> (f64, u32) {
         let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
+        let mut trials = 0u32;
 
         loop {
+            trials = trials.saturating_add(1);
             // Maximum value of x^2
             let x2_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
 
@@ -878,9 +947,45 @@ impl PhotonInteraction {
 
             // Rejection: accept with probability 0.5 * (1 + mu^2)
             if rng.random::<f64>() < 0.5 * (1.0 + mu * mu) {
-                return mu;
+                return (mu, trials);
             }
         }
+    }
+
+    /// The density in the cosine `mu` of a trial of
+    /// [`Self::rayleigh_scatter`]'s loop times the probability the trial is
+    /// kept: the cosine's density times the loop's acceptance probability.
+    /// A trial draws x^2 by inverting the integrated form factor linearly
+    /// between its table points, so x^2 has the table's slope over the
+    /// form factor at x^2_max as its density, out to where the inverse
+    /// reaches that value.
+    pub fn rayleigh_trial_density(&self, alpha: f64, mu: f64) -> f64 {
+        let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
+        let n = x.len().min(y.len());
+        let x2_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
+        let f_max = self.coherent_int_form_factor.evaluate(x2_max);
+        if n < 2 || x2_max.is_nan() || x2_max <= 0.0 || f_max.is_nan() || f_max <= 0.0 {
+            return 0.0;
+        }
+        let x2 = 0.5 * (1.0 - mu) * x2_max;
+        // The interval whose share of the integrated form factor maps onto
+        // x2, as the sampler's inverse picks it (the first and last
+        // extended).
+        let i = x[..n]
+            .partition_point(|&v| v < x2)
+            .saturating_sub(1)
+            .min(n - 2);
+        let dx = x[i + 1] - x[i];
+        let dy = y[i + 1] - y[i];
+        if dx.abs() <= 0.0 || dy.abs() <= 1e-30 {
+            return 0.0;
+        }
+        let slope = dy / dx;
+        let f = y[i] + (x2 - x[i]) * slope;
+        if f < 0.0 || f > f_max {
+            return 0.0;
+        }
+        slope / f_max * 0.5 * x2_max * 0.5 * (1.0 + mu * mu)
     }
 
     /// Compton (incoherent) scattering -- sample outgoing energy and angle.
@@ -921,9 +1026,25 @@ impl PhotonInteraction {
     /// first step of [`Self::compton_scatter`] (which then draws the
     /// Doppler shift for the cosine).
     pub fn compton_angle<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> (f64, f64) {
+        let (alpha_out, mu, _) = self.compton_angle_counted(alpha, rng);
+        (alpha_out, mu)
+    }
+
+    /// [`Self::compton_angle`], with the number of Klein-Nishina trials its
+    /// rejection loop drew. The count is independent of the cosine kept and
+    /// averages to the inverse of the acceptance probability, so it turns
+    /// [`Self::compton_trial_density`] into the density of the cosine
+    /// without the acceptance probability being known.
+    pub fn compton_angle_counted<R: rand::Rng + ?Sized>(
+        &self,
+        alpha: f64,
+        rng: &mut R,
+    ) -> (f64, f64, u32) {
         let mut form_factor_xmax = 0.0_f64;
+        let mut trials = 0u32;
 
         loop {
+            trials = trials.saturating_add(1);
             // Sample Klein-Nishina for trial energy and angle
             let (alpha_out, mu) = klein_nishina(alpha, rng);
 
@@ -940,9 +1061,23 @@ impl PhotonInteraction {
 
             // Rejection on form factor
             if form_factor_xmax > 0.0 && rng.random::<f64>() < form_factor_x / form_factor_xmax {
-                return (alpha_out, mu);
+                return (alpha_out, mu, trials);
             }
         }
+    }
+
+    /// The density in the cosine `mu` of a Klein-Nishina trial of
+    /// [`Self::compton_angle`]'s loop times the probability the trial is
+    /// kept: the cosine's density times the loop's acceptance probability.
+    pub fn compton_trial_density(&self, alpha: f64, mu: f64) -> f64 {
+        let x_max = MASS_ELECTRON_EV / PLANCK_C * alpha;
+        let form_factor_xmax = self.incoherent_form_factor.evaluate(x_max);
+        if form_factor_xmax <= 0.0 {
+            return 0.0;
+        }
+        let x = x_max * (0.5 * (1.0 - mu)).sqrt();
+        klein_nishina_density(alpha, mu) * self.incoherent_form_factor.evaluate(x)
+            / form_factor_xmax
     }
 
     /// Compton Doppler broadening: sample the outgoing photon energy from the
@@ -2105,6 +2240,44 @@ pub fn subshell_index(designator: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// The Klein-Nishina density integrates to one over the cosine, on
+    /// either branch of its normalisation.
+    #[test]
+    fn klein_nishina_density_is_normalised() {
+        let shape = |alpha: f64, mu: f64| {
+            let r = 1.0 / (1.0 + alpha * (1.0 - mu));
+            r * r * (r + 1.0 / r - 1.0 + mu * mu)
+        };
+        for alpha in [1e-4_f64, 0.002, 0.03, 0.0999, 0.1, 0.17, 1.0, 5.0, 40.0] {
+            // Composite Simpson in u = ln(1 + alpha (1 - mu)), which spreads
+            // the forward peak.
+            let n = 200_000;
+            let top = (2.0 * alpha).ln_1p();
+            let mut sum = 0.0;
+            for k in 0..=n {
+                let u = top * k as f64 / n as f64;
+                let xm1 = u.exp_m1();
+                let mu = 1.0 - xm1 / alpha;
+                let w = if k == 0 || k == n {
+                    1.0
+                } else if k % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                sum += w * shape(alpha, mu) * (1.0 + xm1) / alpha;
+            }
+            let integral = sum * top / n as f64 / 3.0;
+            let norm = klein_nishina_norm(alpha);
+            assert!(
+                (norm / integral - 1.0).abs() < 1e-12,
+                "alpha {alpha}: {norm} vs {integral}"
+            );
+            let d = klein_nishina_density(alpha, 0.3) * norm / shape(alpha, 0.3);
+            assert!((d - 1.0).abs() < 1e-14);
+        }
+    }
+
     /// Resolve a path under `crates/yamc/tests/` from this crate.
     /// The Fe.arrow / similar photon test fixtures live there
     /// (shared with the yamc transport tests). `CARGO_MANIFEST_DIR`
@@ -2442,6 +2615,71 @@ mod tests {
             forward_frac > 0.6,
             "Klein-Nishina at high energy should be forward-peaked, got {forward_frac}"
         );
+    }
+
+    /// The trial densities of the Compton and Rayleigh samplers integrate
+    /// to the inverse of their mean trial counts, and their running
+    /// integrals over that match the cosines drawn.
+    #[test]
+    fn trial_densities_match_the_samplers() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        type Draw<'a> = dyn Fn(&mut StdRng) -> (f64, u32) + 'a;
+        type Density<'a> = dyn Fn(f64) -> f64 + 'a;
+        let mut rng = StdRng::seed_from_u64(9);
+        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
+        let cuts = [-0.9, -0.5, 0.0, 0.5, 0.9, 0.99];
+        for energy in [5.0e3, 3.0e4, 1.0e5, 1.0e6] {
+            let alpha = energy / MASS_ELECTRON_EV;
+            let samplers: [(&str, &Draw, &Density); 2] = [
+                (
+                    "compton",
+                    &|rng| {
+                        let (_, mu, t) = fe.compton_angle_counted(alpha, rng);
+                        (mu, t)
+                    },
+                    &|mu| fe.compton_trial_density(alpha, mu),
+                ),
+                (
+                    "rayleigh",
+                    &|rng| fe.rayleigh_scatter_counted(alpha, rng),
+                    &|mu| fe.rayleigh_trial_density(alpha, mu),
+                ),
+            ];
+            for (name, draw, density) in samplers {
+                // The density's running integral, midpoint rule on a fine grid.
+                let m = 400_000;
+                let h = 2.0 / m as f64;
+                let mut running = vec![0.0; m + 1];
+                for k in 0..m {
+                    running[k + 1] = running[k] + density(-1.0 + (k as f64 + 0.5) * h) * h;
+                }
+                let accept = running[m];
+                let samples = 400_000;
+                let mut trials = 0u64;
+                let mut below = [0usize; 6];
+                for _ in 0..samples {
+                    let (mu, t) = draw(&mut rng);
+                    trials += u64::from(t);
+                    for (b, &c) in below.iter_mut().zip(&cuts) {
+                        *b += usize::from(mu < c);
+                    }
+                }
+                let mean_trials = trials as f64 / samples as f64;
+                assert!(
+                    (accept * mean_trials - 1.0).abs() < 6e-3,
+                    "{name} at {energy} eV: integral {accept}, mean trials {mean_trials}"
+                );
+                for (&b, &c) in below.iter().zip(&cuts) {
+                    let want = running[((c + 1.0) / h).round() as usize] / accept;
+                    let got = b as f64 / samples as f64;
+                    assert!(
+                        (got - want).abs() < 4e-3,
+                        "{name} at {energy} eV: P(mu < {c}) {got} vs {want}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
