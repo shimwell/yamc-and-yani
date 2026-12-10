@@ -582,9 +582,12 @@ fn photon_photoelectric<R: rand::Rng + ?Sized>(
     )
 }
 
+/// The MT a pair production returns.
+pub(crate) const PAIR_PRODUCTION_MT: i32 = 515;
+
 /// Pair production: sample the e-/e+ pair, convert their kinetic energy to
-/// TTB photons, bank the two 511 keV annihilation photons, then kill the
-/// photon. Returns `(515, banked_photon_energy)`.
+/// TTB photons, bank the two 511 keV annihilation photons last, then kill
+/// the photon. Returns `(515, banked_photon_energy)`.
 fn photon_pair_production<R: rand::Rng + ?Sized>(
     particle: &mut yamc_particle::particle::Particle,
     material: &Material,
@@ -667,5 +670,9 @@ fn photon_pair_production<R: rand::Rng + ?Sized>(
     particle.energy = 0.0;
     particle.weight = 0.0;
 
-    PhotonCollision::new(515, bank_second_photon_energy, bremsstrahlung) // PAIR_PROD
+    PhotonCollision::new(
+        PAIR_PRODUCTION_MT,
+        bank_second_photon_energy,
+        bremsstrahlung,
+    )
 }

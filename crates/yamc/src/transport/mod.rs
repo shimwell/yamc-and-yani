@@ -1079,6 +1079,9 @@ pub(crate) fn transport_particle<T: Tracker>(
                         // Set after the collision's secondaries are banked,
                         // so they do not inherit it.
                         particle.streaming = streams;
+                        if tally_mt == photon::PAIR_PRODUCTION_MT {
+                            aim_annihilation(ctx, particle_bank, banked, rng);
+                        }
                         // The outcome's scores take an aimed scatter's factor.
                         let incoming_weight = incoming_weight * weight_factor;
                         replica::inherit_replicas(particle, particle_bank, banked);
@@ -2214,6 +2217,46 @@ fn emit_aimed(
     photon.weight *= aimed.factor;
     photon.streaming = aimed.streams;
     true
+}
+
+/// Aim the two annihilation photons a pair production banked last (since the
+/// bank held `banked` particles) at the tally regions in sight, as an even
+/// emission is aimed (see [`scatter_aim::ScatterAim::resample_pair`]): the
+/// axis they share kept by the two photons' importance, both weights
+/// multiplied to match. Unchanged where their bin does not aim.
+fn aim_annihilation(
+    ctx: &TransportCtx,
+    particle_bank: &mut ParticleBank,
+    banked: usize,
+    rng: &mut FastRng,
+) {
+    let secondaries = particle_bank.banked_since_mut(banked);
+    let n = secondaries.len();
+    if n < 2 {
+        return;
+    }
+    let (first, second) = secondaries[n - 2..].split_at_mut(1);
+    let (photon, other) = (&mut first[0], &mut second[0]);
+    debug_assert!(
+        photon.energy == other.energy && (0..3).all(|a| photon.direction[a] == -other.direction[a]),
+        "the last two photons a pair production banks are its annihilation pair"
+    );
+    let Some(aim) = ctx
+        .scatter_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
+    else {
+        return;
+    };
+    let aimed = aim.resample_pair(photon, rng);
+    let [ux, uy, uz] = photon.direction;
+    let dir =
+        yamc_physics::neutron::interaction::rotate_direction_fast(ux, uy, uz, aimed.mu, aimed.phi);
+    photon.direction = dir;
+    other.direction = [-dir[0], -dir[1], -dir[2]];
+    photon.weight *= aimed.factor;
+    other.weight *= aimed.factor;
+    photon.streaming = aimed.streams;
+    other.streaming = aimed.streams_back;
 }
 
 /// Send a particle emitted evenly over directions into its window bin's

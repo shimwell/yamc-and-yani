@@ -1069,10 +1069,12 @@ draws one outcome heading straight at a tally region, beside two physical
 ones. That outcome counts for the physics' chance of the direction over its
 own; the physical draws heading into a region count for nothing, so each
 direction is still covered exactly once, and the physical draws only have to
-cover the directions away from the regions. The streaming direction is then found at every scatter, with the small
-weight the physics gives it, and the photons it sends up the duct arrive near
-the weight the windows expect there. Prompt photons emitted evenly by neutron
-collisions in such a bin are aimed the same way when they are born.
+cover the directions away from the regions. The streaming direction is then
+found at every scatter, with the small weight the physics gives it, and the
+photons it sends up the duct arrive near the weight the windows expect there.
+Prompt photons emitted evenly by neutron collisions in such a bin are aimed
+the same way when they are born, and so are the two photons of a positron's
+annihilation, together along the axis they share.
 
 The regions aimed at are the cells of photon tallies binned by cell and the
 boxes of photon tallies binned by a mesh. A tally binned by material or
@@ -1104,26 +1106,26 @@ On a set of benchmark shields, aiming changes the detector's figure of merit,
 1/(R² T) with R its photon flux's relative error and T the CPU time, as below.
 The photon shields are 90 cm of concrete between a 1.25 MeV point source and
 a 20 cm detector cube (10 cm of tungsten for the last photon row); the coupled
-one is 150 cm of concrete before a 14.1 MeV neutron source, scored on the
-prompt photons at the detector. Each pair is two sets of windows generated
+ones are 150 cm of concrete and 80 cm of alternating 10 cm layers of steel and
+water before a 14.1 MeV neutron source, scored on the prompt photons at the
+detector. Each pair is two sets of windows generated
 independently, and each figure comes from 1,000 runs of 20,000 histories, so
 the rare heavy history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 33 / 25 | 395 / 385 |
-| Photons, dogleg duct | 227 / 200 | 234 / 214 |
-| Photons, no duct | 359 / 377 | 385 / 291 |
-| Photons, 10 cm tungsten, no duct | 548 / 585 | 574 / 534 |
-| Neutrons, duct offset from the source, prompt photons | 1.7 / 2.0 | 9.6 / 13.0 |
+| Photons, duct offset from the source (no line of sight) | 33 / 25 | 392 / 389 |
+| Photons, dogleg duct | 227 / 200 | 232 / 219 |
+| Photons, no duct | 359 / 377 | 394 / 293 |
+| Photons, 10 cm tungsten, no duct | 548 / 585 | 584 / 536 |
+| Neutrons, duct offset from the source, prompt photons | 1.7 / 2.0 | 13.9 / 14.2 |
+| Neutrons, steel and water layers, prompt photons | 30.9 / 28.5 | 35.9 / 34.1 |
 
 Without aiming the coupled duct case is heavy-tailed: half the variance comes
-from 5 or 6 runs of the 1,000. Aimed, it takes 5 and 18: the first set still
-draws a few heavy runs, the heaviest an annihilation photon (these are not
-aimed) born in the wall at the duct's entrance and streaming up it. In the
-dogleg duct the aim about pays for its extra CPU (about 40%), and where
-nothing streams (the two slabs) it moves the figure of merit within about a
-quarter either way.
+from 5 or 6 runs of the 1,000. Aimed, it takes 11 and 24. In the dogleg duct
+the aim about pays for its extra CPU (about 40%), and where nothing streams
+(the slabs and the steel and water layers) it moves the figure of merit
+within about a quarter either way.
 
 ## Checks before a run
 

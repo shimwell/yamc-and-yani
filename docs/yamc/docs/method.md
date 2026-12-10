@@ -497,7 +497,14 @@ The number of Klein-Nishina draws a physical outcome took is independent of
 the cosine it kept and averages to $1/P$, so the mean count over the $n$
 physical draws stands in for $1/P$ and the expectation is unchanged. A
 prompt photon emitted evenly by a neutron collision is aimed the same way,
-with $p = 1/4\pi$. Coherent scatters keep to their physical draws: their
+with $p = 1/4\pi$. So are the two photons of a positron's annihilation,
+together: they leave back to back along an even axis $\Omega$, a candidate
+axis's importance is $I(\Omega) + I(-\Omega)$, and the factor multiplies
+both weights. Their score is the same with the two swapped, so the axis
+drawn toward the boxes counts as drawn at density $\tfrac12 [g(\Omega) +
+g(-\Omega)]$, which covers every axis along which either photon heads into a
+box, and an even axis along which either does stands for nothing.
+Coherent scatters keep to their physical draws: their
 density is sharply forward at high energy, so an even draw over a box seldom
 lands in the peak and carries a large share when it does.
 
