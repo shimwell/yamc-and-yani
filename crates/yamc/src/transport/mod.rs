@@ -2180,18 +2180,18 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 /// lost 4x on the photon offset duct of the benchmark suite and gained
 /// nowhere.
 #[inline]
+fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
+    ctx.weight_windows
+        .iter()
+        .any(|w| w.particle == particle && w.direction_lobes.is_some())
+}
+
 static NAIM_TOWARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 static NAIM_TOWARD_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// RESEARCH: whether the environment variable `name` is set, read once.
 fn naim_flag(cell: &std::sync::OnceLock<bool>, name: &str) -> bool {
     *cell.get_or_init(|| std::env::var(name).is_ok())
-}
-
-fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
-    ctx.weight_windows
-        .iter()
-        .any(|w| w.particle == particle && w.direction_lobes.is_some())
 }
 
 /// Aim a photon emitted evenly over directions at the tally regions in
