@@ -3176,6 +3176,20 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 particle.replica = replica;
                                 let (e0, u0) = (particle.energy, particle.direction);
                                 let mut first = Some(split.xi3);
+                                let density = if std::env::var("YAMC_NAIM_TOWARD").is_ok() {
+                                    scatter::elastic_at_rest_density(
+                                        nuclide,
+                                        material,
+                                        elastic,
+                                        free_gas_threshold,
+                                        e0,
+                                    )
+                                } else {
+                                    None
+                                };
+                                let toward = density
+                                    .as_ref()
+                                    .map(|d| scatter_aim::Toward { trial_density: d });
                                 let aimed = aim.resample(
                                     particle,
                                     0.0,
@@ -3199,7 +3213,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                             .clamp(-1.0, 1.0);
                                         (mu, probe.energy, 1)
                                     },
-                                    None,
+                                    toward.as_ref(),
                                 );
                                 let [ux, uy, uz] = u0;
                                 particle.direction =
