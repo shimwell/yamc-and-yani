@@ -1107,16 +1107,17 @@ the rare heavy history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 24 / 20 | 67 / 56 |
-| Photons, dogleg duct | 125 / 176 | 139 / 186 |
-| Photons, no duct | 268 / 190 | 279 / 234 |
-| Photons, 10 cm tungsten, no duct | 345 / 529 | 339 / 510 |
-| Neutrons, duct offset from the source, prompt photons | 0.74 / 0.09 | 3.4 / 4.8 |
+| Photons, duct offset from the source (no line of sight) | 25 / 20 | 284 / 221 |
+| Photons, dogleg duct | 127 / 176 | 128 / 172 |
+| Photons, no duct | 233 / 183 | 304 / 205 |
+| Photons, 10 cm tungsten, no duct | 331 / 507 | 328 / 467 |
+| Neutrons, duct offset from the source, prompt photons | 0.69 / 0.08 | 5.1 / 8.6 |
 
 Without aiming the coupled duct case is heavy-tailed: one run of the 1,000
 carries half the variance, so the figure swings from one set of windows to
-the next (0.74 against 0.09). Aimed, half the variance takes 5 and 32 runs.
-Where nothing streams (the tungsten slab) the aim costs a few percent.
+the next (0.69 against 0.08). Aimed, half the variance takes 6 and 43 runs.
+In the dogleg duct the aim's extra CPU (about 60%) cancels its smaller error,
+and where nothing streams (the tungsten slab) it costs up to a tenth.
 
 ## Checks before a run
 
