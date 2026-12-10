@@ -452,9 +452,10 @@ survival weight, so the floor, like the windows, keeps the expected weight.
 
 With photon windows (``scatter_aim``, on by default) and photon tallies over
 cells or a mesh, a coherent or incoherent scatter in a window bin with such a
-region in sight draws $n = 8$ outcomes $x_1, \dots, x_n$ (cosine, azimuth,
-and energy before Doppler broadening) from the physical sampler, keeps $x_j$
-with probability
+region in sight draws $n$ outcomes $x_1, \dots, x_n$ (cosine, azimuth, and
+energy before Doppler broadening) from the physical sampler, $n = 8$ for a
+coherent scatter and $n = 2$ for an incoherent one, keeps $x_j$ with
+probability
 
 $$q_j = \frac{I_j + \delta \bar I}{n\,(1 + \delta)\,\bar I}, \qquad \delta = 0.3,$$
 
@@ -465,9 +466,9 @@ q_j)$ is the mean of $f$ over the candidates, each drawn physically, every
 score keeps its expectation whatever the importance. The scatter's
 secondaries carry the factor, and so does its heating score.
 
-A scatter outside the target regions' boxes also draws one
-outcome $x_0$ heading at a uniform point of the box of one of the $T$ regions,
-chosen evenly. Its direction $\Omega$ has density
+An incoherent scatter outside the target regions' boxes also draws one
+outcome $x_0$ heading at a uniform point of the box of one of the $T$
+regions, chosen evenly. Its direction $\Omega$ has density
 
 $$g(\Omega) = \frac{1}{T} \sum_t \frac{\ell_t^{3} - e_t^{3}}{3 V_t}$$
 
@@ -477,7 +478,9 @@ of the expectation: $a_0 = p(\Omega_0)/g(\Omega_0)$, $p$ the physical
 density, and $a_j = 1/n$ for a physical draw whose ray misses every box, $0$
 for one that crosses a box. The draw toward the boxes covers exactly the
 directions into them and the physical draws the rest, so $\sum_j a_j
-f(x_j)$ has the expectation of $f$. The scatter keeps $x_j$ with probability
+f(x_j)$ has the expectation of $f$; the draw toward the boxes finds a narrow
+streaming direction every time, so two physical draws are enough beside it.
+The scatter keeps $x_j$ with probability
 
 $$q_j = \frac{a_j (I_j + \delta \bar I_a)}{(1 + \delta) \sum_k a_k I_k},
 \qquad \bar I_a = \frac{\sum_k a_k I_k}{\sum_k a_k},$$

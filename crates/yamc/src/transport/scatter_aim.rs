@@ -6,9 +6,11 @@
 //! voxels whose windows (where checks never split, see `WindowChecks`) do
 //! not know where it is heading, and reaches the tally unsplit, its weight
 //! thousands of times the window there: one such history can carry a run's
-//! variance. Scatter aiming draws [`CANDIDATES`] outcomes (cosine,
-//! azimuth, energy) of a coherent or incoherent scatter from the physical
-//! sampler, keeps one with a probability that grows with its importance,
+//! variance. Scatter aiming draws several outcomes (cosine, azimuth,
+//! energy) of a coherent or incoherent scatter from the physical sampler
+//! ([`CANDIDATES`], or [`CANDIDATES_WITH_TOWARD`] beside the draws toward
+//! the targets below), keeps one with a probability that grows with its
+//! importance,
 //! and multiplies the weight by the candidates' mean importance over the
 //! kept one's (defensively mixed, see [`pick`]). For any importance this
 //! leaves the expectation of every score unchanged: the kept outcome with
@@ -56,10 +58,22 @@ use yamc_physics::neutron::interaction::rotate_direction_fast;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 
-/// Outcomes drawn from the physical sampler per aimed scatter. Sixteen
-/// and thirty-two did worse than eight on the benchmark cases: more draws
-/// find a rare streaming direction more often, but cost more everywhere.
+/// Outcomes drawn from the physical sampler per aimed scatter that draws
+/// nothing toward the targets (a coherent scatter). Sixteen and thirty-two
+/// did worse than eight on the benchmark cases: more draws find a rare
+/// streaming direction more often, but cost more everywhere.
 pub(crate) const CANDIDATES: usize = 8;
+/// Outcomes drawn from the physical sampler per aimed scatter that also
+/// draws [`TOWARD`] the targets (an incoherent scatter, a photon emitted
+/// evenly). The draws toward the targets cover the directions into them
+/// exactly, so the physical draws only cover the rest, where the windows'
+/// importance varies slowly. On the benchmark cases two gave a figure of
+/// merit 10% to 30% above eight's through a slab and a dogleg duct and 20%
+/// to 80% above it behind an offset duct. Coherent scatters keep [`CANDIDATES`]:
+/// with fewer, too few of those scattered down a duct were found, and runs
+/// behind the coupled offset duct went heavy.
+pub(crate) const CANDIDATES_WITH_TOWARD: usize = 2;
+const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
 /// Outcomes drawn toward the targets per aimed scatter whose angular
 /// density is known (see [`ScatterAim::resample`]).
 pub(crate) const TOWARD: usize = 1;
@@ -192,6 +206,11 @@ fn choose<R: rand::Rng + ?Sized>(
     mut importance: impl FnMut([f64; 3], f64) -> (f64, bool),
 ) -> Aimed {
     const N: usize = CANDIDATES + TOWARD;
+    let c = if toward.is_some() {
+        CANDIDATES_WITH_TOWARD
+    } else {
+        CANDIDATES
+    };
     let [ux, uy, uz] = u;
     // Toward the targets only from outside every box.
     let toward = toward.filter(|_| {
@@ -200,15 +219,15 @@ fn choose<R: rand::Rng + ?Sized>(
                 .iter()
                 .any(|t| (0..3).all(|a| pos[a] >= t.lo[a] && pos[a] <= t.hi[a]))
     });
-    let n = if toward.is_some() { N } else { CANDIDATES };
+    let n = if toward.is_some() { c + TOWARD } else { c };
     let hits = |dir: [f64; 3], t: &Target| {
         ray_box(pos, dir, t.lo, t.hi).filter(|&(enter, leave)| leave > enter)
     };
     let mut drawn = [(0.0f64, 0.0f64, 0.0f64, false); N];
-    let mut worth = [1.0 / CANDIDATES as f64; N];
+    let mut worth = [1.0 / c as f64; N];
     let mut imp = [0.0f64; N];
     let mut trials = 0u64;
-    for k in 0..CANDIDATES {
+    for k in 0..c {
         let (mu, energy, t) = draw(rng);
         trials += u64::from(t);
         let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
@@ -228,9 +247,9 @@ fn choose<R: rand::Rng + ?Sized>(
         // The cosine's density is the trial density over the acceptance
         // probability, whose inverse the trial count of each physical draw
         // estimates without bias, independently of the cosine it kept.
-        let mean_trials = trials as f64 / CANDIDATES as f64;
+        let mean_trials = trials as f64 / c as f64;
         let nt = targets.len() as f64;
-        for k in CANDIDATES..N {
+        for k in c..c + TOWARD {
             worth[k] = 0.0;
             // A point evenly in the box of an evenly chosen target.
             let t = &targets[((rng.random::<f64>() * nt) as usize).min(targets.len() - 1)];
@@ -980,9 +999,10 @@ impl ScatterAim<'_> {
         })
     }
 
-    /// Draws [`CANDIDATES`] (cosine, outgoing energy, trial count) triples
-    /// from the physical sampler `draw`, each with an even azimuth (the
-    /// photon heading at azimuth + `offset`), and keeps one (see [`pick`]).
+    /// Draws (cosine, outgoing energy, trial count) triples from the
+    /// physical sampler `draw`, [`CANDIDATES`] of them or, with `toward`,
+    /// [`CANDIDATES_WITH_TOWARD`], each with an even azimuth (the photon
+    /// heading at azimuth + `offset`), and keeps one (see [`pick`]).
     ///
     /// With `toward`, from outside the targets' boxes, it also draws
     /// [`TOWARD`] outcomes heading at even points of the boxes (of evenly
