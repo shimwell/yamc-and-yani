@@ -2180,6 +2180,14 @@ pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 /// lost 4x on the photon offset duct of the benchmark suite and gained
 /// nowhere.
 #[inline]
+static NAIM_TOWARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static NAIM_TOWARD_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// RESEARCH: whether the environment variable `name` is set, read once.
+fn naim_flag(cell: &std::sync::OnceLock<bool>, name: &str) -> bool {
+    *cell.get_or_init(|| std::env::var(name).is_ok())
+}
+
 fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::ParticleType) -> bool {
     ctx.weight_windows
         .iter()
@@ -3168,6 +3176,19 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             let aim = ctx.neutron_aim.and_then(|a| {
                                 a.for_collision(ctx.weight_windows, ctx.geometry, particle)
                             });
+                            // RESEARCH: YAMC_NAIM_TOWARD_ONLY aims only scatters
+                            // that can draw toward the targets.
+                            let aim = aim.filter(|_| {
+                                !naim_flag(&NAIM_TOWARD_ONLY, "YAMC_NAIM_TOWARD_ONLY")
+                                    || scatter::elastic_at_rest_density(
+                                        nuclide,
+                                        material,
+                                        elastic,
+                                        free_gas_threshold,
+                                        particle.energy,
+                                    )
+                                    .is_some()
+                            });
                             if let Some(aim) = aim {
                                 // RESEARCH: several physical outcomes, one kept
                                 // by importance, the weight corrected.
@@ -3176,7 +3197,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                 particle.replica = replica;
                                 let (e0, u0) = (particle.energy, particle.direction);
                                 let mut first = Some(split.xi3);
-                                let density = if std::env::var("YAMC_NAIM_TOWARD").is_ok() {
+                                let density = if naim_flag(&NAIM_TOWARD, "YAMC_NAIM_TOWARD") {
                                     scatter::elastic_at_rest_density(
                                         nuclide,
                                         material,
