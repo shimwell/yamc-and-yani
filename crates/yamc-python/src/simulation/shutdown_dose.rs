@@ -223,7 +223,7 @@ pub fn simulate_shutdown_dose(
     names
         .into_iter()
         .zip(&py_tallies)
-        .zip(dose.tallies.clone())
+        .zip(dose.tallies)
         .map(|((name, tally), d)| {
             PyDoseResult::from_rows(
                 py,

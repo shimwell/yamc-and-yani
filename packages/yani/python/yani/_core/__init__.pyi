@@ -709,9 +709,10 @@ class DoseResult:
     r"""
     The result of time-correcting a tally: dose at the selected cooling step(s).
     
-    `mean` / `std_dev` are 1-D (one selected step, when ``steps`` was a single
-    int) or 2-D (one row per selected step). `by_nuclide` maps each parent
-    radionuclide to its mean contribution, in the same shape. `times` is the
+    `mean` / `std_dev` are float64 arrays, 1-D (one selected step, when
+    ``steps`` was a single int) or 2-D (one row per selected step). `by_nuclide`
+    maps each parent radionuclide to its mean contribution, an array in the
+    same shape. `times` is the
     elapsed time (seconds) at the end of each selected step.
     
     The values are per bin, in ``units``: the tally's unit per source
@@ -787,10 +788,11 @@ class DoseResult:
         held at nominal (``not_perturbed``).
         """
     @property
-    def by_nuclide(self) -> typing.Any:
+    def by_nuclide(self) -> dict:
         r"""
-        Per-radionuclide mean contribution: ``{nuclide: values}`` in the same
-        shape as `mean`.
+        Per-radionuclide mean contribution: ``{nuclide: values}``, each an
+        array in the shape of `mean`. The values are views into one array, so
+        the dict costs no copy.
         """
     @property
     def times(self) -> typing.Any:
