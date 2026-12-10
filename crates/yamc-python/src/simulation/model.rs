@@ -396,6 +396,7 @@ impl PyModel {
             last_weight_window_counts: None,
             last_weight_window_coverage: Vec::new(),
             scatter_aim_cache: Default::default(),
+            neutron_aim_cache: Default::default(),
             last_weight_window_maps: Vec::new(),
             importance_estimation: None,
             last_importance: None,
