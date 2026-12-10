@@ -645,6 +645,12 @@ pub(crate) fn research_env(name: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// RESEARCH: YAMC_AIM_SIGHT_GAIN, read once (0 when unset).
+fn sight_gain() -> f64 {
+    static GAIN: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *GAIN.get_or_init(|| research_env("YAMC_AIM_SIGHT_GAIN", 0.0))
+}
+
 /// `m`'s total macroscopic cross section for `particle` at `energy` (eV).
 fn total_xs(m: &yamc_materials::material::Material, particle: ParticleType, energy: f64) -> f64 {
     match particle {
@@ -799,7 +805,7 @@ impl ScatterAimSetup {
                     address: *ww as *const WeightWindowBounds as usize,
                     scale,
                     best,
-                    sight: (0..nv).map(|_| AtomicU8::new(0)).collect(),
+                    sight: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
                 }
             })
             .collect();
@@ -949,6 +955,88 @@ impl ScatterAimSetup {
         seen
     }
 
+    /// RESEARCH (YAMC_AIM_SIGHT_GAIN = G): whether from the voxel of `bin`
+    /// an uncollided ray, at the middle energy of the bin's group, streams
+    /// into a target with an importance at least G times the bin's own
+    /// (1 / `lower`). Worked out once per bin.
+    fn in_sight_gain(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        bin: usize,
+        lower: f64,
+        gain: f64,
+    ) -> bool {
+        match wa.sight.get(bin).map(|s| s.load(Ordering::Relaxed)) {
+            None | Some(1) => return false,
+            Some(2) => return true,
+            _ => {}
+        }
+        let nv = ww.num_voxels();
+        let (voxel, g) = (bin % nv, bin / nv);
+        let groups = wa.best.len();
+        let energy = match ww.energy_bins.as_ref() {
+            Some(b) if g + 1 < b.len() => (b[g].max(1e-5) * b[g + 1]).sqrt(),
+            _ => self.sight_energy,
+        };
+        let shape = ww.mesh.shape();
+        let idx = [
+            voxel % shape[0],
+            (voxel / shape[0]) % shape[1],
+            voxel / (shape[0] * shape[1]),
+        ];
+        let ll = ww.mesh.lower_left();
+        let w = ww.mesh.width();
+        let mut next = uniforms(bin as u64);
+        let need = gain / lower;
+        let mut seen = false;
+        let mut lengths = [0.0];
+        'search: for _ in 0..SIGHT_POINTS {
+            let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
+            for k in 0..SIGHT_TARGET_POINTS {
+                let t = k % self.targets.len();
+                let target = &self.targets[t];
+                let scale = wa.scale[t * groups + g];
+                if scale <= 0.0 {
+                    continue;
+                }
+                let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
+                let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if n <= 0.0 {
+                    seen = true;
+                    break 'search;
+                }
+                let dir = [d[0] / n, d[1] / n, d[2] / n];
+                let Some((enter, leave)) = ray_box(p, dir, target.lo, target.hi) else {
+                    continue;
+                };
+                if (leave - enter) * scale < need {
+                    continue;
+                }
+                lengths[0] = 0.0;
+                self.track(
+                    geometry,
+                    0,
+                    p,
+                    dir,
+                    energy,
+                    TRACE_TAU,
+                    Some((need, &[scale])),
+                    &[(t, enter, leave)],
+                    &mut lengths,
+                );
+                if lengths[0] * scale >= need {
+                    seen = true;
+                    break 'search;
+                }
+            }
+        }
+        wa.sight[bin].store(if seen { 2 } else { 1 }, Ordering::Relaxed);
+        seen
+    }
+
     /// The aim for the scatter of the photon `particle` about to collide,
     /// when its window set (among `windows`) asks for one and its bin aims.
     pub(crate) fn for_collision<'a>(
@@ -968,7 +1056,13 @@ impl ScatterAimSetup {
         if lower.is_nan() || lower <= 0.0 || wa.best[bin / nv] * lower < MIN_GAIN {
             return None;
         }
-        if !self.in_sight(wa, ww, geometry, bin % nv) {
+        let gain = sight_gain();
+        let seen = if gain > 0.0 {
+            self.in_sight_gain(wa, ww, geometry, bin, lower, gain)
+        } else {
+            self.in_sight(wa, ww, geometry, bin % nv)
+        };
+        if !seen {
             return None;
         }
         Some(ScatterAim {
