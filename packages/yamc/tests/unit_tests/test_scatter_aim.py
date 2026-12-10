@@ -103,6 +103,37 @@ def test_aimed_scatters_leave_the_detector_results_unchanged():
 
 
 @requires_photon_data
+def test_aimed_prompt_photons_leave_the_detector_results_unchanged():
+    """Prompt photons from neutron collisions are aimed at birth as well as
+    at their scatters: with and without aiming, on the same photon windows,
+    the detector's photon flux and heating agree within their errors."""
+    geometry, _, tallies, mesh, _ = _duct_model()
+    source = yamc.NeutronSource(
+        position=(0.0, 0.0, -5.0), energy=yamc.sources.Discrete([14.1e6], [1.0])
+    )
+    windows = yamc.Model(
+        geometry=geometry, source=source, tallies=tallies, transport_secondary_photons=True
+    ).generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
+        total_particles=50_000,
+        seed=1,
+    )
+    n = 1_200_000
+    off = _run(geometry, source, tallies, windows, False, n)["detector"]
+    on = _run(geometry, source, tallies, windows, True, n)["detector"]
+    assert list(off.mean) != list(on.mean)
+    for i, score in enumerate(["flux", "heating"]):
+        m0, e0 = off.mean[i], off.relative_error[i]
+        m1, e1 = on.mean[i], on.relative_error[i]
+        assert m0 > 0 and m1 > 0
+        assert e0 < 0.07 and e1 < 0.07, (score, e0, e1)
+        sigma = math.hypot(m0 * e0, m1 * e1)
+        assert abs(m1 - m0) <= 4.0 * sigma, (
+            f"{score}: aimed {m1:.4e} +- {e1:.3f}, unaimed {m0:.4e} +- {e0:.3f}"
+        )
+
+
+@requires_photon_data
 def test_a_model_run_again_repeats_its_result():
     """A model's second run reuses what its first worked out for the aim
     (which voxels see the detector) and repeats it bit for bit, as does a

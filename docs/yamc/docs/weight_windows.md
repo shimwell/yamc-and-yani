@@ -1061,9 +1061,17 @@ grows with its importance, and corrects the weight so every result's
 expectation is unchanged (see [the method](method.md#aimed-photon-scatters)).
 An outcome's importance is the larger of what its window toward its direction
 says and how much uncollided track its ray makes in a tally region, on the
-windows' scale. The rare scatter into the streaming cone is kept about six
-times as often at about a sixth of the weight, and the photons it sends up
-the duct arrive nearer the weight the windows expect there.
+windows' scale.
+
+Eight physical draws find the narrow cone that streams up a duct only as
+often as the physics sends a photon there, so an incoherent scatter also
+draws one outcome heading straight at a tally region. That outcome counts for
+the physics' chance of the direction over its own; the physical draws heading
+into a region count for nothing, so each direction is still covered exactly
+once. The streaming direction is then found at every scatter, with the small
+weight the physics gives it, and the photons it sends up the duct arrive near
+the weight the windows expect there. Prompt photons emitted evenly by neutron
+collisions in such a bin are aimed the same way when they are born.
 
 The regions aimed at are the cells of photon tallies binned by cell and the
 boxes of photon tallies binned by a mesh. A tally binned by material or
@@ -1099,16 +1107,17 @@ the rare heavy history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 24 / 20 | 67 / 56 |
-| Photons, dogleg duct | 125 / 176 | 139 / 186 |
-| Photons, no duct | 268 / 190 | 279 / 234 |
-| Photons, 10 cm tungsten, no duct | 345 / 529 | 339 / 510 |
-| Neutrons, duct offset from the source, prompt photons | 0.74 / 0.09 | 3.4 / 4.8 |
+| Photons, duct offset from the source (no line of sight) | 25 / 20 | 284 / 221 |
+| Photons, dogleg duct | 127 / 176 | 128 / 172 |
+| Photons, no duct | 233 / 183 | 304 / 205 |
+| Photons, 10 cm tungsten, no duct | 331 / 507 | 328 / 467 |
+| Neutrons, duct offset from the source, prompt photons | 0.69 / 0.08 | 5.1 / 8.6 |
 
 Without aiming the coupled duct case is heavy-tailed: one run of the 1,000
 carries half the variance, so the figure swings from one set of windows to
-the next (0.74 against 0.09). Aimed, half the variance takes 5 and 32 runs.
-Where nothing streams (the tungsten slab) the aim costs a few percent.
+the next (0.69 against 0.08). Aimed, half the variance takes 6 and 43 runs.
+In the dogleg duct the aim's extra CPU (about 60%) cancels its smaller error,
+and where nothing streams (the tungsten slab) it costs up to a tenth.
 
 ## Checks before a run
 

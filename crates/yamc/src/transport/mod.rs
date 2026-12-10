@@ -2180,6 +2180,42 @@ fn biases_emission(ctx: &TransportCtx, particle: yamc_particle::particle::Partic
         .any(|w| w.particle == particle && w.direction_lobes.is_some())
 }
 
+/// Aim a photon emitted evenly over directions at the tally regions in
+/// sight, as a scatter is aimed (see [`scatter_aim`]): one of several even
+/// directions, and one heading at a region, kept by importance, the weight
+/// multiplied to match. Returns false, drawing nothing, where its bin does
+/// not aim.
+fn emit_aimed(
+    ctx: &TransportCtx,
+    photon: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) -> bool {
+    let Some(aim) = ctx
+        .scatter_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
+    else {
+        return false;
+    };
+    let energy = photon.energy;
+    // Even emission: the cosine's density is 1/2, drawn in one trial.
+    let trial_density = |_mu: f64| (0.5, energy);
+    let aimed = aim.resample(
+        photon,
+        0.0,
+        rng,
+        |rng| (rng.random_range(-1.0..1.0), energy, 1),
+        Some(&scatter_aim::Toward {
+            trial_density: &trial_density,
+        }),
+    );
+    let [ux, uy, uz] = photon.direction;
+    photon.direction =
+        yamc_physics::neutron::interaction::rotate_direction_fast(ux, uy, uz, aimed.mu, aimed.phi);
+    photon.weight *= aimed.factor;
+    photon.streaming = aimed.streams;
+    true
+}
+
 /// Send a particle emitted evenly over directions into its window bin's
 /// direction lobe more often: a direction drawn in proportion to the lobe's
 /// importance, the weight divided by it. Unchanged where the bin has no
@@ -2930,22 +2966,28 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         let photon_prod_xs = fast_grid.lookup_photon_prod(i_grid, f);
                         if photon_prod_xs > 0.0 {
                             let (total_xs, _, _, _) = fast_grid.lookup(incoming_energy);
-                            // Photons emitted evenly are sent into their
-                            // window bin's direction lobe more often.
+                            // Photons emitted evenly are aimed at the tally
+                            // regions in sight, else sent into their window
+                            // bin's direction lobe more often.
+                            let lobes =
+                                biases_emission(ctx, yamc_particle::particle::ParticleType::Photon);
+                            let aims = ctx.scatter_aim.is_some();
                             let mut toward_lobe =
                                 |photon: &mut yamc_particle::particle::Particle,
                                  rng: &mut FastRng| {
-                                    emit_toward_lobe(ctx, photon, rng)
+                                    if aims && emit_aimed(ctx, photon, rng) {
+                                        return;
+                                    }
+                                    if lobes {
+                                        emit_toward_lobe(ctx, photon, rng)
+                                    }
                                 };
                             let redirect: Option<
                                 yamc_physics::photon::photon_production::PhotonRedirect<
                                     '_,
                                     FastRng,
                                 >,
-                            > = if biases_emission(
-                                ctx,
-                                yamc_particle::particle::ParticleType::Photon,
-                            ) {
+                            > = if lobes || aims {
                                 Some(&mut toward_lobe)
                             } else {
                                 None

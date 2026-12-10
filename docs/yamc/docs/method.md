@@ -465,6 +465,39 @@ q_j)$ is the mean of $f$ over the candidates, each drawn physically, every
 score keeps its expectation whatever the importance. The scatter's
 secondaries carry the factor, and so does its heating score.
 
+A scatter outside the target regions' boxes also draws one
+outcome $x_0$ heading at a uniform point of the box of one of the $T$ regions,
+chosen evenly. Its direction $\Omega$ has density
+
+$$g(\Omega) = \frac{1}{T} \sum_t \frac{\ell_t^{3} - e_t^{3}}{3 V_t}$$
+
+over the boxes its ray crosses, entering box $t$ (volume $V_t$) at distance
+$e_t$ and leaving at $\ell_t$. Each candidate then stands for a share $a_j$
+of the expectation: $a_0 = p(\Omega_0)/g(\Omega_0)$, $p$ the physical
+density, and $a_j = 1/n$ for a physical draw whose ray misses every box, $0$
+for one that crosses a box. The draw toward the boxes covers exactly the
+directions into them and the physical draws the rest, so $\sum_j a_j
+f(x_j)$ has the expectation of $f$. The scatter keeps $x_j$ with probability
+
+$$q_j = \frac{a_j (I_j + \delta \bar I_a)}{(1 + \delta) \sum_k a_k I_k},
+\qquad \bar I_a = \frac{\sum_k a_k I_k}{\sum_k a_k},$$
+
+and multiplies the weight by $a_j / q_j$; with every $a_j = 1/n$ this is the
+pick above. The incoherent sampler draws the cosine $\mu$ from Klein-Nishina,
+density $h(\mu)$, and keeps it with probability $S(x)/S(x_{\max})$, $S$ the
+incoherent scattering function at momentum transfer $x$, so
+
+$$p(\Omega) = \frac{h(\mu)\, S(x) / S(x_{\max})}{2 \pi P}$$
+
+with $P$ the chance a Klein-Nishina draw is kept, not known in closed form.
+The number of Klein-Nishina draws a physical outcome took is independent of
+the cosine it kept and averages to $1/P$, so the mean count over the $n$
+physical draws stands in for $1/P$ and the expectation is unchanged. A
+prompt photon emitted evenly by a neutron collision is aimed the same way,
+with $p = 1/4\pi$. Coherent scatters keep to their physical draws: their
+density is sharply forward at high energy, so an even draw over a box seldom
+lands in the peak and carries a large share when it does.
+
 An outcome's importance is the larger of the inverse lower bound of its
 window toward its direction and its streaming importance: the expected
 uncollided track length $L$ along its ray in a target region, over the

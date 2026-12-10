@@ -24,6 +24,24 @@
 //! checks by until its next collision, so it reaches the target with the
 //! weight the factor gave it instead of being rouletted on the way.
 //!
+//! The physical draws find a streaming direction only as often as the
+//! physics sends a photon there, and when one does, the factor it keeps is
+//! about `(1 + DEFENSIVE) / CANDIDATES`: a photon scattering into a narrow
+//! duct still arrives heavy, about eight times lighter and as many times
+//! as often.
+//! An incoherent scatter therefore also draws [`TOWARD`] outcomes heading
+//! at even points of the targets' boxes. Each stands for its physical
+//! density over its density of being drawn so; the physical draws heading
+//! into a box stand for nothing, so every direction is covered exactly
+//! once and the expectation is unchanged. The physical density needs the
+//! scatter's acceptance probability, which the physical draws' trial
+//! counts estimate without bias. The streaming direction is then drawn
+//! every time, with the small weight its physical density gives it.
+//! Prompt photons emitted evenly draw toward the targets the same way.
+//! Coherent scatters do not: their density is sharply forward at high
+//! energy, and an even draw over a box seldom lands in the peak but
+//! carries a large share when it does.
+//!
 //! A scatter aims only in a window bin from which a target is in sight
 //! (an uncollided ray reaches it within [`SIGHT_TAU`] mean free paths at
 //! [`SIGHT_ENERGY`]) and is at least [`MIN_GAIN`] times as important as
@@ -38,10 +56,13 @@ use yamc_physics::neutron::interaction::rotate_direction_fast;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 
-/// Outcomes drawn per aimed scatter. Sixteen did worse than eight on the
-/// benchmark ducts: more draws find the rare streaming direction more
-/// often, but each costs a ray trace.
+/// Outcomes drawn from the physical sampler per aimed scatter. Sixteen
+/// and thirty-two did worse than eight on the benchmark cases: more draws
+/// find a rare streaming direction more often, but cost more everywhere.
 pub(crate) const CANDIDATES: usize = 8;
+/// Outcomes drawn toward the targets per aimed scatter whose angular
+/// density is known (see [`ScatterAim::resample`]).
+pub(crate) const TOWARD: usize = 1;
 /// Share of the selection spread evenly over the candidates (see [`pick`]).
 pub(crate) const DEFENSIVE: f64 = 0.3;
 /// Optical depth within which a target counts as in sight of a bin.
@@ -66,43 +87,181 @@ const SIGMA_N: usize = 512;
 const SIGMA_LO: f64 = 1.0e3;
 const SIGMA_HI: f64 = 1.0e8;
 
-/// Picks one of `importance.len()` candidates from a uniform `u` in [0, 1):
-/// in proportion to `I_j + DEFENSIVE * mean(I)`, so a candidate of low
-/// importance is still kept now and then, and returns its index and the
-/// weight factor `(1 + DEFENSIVE) mean(I) / (I_j + DEFENSIVE mean(I))`,
-/// at most `(1 + DEFENSIVE) / DEFENSIVE`. With q_j the chance of keeping j
-/// the factor is `1 / (n q_j)`, so `sum_j q_j factor_j f_j` is the mean of
-/// `f` over the candidates for every `f`: unbiased. Without any positive
-/// importance it keeps one evenly with factor 1.
-pub(crate) fn pick(importance: &[f64], u: f64) -> (usize, f64) {
-    let n = importance.len();
-    let total: f64 = importance.iter().sum();
-    if n == 0 {
-        return (0, 1.0);
+/// Picks one of the candidates from a uniform `u` in [0, 1), candidate
+/// `j` standing for the share `worth[j]` of the expectation: in proportion
+/// to `worth_j (I_j + DEFENSIVE * mean)`, `mean` the worth-weighted mean
+/// importance, so a candidate of low importance is still kept now and then.
+/// Returns its index and the weight factor `worth_j / q_j`, with q_j the
+/// chance of keeping j: `sum_j worth_j (1 + DEFENSIVE) mean / (I_j +
+/// DEFENSIVE mean)`, so `sum_j q_j factor_j f_j = sum_j worth_j f_j` for
+/// every `f`: unbiased. A candidate of worth 0 is never kept. With every
+/// worth `1 / n` the factor is at most `(1 + DEFENSIVE) / DEFENSIVE`.
+/// Without any positive importance it keeps one in proportion to worth,
+/// with factor the total worth; without any worth, the first with factor 0.
+pub(crate) fn pick(worth: &[f64], importance: &[f64], u: f64) -> (usize, f64) {
+    let n = worth.len();
+    let total_worth: f64 = worth.iter().sum();
+    if n == 0 || !(total_worth > 0.0 && total_worth.is_finite()) {
+        return (0, 0.0);
     }
-    if !(total > 0.0 && total.is_finite()) {
-        return (((u * n as f64) as usize).min(n - 1), 1.0);
-    }
-    let mean = total / n as f64;
-    let x = u * total * (1.0 + DEFENSIVE);
-    let j = if x < total {
+    let last = (0..n).rev().find(|&j| worth[j] > 0.0).unwrap_or(n - 1);
+    let weighted: f64 = worth.iter().zip(importance).map(|(w, i)| w * i).sum();
+    if !(weighted > 0.0 && weighted.is_finite()) {
+        let x = u * total_worth;
         let mut cum = 0.0;
-        let mut j = n - 1;
-        for (i, imp) in importance.iter().enumerate() {
-            cum += imp;
+        for (j, &w) in worth.iter().enumerate() {
+            cum += w;
             if x < cum {
-                j = i;
-                break;
+                return (j, total_worth);
             }
         }
-        j
+        return (last, total_worth);
+    }
+    let mean = weighted / total_worth;
+    let total = weighted * (1.0 + DEFENSIVE);
+    let x = u * total;
+    let mut cum = 0.0;
+    let mut j = last;
+    for (i, (&w, &imp)) in worth.iter().zip(importance).enumerate() {
+        cum += w * (imp + DEFENSIVE * mean);
+        if x < cum {
+            j = i;
+            break;
+        }
+    }
+    (j, total / (importance[j] + DEFENSIVE * mean))
+}
+
+/// The azimuth `phi` with `rotate_direction_fast(u, mu, phi)` = `dir`, for
+/// `mu` the cosine between the unit vectors `u` and `dir`.
+fn azimuth_of(u: [f64; 3], mu: f64, dir: [f64; 3]) -> f64 {
+    let [ux, uy, uz] = u;
+    let v = [0, 1, 2].map(|a| dir[a] - mu * u[a]);
+    // The frames rotate_direction_fast builds about u.
+    let b = (1.0 - uz * uz).max(0.0).sqrt();
+    let (e1, e2) = if b > 1e-10 {
+        ([ux * uz / b, uy * uz / b, -b], [-uy / b, ux / b, 0.0])
     } else {
-        (((x - total) / (DEFENSIVE * total) * n as f64) as usize).min(n - 1)
+        let by = (1.0 - uy * uy).max(0.0).sqrt();
+        if by > 1e-10 {
+            ([uz / by, 0.0, -ux / by], [-ux * uy / by, by, -uy * uz / by])
+        } else {
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        }
     };
-    (
-        j,
-        (1.0 + DEFENSIVE) * mean / (importance[j] + DEFENSIVE * mean),
-    )
+    let c = v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2];
+    let s = v[0] * e2[0] + v[1] * e2[1] + v[2] * e2[2];
+    s.atan2(c)
+}
+
+/// A scatter's cosine density, for outcomes drawn toward the targets.
+pub(crate) struct Toward<'f> {
+    /// The density in the cosine of one trial of the physical sampler's
+    /// rejection loop times the chance the trial is kept, and the energy
+    /// (eV) a photon leaving at that cosine has.
+    pub(crate) trial_density: &'f dyn Fn(f64) -> (f64, f64),
+}
+
+/// Draws the candidates of an aimed scatter or emission at `pos` of a
+/// photon heading `u`, and keeps one (see [`ScatterAim::resample`]).
+/// `importance(dir, energy)` is a candidate's importance and whether
+/// streaming set it.
+#[allow(clippy::too_many_arguments)]
+fn choose<R: rand::Rng + ?Sized>(
+    targets: &[Target],
+    pos: [f64; 3],
+    u: [f64; 3],
+    offset: f64,
+    rng: &mut R,
+    mut draw: impl FnMut(&mut R) -> (f64, f64, u32),
+    toward: Option<&Toward>,
+    mut importance: impl FnMut([f64; 3], f64) -> (f64, bool),
+) -> Aimed {
+    const N: usize = CANDIDATES + TOWARD;
+    let [ux, uy, uz] = u;
+    // Toward the targets only from outside every box.
+    let toward = toward.filter(|_| {
+        !targets.is_empty()
+            && !targets
+                .iter()
+                .any(|t| (0..3).all(|a| pos[a] >= t.lo[a] && pos[a] <= t.hi[a]))
+    });
+    let n = if toward.is_some() { N } else { CANDIDATES };
+    let hits = |dir: [f64; 3], t: &Target| {
+        ray_box(pos, dir, t.lo, t.hi).filter(|&(enter, leave)| leave > enter)
+    };
+    let mut drawn = [(0.0f64, 0.0f64, 0.0f64, false); N];
+    let mut worth = [1.0 / CANDIDATES as f64; N];
+    let mut imp = [0.0f64; N];
+    let mut trials = 0u64;
+    for k in 0..CANDIDATES {
+        let (mu, energy, t) = draw(rng);
+        trials += u64::from(t);
+        let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
+        let dir = rotate_direction_fast(ux, uy, uz, mu, phi + offset);
+        drawn[k] = (mu, phi, energy, false);
+        // The directions into a box are left to the outcomes drawn toward
+        // the boxes.
+        if toward.is_some() && targets.iter().any(|t| hits(dir, t).is_some()) {
+            worth[k] = 0.0;
+            continue;
+        }
+        let (i, streams) = importance(dir, energy);
+        drawn[k].3 = streams;
+        imp[k] = i;
+    }
+    if let Some(toward) = toward {
+        // The cosine's density is the trial density over the acceptance
+        // probability, whose inverse the trial count of each physical draw
+        // estimates without bias, independently of the cosine it kept.
+        let mean_trials = trials as f64 / CANDIDATES as f64;
+        let nt = targets.len() as f64;
+        for k in CANDIDATES..N {
+            worth[k] = 0.0;
+            // A point evenly in the box of an evenly chosen target.
+            let t = &targets[((rng.random::<f64>() * nt) as usize).min(targets.len() - 1)];
+            let q = [0, 1, 2].map(|a| t.lo[a] + rng.random::<f64>() * (t.hi[a] - t.lo[a]));
+            let d = [q[0] - pos[0], q[1] - pos[1], q[2] - pos[2]];
+            let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if norm.is_nan() || norm <= 0.0 {
+                continue;
+            }
+            let dir = [d[0] / norm, d[1] / norm, d[2] / norm];
+            // Its density per unit solid angle: over each box the ray
+            // crosses, the volume of the cone of its crossing over the box's.
+            let box_density = targets
+                .iter()
+                .filter_map(|t| {
+                    hits(dir, t)
+                        .map(|(enter, leave)| (leave.powi(3) - enter.powi(3)) / (3.0 * t.volume()))
+                })
+                .sum::<f64>()
+                / nt;
+            let mu = (ux * dir[0] + uy * dir[1] + uz * dir[2]).clamp(-1.0, 1.0);
+            let (trial_density, energy) = (toward.trial_density)(mu);
+            if box_density.is_nan()
+                || box_density <= 0.0
+                || trial_density.is_nan()
+                || trial_density <= 0.0
+            {
+                continue;
+            }
+            let density = trial_density * mean_trials / std::f64::consts::TAU;
+            worth[k] = density / (box_density * TOWARD as f64);
+            let (i, streams) = importance(dir, energy);
+            drawn[k] = (mu, azimuth_of(u, mu, dir) - offset, energy, streams);
+            imp[k] = i;
+        }
+    }
+    let (j, factor) = pick(&worth[..n], &imp[..n], rng.random::<f64>());
+    let (mu, phi, energy, streams) = drawn[j];
+    Aimed {
+        mu,
+        phi,
+        energy,
+        factor,
+        streams,
+    }
 }
 
 /// A region scatters are aimed at.
@@ -744,47 +903,49 @@ impl ScatterAim<'_> {
         })
     }
 
-    /// Draws [`CANDIDATES`] (cosine, outgoing energy) pairs from `draw`,
-    /// each with an even azimuth (the photon heading at azimuth +
-    /// `offset`), and keeps one (see [`pick`]).
+    /// Draws [`CANDIDATES`] (cosine, outgoing energy, trial count) triples
+    /// from the physical sampler `draw`, each with an even azimuth (the
+    /// photon heading at azimuth + `offset`), and keeps one (see [`pick`]).
+    ///
+    /// With `toward`, from outside the targets' boxes, it also draws
+    /// [`TOWARD`] outcomes heading at even points of the boxes (of evenly
+    /// chosen targets), each standing for its physical density over its
+    /// density of being drawn so, over [`TOWARD`], and the physical draws
+    /// heading into a box stand for nothing: each direction is covered
+    /// once, so the expectation is unchanged. A streaming direction too
+    /// narrow for the physical draws to find is then found every time,
+    /// with the small weight its physical density gives it.
     pub(crate) fn resample<R: rand::Rng + ?Sized>(
         &self,
         particle: &Particle,
         offset: f64,
         rng: &mut R,
-        mut draw: impl FnMut(&mut R) -> (f64, f64),
+        draw: impl FnMut(&mut R) -> (f64, f64, u32),
+        toward: Option<&Toward>,
     ) -> Aimed {
-        let [ux, uy, uz] = particle.direction;
+        let pos = particle.position;
         let mut fallback = None;
-        let mut drawn = [(0.0f64, 0.0f64, 0.0f64, false); CANDIDATES];
-        let mut importance = [0.0f64; CANDIDATES];
-        for (c, imp) in drawn.iter_mut().zip(importance.iter_mut()) {
-            let (mu, energy) = draw(rng);
-            let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
-            let dir = rotate_direction_fast(ux, uy, uz, mu, phi + offset);
-            // A candidate without a window (its energy outside the bins)
-            // takes the importance of the photon before the scatter.
-            let (i, streams) = self
-                .importance(particle.position, dir, energy)
-                .unwrap_or_else(|| {
+        choose(
+            &self.setup.targets,
+            pos,
+            particle.direction,
+            offset,
+            rng,
+            draw,
+            toward,
+            |dir, energy| {
+                // A candidate without a window (its energy outside the
+                // bins) takes the importance of the photon before the
+                // scatter.
+                self.importance(pos, dir, energy).unwrap_or_else(|| {
                     let i = *fallback.get_or_insert_with(|| {
-                        self.importance(particle.position, particle.direction, particle.energy)
+                        self.importance(pos, particle.direction, particle.energy)
                             .map_or(1.0, |(i, _)| i)
                     });
                     (i, false)
-                });
-            *c = (mu, phi, energy, streams);
-            *imp = i;
-        }
-        let (j, factor) = pick(&importance, rng.random::<f64>());
-        let (mu, phi, energy, streams) = drawn[j];
-        Aimed {
-            mu,
-            phi,
-            energy,
-            factor,
-            streams,
-        }
+                })
+            },
+        )
     }
 }
 
@@ -793,34 +954,191 @@ mod tests {
     use super::*;
 
     /// The kept candidate's factor times any function of it averages, over
-    /// the uniform the pick is made from, to the function's mean over the
-    /// candidates, however lopsided their importances.
+    /// the uniform the pick is made from, to the worth-weighted sum of the
+    /// function over the candidates, however lopsided their importances,
+    /// and a candidate of worth 0 is never kept.
     #[test]
     fn pick_is_unbiased() {
-        let cases: [&[f64]; 6] = [
-            &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-            &[1e-9, 1e-9, 1e-9, 1e4, 1e-9, 1e-9, 1e-9, 1e-9],
-            &[0.0, 0.0, 3.0, 0.0, 7.0, 0.0, 0.0, 0.0],
-            &[0.0; 8],
-            &[2.5, 1e6, 3.0, 1e-3, 0.5, 9.0, 1e6, 4.0],
-            &[1e300, 1e-300, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        let even = [0.125; 8];
+        let cases: [(&[f64], &[f64]); 9] = [
+            (&even, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
+            (&even, &[1e-9, 1e-9, 1e-9, 1e4, 1e-9, 1e-9, 1e-9, 1e-9]),
+            (&even, &[0.0, 0.0, 3.0, 0.0, 7.0, 0.0, 0.0, 0.0]),
+            (&even, &[0.0; 8]),
+            (&even, &[1e300, 1e-300, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
+            (
+                &[0.0, 0.25, 0.25, 0.0, 0.25, 0.25, 0.0, 3e-3],
+                &[0.5, 0.5, 0.4, 0.5, 0.6, 0.5, 0.5, 1.25e5],
+            ),
+            (&[0.2, 0.2, 0.0, 0.2, 0.2, 0.2, 0.0, 0.7], &[0.0; 8]),
+            (
+                &[1e-6, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.1],
+                &[1e9, 1.0, 0.0, 2.0, 5.0, 5.0, 5.0, 1e-9],
+            ),
+            (
+                &[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5],
+                &[1.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 1e3],
+            ),
         ];
         let f = [3.0, -1.0, 0.5, 7.0, 2.0, -4.0, 11.0, 0.25];
-        let want = f.iter().sum::<f64>() / f.len() as f64;
         let steps = 2_000_000;
-        for imp in cases {
+        for (worth, imp) in cases {
+            let want: f64 = worth.iter().zip(f).map(|(w, f)| w * f).sum();
             let mut got = 0.0;
             for k in 0..steps {
-                let (j, factor) = pick(imp, (k as f64 + 0.5) / steps as f64);
-                assert!(factor.is_finite() && factor > 0.0);
-                assert!(factor <= (1.0 + DEFENSIVE) / DEFENSIVE + 1e-12);
+                let (j, factor) = pick(worth, imp, (k as f64 + 0.5) / steps as f64);
+                assert!(worth[j] > 0.0, "kept a candidate of worth 0");
                 got += factor * f[j];
             }
             got /= steps as f64;
             assert!(
-                (got - want).abs() < 1e-4 * want.abs().max(1.0),
-                "{imp:?}: {got} vs {want}"
+                (got - want).abs() < 1e-4 * (1.0 + want.abs()),
+                "{worth:?} {imp:?}: {got} vs {want}"
             );
+        }
+        assert_eq!(pick(&[0.0; 4], &[1.0; 4], 0.5), (0, 0.0));
+    }
+
+    #[test]
+    fn azimuth_of_inverts_the_rotation() {
+        let mut next = uniforms(7);
+        let mut dirs: Vec<[f64; 3]> = vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]];
+        for _ in 0..200 {
+            let z: f64 = 2.0 * next() - 1.0;
+            let r = (1.0 - z * z).sqrt();
+            let p = std::f64::consts::TAU * next();
+            dirs.push([r * p.cos(), r * p.sin(), z]);
+        }
+        for (i, &u) in dirs.iter().enumerate() {
+            for &d in dirs.iter().skip(i + 1).take(20) {
+                let mu = (u[0] * d[0] + u[1] * d[1] + u[2] * d[2]).clamp(-1.0, 1.0);
+                if mu.abs() > 1.0 - 1e-9 {
+                    continue;
+                }
+                let back = rotate_direction_fast(u[0], u[1], u[2], mu, azimuth_of(u, mu, d));
+                for a in 0..3 {
+                    assert!((back[a] - d[a]).abs() < 1e-9, "{u:?} {d:?} {back:?}");
+                }
+            }
+        }
+    }
+
+    /// The kept outcome's factor times `f` of its direction, averaged over
+    /// `samples` aimed draws with an outcome toward `target`, and the plain
+    /// physical mean of `f`, each with its standard error, and how many
+    /// aimed draws kept a direction into the box.
+    #[allow(clippy::type_complexity)]
+    fn aimed_and_physical(
+        draw: impl Fn(&mut rand::rngs::StdRng) -> (f64, f64, u32) + Copy,
+        trial_density: &dyn Fn(f64) -> (f64, f64),
+        offset: f64,
+        samples: usize,
+    ) -> ((f64, f64), (f64, f64), usize) {
+        use rand::SeedableRng;
+        let target = Target {
+            cell: None,
+            lo: [2.0, -1.0, 8.0],
+            hi: [4.0, 1.0, 10.0],
+            point: [3.0, 0.0, 9.0],
+            chord: 1.0,
+        };
+        let pos = [0.0, 0.0, 0.0];
+        let n = (0.3f64 * 0.3 + 0.2 * 0.2 + 0.9 * 0.9).sqrt();
+        let u = [0.3 / n, -0.2 / n, 0.9 / n];
+        let in_box =
+            |dir: [f64; 3]| ray_box(pos, dir, target.lo, target.hi).is_some_and(|(e, l)| l > e);
+        let f = |dir: [f64; 3]| {
+            if in_box(dir) {
+                200.0 * (1.0 + dir[0])
+            } else {
+                1.0 + dir[2]
+            }
+        };
+        let toward = Toward { trial_density };
+        let mean_err = |sum: f64, sq: f64, n: usize| {
+            let m = sum / n as f64;
+            (m, ((sq / n as f64 - m * m) / n as f64).sqrt())
+        };
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        let (mut sum, mut sq, mut kept_in_box) = (0.0, 0.0, 0);
+        for _ in 0..samples {
+            let aimed = choose(
+                std::slice::from_ref(&target),
+                pos,
+                u,
+                offset,
+                &mut rng,
+                draw,
+                Some(&toward),
+                |dir, _| (if in_box(dir) { 1e3 } else { 1.0 }, false),
+            );
+            let dir = rotate_direction_fast(u[0], u[1], u[2], aimed.mu, aimed.phi + offset);
+            kept_in_box += usize::from(in_box(dir));
+            let x = aimed.factor * f(dir);
+            sum += x;
+            sq += x * x;
+        }
+        let aimed = mean_err(sum, sq, samples);
+        let (mut sum, mut sq) = (0.0, 0.0);
+        let physical = 10 * samples;
+        for _ in 0..physical {
+            let (mu, _, _) = draw(&mut rng);
+            let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
+            let x = f(rotate_direction_fast(u[0], u[1], u[2], mu, phi));
+            sum += x;
+            sq += x * x;
+        }
+        (aimed, mean_err(sum, sq, physical), kept_in_box)
+    }
+
+    /// An aimed scatter or emission with an outcome drawn toward a box
+    /// target leaves the expectation of any function of the outgoing
+    /// direction unchanged: against direct physical sampling, for a
+    /// function large in the box's narrow cone and an importance that
+    /// favours it, both for a Klein-Nishina sampler with a rejection step
+    /// of unknown acceptance (the photon heading at azimuth + pi) and for
+    /// even emission.
+    #[test]
+    fn outcomes_toward_a_target_leave_expectations_unchanged() {
+        use yamc_element::photon::{klein_nishina, klein_nishina_density};
+        let alpha = 0.3;
+        let accept = |mu: f64| 0.2 + 0.8 * (0.5 * (1.0 + mu)).powi(3);
+        let compton = move |rng: &mut rand::rngs::StdRng| {
+            let mut trials = 0;
+            loop {
+                trials += 1;
+                let (alpha_out, mu) = klein_nishina(alpha, rng);
+                if rng.random::<f64>() < accept(mu) {
+                    return (mu, alpha_out, trials);
+                }
+            }
+        };
+        let compton_density = move |mu: f64| (klein_nishina_density(alpha, mu) * accept(mu), 0.0);
+        let even = |rng: &mut rand::rngs::StdRng| (rng.random_range(-1.0..1.0), 0.0, 1);
+        let even_density = |_mu: f64| (0.5, 0.0);
+        let samples = 200_000;
+        for (name, result) in [
+            (
+                "compton",
+                aimed_and_physical(compton, &compton_density, std::f64::consts::PI, samples),
+            ),
+            (
+                "even",
+                aimed_and_physical(even, &even_density, 0.0, samples),
+            ),
+        ] {
+            let ((aimed, aimed_err), (physical, physical_err), kept_in_box) = result;
+            let sigma = aimed_err.hypot(physical_err);
+            assert!(
+                sigma < 0.01 * physical,
+                "{name}: {aimed_err} {physical_err}"
+            );
+            assert!(
+                (aimed - physical).abs() < 4.0 * sigma,
+                "{name}: aimed {aimed} +- {aimed_err}, physical {physical} +- {physical_err}"
+            );
+            // The box's cone is kept far more often than physically.
+            assert!(kept_in_box > samples / 2, "{name}: {kept_in_box}");
         }
     }
 

@@ -2,7 +2,7 @@
 //! channels, TTB photon banking, and fluorescence/Auger collection.
 
 use super::*;
-use crate::transport::scatter_aim::ScatterAim;
+use crate::transport::scatter_aim::{ScatterAim, Toward};
 
 /// What one photon collision did, for the tallies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,9 +259,16 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
     let (mu, phi) = match aim {
         Some(aim) => {
             let energy = particle.energy;
-            let aimed = aim.resample(particle, 0.0, rng, |rng| {
-                (element.rayleigh_scatter(alpha, rng), energy)
-            });
+            // No draw toward the targets: the coherent density is sharply
+            // forward at high energy, and an even draw over a target's box
+            // seldom lands in the peak but carries a large share when it does.
+            let aimed = aim.resample(
+                particle,
+                0.0,
+                rng,
+                |rng| (element.rayleigh_scatter(alpha, rng), energy, 1),
+                None,
+            );
             particle.weight *= aimed.factor;
             collision.weight_factor = aimed.factor;
             collision.streams = aimed.streams;
@@ -298,18 +305,33 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
 ) -> PhotonCollision {
     let mut bank_second_photon_energy = 0.0;
     let mut bremsstrahlung = BankedBremsstrahlung::default();
-    // An aimed scatter keeps one of several (cosine, azimuth) draws, then
-    // draws the Doppler shift for the cosine kept, as the physical sampler
-    // does; the photon heads at azimuth + pi. The weight takes the factor
-    // before any secondary is banked, so they carry it too.
+    // An aimed scatter keeps one of several (cosine, azimuth) draws, from
+    // the physical sampler and toward the targets, then draws the Doppler
+    // shift for the cosine kept, as the physical sampler does; the photon
+    // heads at azimuth + pi. The weight takes the factor before any
+    // secondary is banked, so they carry it too.
     let mut weight_factor = 1.0;
     let mut streams = false;
     let (alpha_out, mu, i_shell, aimed_phi) = match aim {
         Some(aim) => {
-            let aimed = aim.resample(particle, std::f64::consts::PI, rng, |rng| {
-                let (alpha_out, mu) = element.compton_angle(alpha, rng);
-                (mu, alpha_out * MASS_ELECTRON_EV)
-            });
+            let trial_density = |mu: f64| {
+                (
+                    element.compton_trial_density(alpha, mu),
+                    alpha / (1.0 + alpha * (1.0 - mu)) * MASS_ELECTRON_EV,
+                )
+            };
+            let aimed = aim.resample(
+                particle,
+                std::f64::consts::PI,
+                rng,
+                |rng| {
+                    let (alpha_out, mu, trials) = element.compton_angle_counted(alpha, rng);
+                    (mu, alpha_out * MASS_ELECTRON_EV, trials)
+                },
+                Some(&Toward {
+                    trial_density: &trial_density,
+                }),
+            );
             particle.weight *= aimed.factor;
             weight_factor = aimed.factor;
             streams = aimed.streams;
