@@ -2524,9 +2524,6 @@ pub(crate) fn count_unchecked_crossings(
     let Some(maps) = ctx.ww_maps else {
         return;
     };
-    if particle.streaming {
-        return;
-    }
     let Some(index) = ctx
         .weight_windows
         .iter()
@@ -2633,11 +2630,6 @@ pub(crate) fn apply_window_at<T: Tracker>(
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
-    // A photon an aimed scatter sent streaming toward a tally region keeps
-    // the weight the aim gave it until its next collision.
-    if particle.streaming {
-        return;
-    }
     use crate::ww_maps::{log_distance_outside, MapField, Side};
     let Some((lower, upper)) =
         bin.and_then(|b| ww.bounds_toward(b, particle.position, particle.direction))
@@ -2653,6 +2645,13 @@ pub(crate) fn apply_window_at<T: Tracker>(
     // `bounds_at` returned a window, so the bin is known.
     let bin = bin.unwrap_or_default();
     let w = particle.weight;
+    // A photon an aimed scatter sent streaming toward a tally region is not
+    // rouletted until its next collision: the windows cannot see where it
+    // heads. Above its window it splits as any other, so one crossing
+    // material on its way is not carried to the region whole.
+    if particle.streaming && w <= upper {
+        return;
+    }
     if let Some(map) = map {
         map.add(MapField::Checks, bin, 1);
         // The weight floor plays before the window, so only a weight above
@@ -3582,6 +3581,62 @@ mod tests {
         assert_eq!(auger.len(), 1);
         assert_eq!(auger[0].0, 3000.0);
         assert_eq!(auger[0].1, [0.0, 0.0, 1.0]);
+    }
+
+    /// A streaming photon is not rouletted below its window but splits
+    /// above it, as a photon that is not streaming does.
+    #[test]
+    fn a_streaming_photon_splits_above_its_window_but_is_not_rouletted() {
+        let ww = crate::variance_reduction::WeightWindowBounds {
+            mesh: yamc_tallies::RegularRectangularMesh::new([0.0; 3], [1.0; 3], [1, 1, 1]),
+            particle: ParticleType::Photon,
+            energy_bins: None,
+            lower_bounds: vec![0.1],
+            upper_bounds: vec![0.5],
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: crate::variance_reduction::DEFAULT_CROSSING_FACTOR,
+            interpolated: false,
+            scatter_aim: true,
+            direction_lobes: None,
+        };
+        let cell = make_cell(1);
+        let mut rng = crate::util::fast_rng::FastRng::new(7);
+        let check = |weight: f64, streaming: bool, rng: &mut crate::util::fast_rng::FastRng| {
+            let mut photon = Particle::new([0.5; 3], [0.0, 0.0, 1.0], 1.0e6);
+            photon.particle_type = ParticleType::Photon;
+            photon.weight = weight;
+            photon.streaming = streaming;
+            let mut bank = ParticleBank::new();
+            apply_window_at(
+                &ww,
+                None,
+                Some(0),
+                1.0,
+                &mut photon,
+                &cell,
+                rng,
+                &mut bank,
+                &mut crate::track::NoOpTracker,
+            );
+            (photon, bank.len())
+        };
+        // Below the window: rouletted unless streaming.
+        let mut killed = 0;
+        for _ in 0..200 {
+            let (photon, copies) = check(1e-3, true, &mut rng);
+            assert!(photon.alive && photon.weight == 1e-3 && copies == 0);
+            killed += usize::from(!check(1e-3, false, &mut rng).0.alive);
+        }
+        assert!(killed > 150, "{killed} of 200 rouletted");
+        // Above the window: split either way, the weight kept.
+        for streaming in [true, false] {
+            let (photon, copies) = check(2.0, streaming, &mut rng);
+            assert_eq!(copies, 3, "streaming {streaming}");
+            assert!((photon.weight * 4.0 - 2.0).abs() < 1e-12);
+        }
     }
 
     #[test]
