@@ -259,15 +259,20 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
     let (mu, phi) = match aim {
         Some(aim) => {
             let energy = particle.energy;
-            // No draw toward the targets: the coherent density is sharply
-            // forward at high energy, and an even draw over a target's box
-            // seldom lands in the peak but carries a large share when it does.
+            // The coherent density is sharply forward at high energy: a draw
+            // toward a target's box seldom lands in the peak, so the
+            // outcomes are weighed by the balance heuristic, which keeps one
+            // that does from carrying a large share.
+            let trial_density = |mu: f64| (element.rayleigh_density(alpha, mu), energy);
             let aimed = aim.resample(
                 particle,
                 0.0,
                 rng,
                 |rng| (element.rayleigh_scatter(alpha, rng), energy, 1),
-                None,
+                &Toward {
+                    trial_density: &trial_density,
+                    balanced: true,
+                },
             );
             particle.weight *= aimed.factor;
             collision.weight_factor = aimed.factor;
@@ -328,9 +333,10 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
                     let (alpha_out, mu, trials) = element.compton_angle_counted(alpha, rng);
                     (mu, alpha_out * MASS_ELECTRON_EV, trials)
                 },
-                Some(&Toward {
+                &Toward {
                     trial_density: &trial_density,
-                }),
+                    balanced: false,
+                },
             );
             particle.weight *= aimed.factor;
             weight_factor = aimed.factor;
@@ -675,4 +681,78 @@ fn photon_pair_production<R: rand::Rng + ?Sized>(
         bank_second_photon_energy,
         bremsstrahlung,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// The coherent cosine density an aimed scatter weighs its draws by
+    /// matches the cosines `rayleigh_scatter` draws, on even bins in the
+    /// cosine and on bins in log(1 - mu) for the forward peak.
+    #[test]
+    fn rayleigh_density_matches_the_sampler() {
+        use rand::SeedableRng;
+        let mut checked = 0;
+        for name in ["W", "Fe"] {
+            let path = format!("tests/{name}.arrow");
+            if !std::path::Path::new(&path).exists() {
+                eprintln!("Skipping: {path} not found");
+                continue;
+            }
+            let element = yamc_element::photon_arrow::read_photon_interaction_from_arrow(
+                std::path::Path::new(&path),
+            )
+            .unwrap();
+            for alpha in [0.01, 0.1, 0.5, 2.5] {
+                const BINS: usize = 20;
+                let even = |mu: f64| (((mu + 1.0) / 2.0 * BINS as f64) as usize).min(BINS - 1);
+                let (lo, hi) = (-9.0f64, 2.0f64.log10());
+                let logged = |mu: f64| {
+                    let v = (1.0 - mu).max(1e-300).log10().clamp(lo, hi);
+                    (((v - lo) / (hi - lo) * BINS as f64) as usize).min(BINS - 1)
+                };
+                // Expected bin probabilities, integrated finely in log(1 - mu).
+                let (mut want_even, mut want_log) = ([0.0f64; BINS], [0.0f64; BINS]);
+                let fine = 400_000;
+                let h = (hi - lo) / fine as f64;
+                let mut total = 0.0;
+                for i in 0..fine {
+                    let v = lo + (i as f64 + 0.5) * h;
+                    let w = 10f64.powf(v);
+                    let mu = 1.0 - w;
+                    let p = element.rayleigh_density(alpha, mu) * w * std::f64::consts::LN_10 * h;
+                    total += p;
+                    want_even[even(mu)] += p;
+                    want_log[logged(mu)] += p;
+                }
+                assert!(
+                    (total - 1.0).abs() < 2e-3,
+                    "{name} at alpha {alpha}: density integrates to {total}"
+                );
+                let n = 400_000;
+                let mut rng = rand::rngs::StdRng::seed_from_u64(17);
+                let (mut got_even, mut got_log) = ([0usize; BINS], [0usize; BINS]);
+                for _ in 0..n {
+                    let mu = element.rayleigh_scatter(alpha, &mut rng);
+                    got_even[even(mu)] += 1;
+                    got_log[logged(mu)] += 1;
+                }
+                for (kind, want, got) in [("even", want_even, got_even), ("log", want_log, got_log)]
+                {
+                    for b in 0..BINS {
+                        let p = want[b];
+                        let sd = (n as f64 * p * (1.0 - p)).sqrt().max(1.0);
+                        let z = (got[b] as f64 - n as f64 * p) / sd;
+                        assert!(
+                            z.abs() < 5.0,
+                            "{name} at alpha {alpha}, {kind} bin {b}: {} drawn against {:.1} (z {z:.1})",
+                            got[b],
+                            n as f64 * p
+                        );
+                    }
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "no photon test data found");
+    }
 }

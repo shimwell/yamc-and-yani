@@ -2207,9 +2207,10 @@ fn emit_aimed(
         0.0,
         rng,
         |rng| (rng.random_range(-1.0..1.0), energy, 1),
-        Some(&scatter_aim::Toward {
+        &scatter_aim::Toward {
             trial_density: &trial_density,
-        }),
+            balanced: false,
+        },
     );
     let [ux, uy, uz] = photon.direction;
     photon.direction =

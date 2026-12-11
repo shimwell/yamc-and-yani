@@ -46,6 +46,7 @@ fn synthetic_element() -> PhotonInteraction {
         atomic_number: 10,
         energy: vec![1.0e3, 1.0e8],
         energy_index: Default::default(),
+        coherent_moments: Default::default(),
         coherent_xs: vec![0.0; 2],
         incoherent_xs: vec![0.0; 2],
         photoelectric_total_xs: vec![0.0; 2],

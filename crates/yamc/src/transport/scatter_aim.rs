@@ -60,10 +60,14 @@ use yamc_physics::neutron::interaction::rotate_direction_fast;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 
-/// Outcomes drawn from the physical sampler per aimed scatter that draws
-/// nothing toward the targets (a coherent scatter). Sixteen and thirty-two
-/// did worse than eight on the benchmark cases: more draws find a rare
-/// streaming direction more often, but cost more everywhere.
+/// Outcomes drawn from the physical sampler per aimed coherent scatter,
+/// beside its [`TOWARD`] the targets weighed by the balance heuristic (see
+/// [`Toward::balanced`]). Sixteen and thirty-two did worse than eight on
+/// the benchmark cases: more draws find a rare streaming direction more
+/// often, but cost more everywhere. With two, too few coherent scatters
+/// down a duct were found before the draw toward the targets was added,
+/// and runs behind the coupled offset duct went heavy; with it, two did no
+/// better than eight overall.
 pub(crate) const CANDIDATES: usize = 8;
 /// Outcomes drawn from the physical sampler per aimed scatter that also
 /// draws [`TOWARD`] the targets (an incoherent scatter, a photon emitted
@@ -71,9 +75,8 @@ pub(crate) const CANDIDATES: usize = 8;
 /// exactly, so the physical draws only cover the rest, where the windows'
 /// importance varies slowly. On the benchmark cases two gave a figure of
 /// merit 10% to 30% above eight's through a slab and a dogleg duct and 20%
-/// to 80% above it behind an offset duct. Coherent scatters keep [`CANDIDATES`]:
-/// with fewer, too few of those scattered down a duct were found, and runs
-/// behind the coupled offset duct went heavy.
+/// to 80% above it behind an offset duct. Coherent scatters keep
+/// [`CANDIDATES`].
 pub(crate) const CANDIDATES_WITH_TOWARD: usize = 2;
 const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
 /// Outcomes drawn toward the targets per aimed scatter whose angular
@@ -188,8 +191,20 @@ fn azimuth_of(u: [f64; 3], mu: f64, dir: [f64; 3]) -> f64 {
 pub(crate) struct Toward<'f> {
     /// The density in the cosine of one trial of the physical sampler's
     /// rejection loop times the chance the trial is kept, and the energy
-    /// (eV) a photon leaving at that cosine has.
+    /// (eV) a photon leaving at that cosine has. Balanced, the cosine's
+    /// density itself.
     pub(crate) trial_density: &'f dyn Fn(f64) -> (f64, f64),
+    /// Whether the outcomes are weighed by the balance heuristic: each, a
+    /// physical draw or one toward the boxes, stands for its physical
+    /// density over the mixture of the two (the physical density times the
+    /// number of physical draws plus the box density times [`TOWARD`]), so
+    /// none stands for more than one physical draw's share. For a sharply
+    /// forward density (coherent scattering at high energy), where a draw
+    /// toward a box that lands in the peak would otherwise stand for a
+    /// large share. Otherwise the physical draws heading into a box stand
+    /// for nothing and the draws toward the boxes for their physical
+    /// density over their box density.
+    pub(crate) balanced: bool,
 }
 
 /// Draws the candidates of an aimed scatter or emission at `pos` of a
@@ -211,10 +226,10 @@ fn choose<R: rand::Rng + ?Sized>(
     mut importance: impl FnMut([f64; 3], f64) -> (f64, u8),
 ) -> Aimed {
     const N: usize = CANDIDATES + TOWARD;
-    let c = if toward.is_some() {
-        CANDIDATES_WITH_TOWARD
-    } else {
-        CANDIDATES
+    let c = match toward {
+        Some(t) if t.balanced => CANDIDATES,
+        Some(_) => CANDIDATES_WITH_TOWARD,
+        None => CANDIDATES,
     };
     let [ux, uy, uz] = u;
     // Toward the targets only from outside every box.
@@ -239,6 +254,9 @@ fn choose<R: rand::Rng + ?Sized>(
     let mut worth = [1.0 / c as f64; N];
     let mut imp = [0.0f64; N];
     let mut trials = 0u64;
+    let balanced = toward.is_some_and(|t| t.balanced);
+    // Balanced, the physical draws heading into a box, weighed below.
+    let mut boxed = [None::<[f64; 3]>; N];
     for k in 0..c {
         let (mu, energy, t) = draw(rng);
         trials += u64::from(t);
@@ -246,10 +264,13 @@ fn choose<R: rand::Rng + ?Sized>(
         let dir = rotate_direction_fast(ux, uy, uz, mu, phi + offset);
         drawn[k] = (mu, phi, energy, 0);
         // The directions into a box are left to the outcomes drawn toward
-        // the boxes.
+        // the boxes, or shared with them by the balance heuristic.
         if toward.is_some() && into_box(dir) {
             worth[k] = 0.0;
-            continue;
+            if !balanced {
+                continue;
+            }
+            boxed[k] = Some(dir);
         }
         let (i, streams) = importance(dir, energy);
         drawn[k].3 = streams;
@@ -261,6 +282,49 @@ fn choose<R: rand::Rng + ?Sized>(
         // estimates without bias, independently of the cosine it kept.
         let mean_trials = trials as f64 / c as f64;
         let nt = targets.len() as f64;
+        // A direction's density per unit solid angle of being drawn toward
+        // the boxes: over each box the ray crosses, the volume of the cone
+        // of its crossing over the box's.
+        let cone = |dir: [f64; 3]| {
+            targets
+                .iter()
+                .filter_map(|t| {
+                    hits(dir, t)
+                        .map(|(enter, leave)| (leave.powi(3) - enter.powi(3)) / (3.0 * t.volume()))
+                })
+                .sum::<f64>()
+                / nt
+        };
+        // A pair's axis, its score the same either way round, counts as
+        // drawn at the mean of the densities of its two directions: that
+        // density covers every axis along which either photon heads into a
+        // box, the ones the physical draws leave.
+        let box_of = |dir: [f64; 3]| {
+            if pair {
+                0.5 * (cone(dir) + cone(back(dir)))
+            } else {
+                cone(dir)
+            }
+        };
+        // The balance heuristic's weight of an outcome of physical density
+        // `p` and box density `g` (both per unit solid angle): at most one
+        // physical draw's share, however sharp the physical peak.
+        let balance = |p: f64, g: f64| {
+            let mix = c as f64 * p + TOWARD as f64 * g;
+            if mix > 0.0 {
+                p / mix
+            } else {
+                0.0
+            }
+        };
+        if balanced {
+            for k in 0..c {
+                if let Some(dir) = boxed[k] {
+                    let p = (toward.trial_density)(drawn[k].0).0 / std::f64::consts::TAU;
+                    worth[k] = balance(p, box_of(dir));
+                }
+            }
+        }
         for k in c..c + TOWARD {
             worth[k] = 0.0;
             // A point evenly in the box of an evenly chosen target.
@@ -272,28 +336,7 @@ fn choose<R: rand::Rng + ?Sized>(
                 continue;
             }
             let dir = [d[0] / norm, d[1] / norm, d[2] / norm];
-            // Its density per unit solid angle: over each box the ray
-            // crosses, the volume of the cone of its crossing over the box's.
-            let cone = |dir: [f64; 3]| {
-                targets
-                    .iter()
-                    .filter_map(|t| {
-                        hits(dir, t).map(|(enter, leave)| {
-                            (leave.powi(3) - enter.powi(3)) / (3.0 * t.volume())
-                        })
-                    })
-                    .sum::<f64>()
-                    / nt
-            };
-            // A pair's axis, its score the same either way round, counts
-            // as drawn at the mean of the densities of its two directions:
-            // that density covers every axis along which either photon heads
-            // into a box, the ones the physical draws leave.
-            let box_density = if pair {
-                0.5 * (cone(dir) + cone(back(dir)))
-            } else {
-                cone(dir)
-            };
+            let box_density = box_of(dir);
             let mu = (ux * dir[0] + uy * dir[1] + uz * dir[2]).clamp(-1.0, 1.0);
             let (trial_density, energy) = (toward.trial_density)(mu);
             if box_density.is_nan()
@@ -303,8 +346,12 @@ fn choose<R: rand::Rng + ?Sized>(
             {
                 continue;
             }
-            let density = trial_density * mean_trials / std::f64::consts::TAU;
-            worth[k] = density / (box_density * TOWARD as f64);
+            worth[k] = if balanced {
+                balance(trial_density / std::f64::consts::TAU, box_density)
+            } else {
+                let density = trial_density * mean_trials / std::f64::consts::TAU;
+                density / (box_density * TOWARD as f64)
+            };
             let (i, streams) = importance(dir, energy);
             drawn[k] = (mu, azimuth_of(u, mu, dir) - offset, energy, streams);
             imp[k] = i;
@@ -1028,25 +1075,27 @@ impl ScatterAim<'_> {
     }
 
     /// Draws (cosine, outgoing energy, trial count) triples from the
-    /// physical sampler `draw`, [`CANDIDATES`] of them or, with `toward`,
-    /// [`CANDIDATES_WITH_TOWARD`], each with an even azimuth (the photon
-    /// heading at azimuth + `offset`), and keeps one (see [`pick`]).
+    /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them or, if
+    /// `toward` is balanced, [`CANDIDATES`], each with an even azimuth (the
+    /// photon heading at azimuth + `offset`), and keeps one (see [`pick`]).
     ///
-    /// With `toward`, from outside the targets' boxes, it also draws
-    /// [`TOWARD`] outcomes heading at even points of the boxes (of evenly
-    /// chosen targets), each standing for its physical density over its
-    /// density of being drawn so, over [`TOWARD`], and the physical draws
-    /// heading into a box stand for nothing: each direction is covered
-    /// once, so the expectation is unchanged. A streaming direction too
-    /// narrow for the physical draws to find is then found every time,
-    /// with the small weight its physical density gives it.
+    /// From outside the targets' boxes it also draws [`TOWARD`] outcomes
+    /// heading at even points of the boxes (of evenly chosen targets).
+    /// Each stands for its physical density over its density of being drawn
+    /// so, over [`TOWARD`], and the physical draws heading into a box stand
+    /// for nothing: each direction is covered once, so the expectation is
+    /// unchanged. A streaming direction too narrow for the physical draws
+    /// to find is then found every time, with the small weight its physical
+    /// density gives it. Balanced, every outcome stands for its physical
+    /// density over the two ways of drawing it combined (see
+    /// [`Toward::balanced`]).
     pub(crate) fn resample<R: rand::Rng + ?Sized>(
         &self,
         particle: &Particle,
         offset: f64,
         rng: &mut R,
         draw: impl FnMut(&mut R) -> (f64, f64, u32),
-        toward: Option<&Toward>,
+        toward: &Toward,
     ) -> Aimed {
         let pos = particle.position;
         let mut fallback = None;
@@ -1058,7 +1107,7 @@ impl ScatterAim<'_> {
             false,
             rng,
             draw,
-            toward,
+            Some(toward),
             |dir, energy| {
                 // A candidate without a window (its energy outside the
                 // bins) takes the importance of the photon before the
@@ -1119,6 +1168,7 @@ impl ScatterAim<'_> {
             |rng| (rng.random_range(-1.0..1.0), energy, 1),
             Some(&Toward {
                 trial_density: &trial_density,
+                balanced: false,
             }),
             |dir, _| {
                 let (i, streams) = one(dir);
@@ -1211,6 +1261,7 @@ mod tests {
     fn aimed_and_physical(
         draw: impl Fn(&mut rand::rngs::StdRng) -> (f64, f64, u32) + Copy,
         trial_density: &dyn Fn(f64) -> (f64, f64),
+        balanced: bool,
         offset: f64,
         samples: usize,
     ) -> ((f64, f64), (f64, f64), usize) {
@@ -1234,7 +1285,10 @@ mod tests {
                 1.0 + dir[2]
             }
         };
-        let toward = Toward { trial_density };
+        let toward = Toward {
+            trial_density,
+            balanced,
+        };
         let mean_err = |sum: f64, sq: f64, n: usize| {
             let m = sum / n as f64;
             (m, ((sq / n as f64 - m * m) / n as f64).sqrt())
@@ -1297,15 +1351,40 @@ mod tests {
         let compton_density = move |mu: f64| (klein_nishina_density(alpha, mu) * accept(mu), 0.0);
         let even = |rng: &mut rand::rngs::StdRng| (rng.random_range(-1.0..1.0), 0.0, 1);
         let even_density = |_mu: f64| (0.5, 0.0);
+        // Sharply forward, as coherent scattering is at high energy: density
+        // k e^(k (mu - 1)) / (1 - e^(-2k)), drawn by inverting its
+        // distribution.
+        let k = 30.0f64;
+        let peaked = move |rng: &mut rand::rngs::StdRng| {
+            let x: f64 = rng.random();
+            let mu = 1.0 + (x + (1.0 - x) * (-2.0 * k).exp()).ln() / k;
+            (mu.clamp(-1.0, 1.0), 0.0, 1)
+        };
+        let peaked_density =
+            move |mu: f64| (k * (k * (mu - 1.0)).exp() / (1.0 - (-2.0 * k).exp()), 0.0);
         let samples = 200_000;
         for (name, result) in [
             (
                 "compton",
-                aimed_and_physical(compton, &compton_density, std::f64::consts::PI, samples),
+                aimed_and_physical(
+                    compton,
+                    &compton_density,
+                    false,
+                    std::f64::consts::PI,
+                    samples,
+                ),
             ),
             (
                 "even",
-                aimed_and_physical(even, &even_density, 0.0, samples),
+                aimed_and_physical(even, &even_density, false, 0.0, samples),
+            ),
+            (
+                "even, balanced",
+                aimed_and_physical(even, &even_density, true, 0.0, samples),
+            ),
+            (
+                "peaked, balanced",
+                aimed_and_physical(peaked, &peaked_density, true, 0.0, samples),
             ),
         ] {
             let ((aimed, aimed_err), (physical, physical_err), kept_in_box) = result;
@@ -1356,6 +1435,7 @@ mod tests {
         let trial_density = |_mu: f64| (0.5, 0.0);
         let toward = Toward {
             trial_density: &trial_density,
+            balanced: false,
         };
         let mean_err = |sum: f64, sq: f64, n: usize| {
             let m = sum / n as f64;

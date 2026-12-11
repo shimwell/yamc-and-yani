@@ -208,6 +208,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         index: 0,
         atomic_number: z,
         energy_index: crate::photon::LnGridIndex::new(&energy),
+        coherent_moments: Default::default(),
         energy,
         coherent_xs,
         incoherent_xs,
