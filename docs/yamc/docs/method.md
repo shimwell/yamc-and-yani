@@ -531,8 +531,10 @@ An outcome's importance is the larger of the inverse lower bound of its
 window toward its direction and its streaming importance: the expected
 uncollided track length $L$ along its ray in a target region, over the
 region's mean chord $\bar c$ and the lower bound $w_t$ at the region,
-$L / (\bar c\, w_t)$. A photon kept for its streaming importance passes the
-window checks by until its next collision. A region is in sight of a bin
+$L / (\bar c\, w_t)$. A photon kept for its streaming importance is not
+rouletted until its next collision, though above its window it splits as
+any photon does (never in a void), so one that crosses material on its way
+is not carried to the region whole. A region is in sight of a bin
 when an uncollided ray from the bin reaches it within 5 mean free paths at
 100 keV, and a bin aims only at a region at least twice as important. See
 [Aimed photon scatters](weight_windows.md#aimed-photon-scatters).

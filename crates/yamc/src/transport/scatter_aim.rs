@@ -22,9 +22,11 @@
 //! uncollided track length in a target along its ray, over the target's
 //! mean chord, times the inverse window at the target. Targets are the
 //! cells of the photon cell tallies and the boxes of the photon mesh
-//! tallies. A photon kept for its streaming importance passes the window
-//! checks by until its next collision, so it reaches the target with the
-//! weight the factor gave it instead of being rouletted on the way.
+//! tallies. A photon kept for its streaming importance is not rouletted
+//! until its next collision, so it reaches the target with the weight the
+//! factor gave it instead of being rouletted on the way. Above its window it
+//! splits as any photon does, so one crossing material is not carried to the
+//! target whole.
 //!
 //! The physical draws find a streaming direction only as often as the
 //! physics sends a photon there, and when one does, the factor it keeps is
@@ -1010,8 +1012,8 @@ pub(crate) struct Aimed {
     pub(crate) energy: f64,
     /// What the weight is multiplied by.
     pub(crate) factor: f64,
-    /// Whether its streaming importance chose it: the photon then passes
-    /// the window checks by until its next collision.
+    /// Whether its streaming importance chose it: the photon is then not
+    /// rouletted until its next collision.
     pub(crate) streams: bool,
     /// For a pair (see [`ScatterAim::resample_pair`]), the same for the
     /// photon heading the other way.

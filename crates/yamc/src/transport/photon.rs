@@ -23,8 +23,7 @@ pub(crate) struct PhotonCollision {
     /// take it too.
     pub weight_factor: f64,
     /// Whether an aimed scatter kept its outcome for its streaming
-    /// importance: the photon passes the window checks by until its next
-    /// collision.
+    /// importance: the photon is not rouletted until its next collision.
     pub streams: bool,
 }
 

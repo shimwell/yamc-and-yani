@@ -170,8 +170,9 @@ pub struct Particle {
     /// particle a reaction makes does not.
     pub decay_class: u32,
     /// Set on a photon an aimed scatter sent toward a tally region it can
-    /// reach uncollided: window checks pass it by until its next collision,
-    /// so it arrives with the weight the aim gave it.
+    /// reach uncollided: window checks do not roulette it until its next
+    /// collision, so it arrives with the weight the aim gave it. Above its
+    /// window it still splits.
     pub streaming: bool,
     /// Collision history for debugging (only populated when debug_history feature is enabled)
     #[cfg(feature = "debug_history")]
