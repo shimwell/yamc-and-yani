@@ -682,7 +682,9 @@ pub(crate) fn research_env(name: &str, default: f64) -> f64 {
 }
 
 /// RESEARCH: time (ns) and counts: sight tests, aimed resamples.
-pub(crate) static STATS: [std::sync::atomic::AtomicU64; 4] = [
+pub(crate) static STATS: [std::sync::atomic::AtomicU64; 6] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
     std::sync::atomic::AtomicU64::new(0),
     std::sync::atomic::AtomicU64::new(0),
     std::sync::atomic::AtomicU64::new(0),
@@ -1020,6 +1022,159 @@ impl ScatterAimSetup {
         ww: &WeightWindowBounds,
         geometry: &GeometryKind,
         bin: usize,
+        _lower: f64,
+        gain: f64,
+    ) -> bool {
+        match wa.sight.get(bin).map(|s| s.load(Ordering::Relaxed)) {
+            None | Some(1) => return false,
+            Some(2) => return true,
+            _ => {}
+        }
+        if research_env("YAMC_SIGHT_PER_BIN", 0.0) > 0.0 {
+            return self.in_sight_gain_one(wa, ww, geometry, bin, _lower, gain);
+        }
+        self.decide_voxel_gain(wa, ww, geometry, bin % ww.num_voxels(), gain);
+        wa.sight[bin].load(Ordering::Relaxed) == 2
+    }
+
+    /// RESEARCH: decides the sight of every energy group of `voxel` at
+    /// once (see `in_sight_gain_one`), one geometry walk per ray for all
+    /// the groups still open, each with its own optical depth.
+    fn decide_voxel_gain(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        voxel: usize,
+        gain: f64,
+    ) {
+        const MAXG: usize = 64;
+        let nv = ww.num_voxels();
+        let groups = wa.best.len();
+        let ng = groups.min(MAXG);
+        let mut open = [false; MAXG];
+        let mut seen = [false; MAXG];
+        let mut energy = [0.0f64; MAXG];
+        let mut need = [0.0f64; MAXG];
+        for g in 0..ng {
+            let lower = ww.bounds_at(g * nv + voxel).map_or(-1.0, |b| b.0);
+            if lower.is_nan() || lower <= 0.0 || wa.best[g] * lower < MIN_GAIN {
+                continue;
+            }
+            open[g] = true;
+            energy[g] = match ww.energy_bins.as_ref() {
+                Some(b) if g + 1 < b.len() => (b[g].max(1e-5) * b[g + 1]).sqrt(),
+                _ => self.sight_energy,
+            };
+            need[g] = gain / lower;
+        }
+        let shape = ww.mesh.shape();
+        let idx = [
+            voxel % shape[0],
+            (voxel / shape[0]) % shape[1],
+            voxel / (shape[0] * shape[1]),
+        ];
+        let ll = ww.mesh.lower_left();
+        let w = ww.mesh.width();
+        let mut next = uniforms(voxel as u64);
+        'search: for _ in 0..SIGHT_POINTS {
+            let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
+            for k in 0..SIGHT_TARGET_POINTS {
+                if !open[..ng].iter().any(|&o| o) {
+                    break 'search;
+                }
+                let t = k % self.targets.len();
+                let target = &self.targets[t];
+                let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
+                let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if n <= 0.0 {
+                    for g in 0..ng {
+                        if open[g] {
+                            seen[g] = true;
+                            open[g] = false;
+                        }
+                    }
+                    break 'search;
+                }
+                let dir = [d[0] / n, d[1] / n, d[2] / n];
+                let Some((enter, leave)) = ray_box(p, dir, target.lo, target.hi) else {
+                    continue;
+                };
+                let mut act = [false; MAXG];
+                let mut any = false;
+                for g in 0..ng {
+                    let sc = wa.scale[t * groups + g];
+                    if open[g] && sc > 0.0 && (leave - enter) * sc >= need[g] {
+                        act[g] = true;
+                        any = true;
+                    }
+                }
+                if !any {
+                    continue;
+                }
+                let traced = act;
+                let mut tau = [0.0f64; MAXG];
+                let mut len = [0.0f64; MAXG];
+                walk(geometry, 0, p, dir, |cell, s, d| {
+                    let end = s + d;
+                    let span = match target.cell {
+                        Some(c) if c == cell => Some((s, end)),
+                        Some(_) => None,
+                        None => Some((s.max(enter), end.min(leave))),
+                    };
+                    let mut go = false;
+                    for g in 0..ng {
+                        if !act[g] {
+                            continue;
+                        }
+                        let sigma = self.sigma_at(cell, energy[g]);
+                        if let Some((u0, u1)) = span
+                            && u1 > u0
+                        {
+                            let l = u1 - u0;
+                            let through = if sigma * l > 1e-9 {
+                                (1.0 - (-sigma * l).exp()) / sigma
+                            } else {
+                                l
+                            };
+                            len[g] += (-(tau[g] + sigma * (u0 - s))).exp() * through;
+                        }
+                        tau[g] += sigma * d;
+                        let sc = wa.scale[t * groups + g];
+                        let reached = len[g] * sc >= need[g];
+                        let can = (len[g] + (-tau[g]).exp() * (leave - end.max(enter)).max(0.0))
+                            * sc
+                            * BEAT_MARGIN
+                            > need[g];
+                        if reached || tau[g] > TRACE_TAU || end >= leave || !can {
+                            act[g] = false;
+                        } else {
+                            go = true;
+                        }
+                    }
+                    go
+                });
+                for g in 0..ng {
+                    if traced[g] && len[g] * wa.scale[t * groups + g] >= need[g] {
+                        seen[g] = true;
+                        open[g] = false;
+                    }
+                }
+            }
+        }
+        for g in 0..groups {
+            let state = if g < ng && seen[g] { 2 } else { 1 };
+            wa.sight[g * nv + voxel].store(state, Ordering::Relaxed);
+        }
+    }
+
+    fn in_sight_gain_one(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        bin: usize,
         lower: f64,
         gain: f64,
     ) -> bool {
@@ -1267,7 +1422,7 @@ impl ScatterAim<'_> {
                 (i, u8::from(streams))
             },
         );
-        stat(2, t0);
+        stat(if toward.is_none() { 4 } else { 2 }, t0);
         aimed
     }
 

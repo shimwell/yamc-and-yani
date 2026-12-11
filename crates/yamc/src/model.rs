@@ -5299,8 +5299,8 @@ impl Model {
                     .map(|x| x.swap(0, std::sync::atomic::Ordering::Relaxed))
                     .collect();
                 eprintln!(
-                    "naim stats (previous run): sight {:.3} s over {} bins, resample {:.3} s over {}",
-                    st[0] as f64 * 1e-9, st[1], st[2] as f64 * 1e-9, st[3]
+                    "naim stats (previous run): sight {:.3} s over {} bins, resample {:.3} s over {}, without toward (hydrogen) {:.3} s over {}",
+                    st[0] as f64 * 1e-9, st[1], st[2] as f64 * 1e-9, st[3], st[4] as f64 * 1e-9, st[5]
                 );
             }
             let transport_ctx = TransportCtx {

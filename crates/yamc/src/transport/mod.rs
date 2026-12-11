@@ -2627,6 +2627,11 @@ pub(crate) fn apply_crossing_check<T: Tracker>(
     }
 }
 
+fn stream_skip_all() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var_os("YAMC_STREAM_SKIP_ALL").is_some())
+}
+
 /// Apply `ww` to `particle` as if it were in window bin `bin` (`None`
 /// outside the mesh or the energy bins): split it above the window, roulette
 /// it at or below it or below the weight floor, and count what happened.
@@ -2644,11 +2649,6 @@ pub(crate) fn apply_window_at<T: Tracker>(
     particle_bank: &mut ParticleBank,
     tracker: &mut T,
 ) {
-    // A photon an aimed scatter sent streaming toward a tally region keeps
-    // the weight the aim gave it until its next collision.
-    if particle.streaming {
-        return;
-    }
     use crate::ww_maps::{log_distance_outside, MapField, Side};
     let Some((lower, upper)) =
         bin.and_then(|b| ww.bounds_toward(b, particle.position, particle.direction))
@@ -2664,6 +2664,13 @@ pub(crate) fn apply_window_at<T: Tracker>(
     // `bounds_at` returned a window, so the bin is known.
     let bin = bin.unwrap_or_default();
     let w = particle.weight;
+    // RESEARCH: a particle an aimed scatter sent streaming toward a tally
+    // region is not rouletted until its next collision (the windows cannot
+    // see where it heads), but splits above its window as any other. With
+    // YAMC_STREAM_SKIP_ALL the old behaviour: no check at all.
+    if particle.streaming && (w <= upper || stream_skip_all()) {
+        return;
+    }
     if let Some(map) = map {
         map.add(MapField::Checks, bin, 1);
         // The weight floor plays before the window, so only a weight above
