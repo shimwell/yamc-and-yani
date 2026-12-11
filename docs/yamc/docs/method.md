@@ -504,9 +504,28 @@ both weights. Their score is the same with the two swapped, so the axis
 drawn toward the boxes counts as drawn at density $\tfrac12 [g(\Omega) +
 g(-\Omega)]$, which covers every axis along which either photon heads into a
 box, and an even axis along which either does stands for nothing.
-Coherent scatters keep to their physical draws: their
-density is sharply forward at high energy, so an even draw over a box seldom
-lands in the peak and carries a large share when it does.
+A coherent scatter also draws one outcome toward the boxes, beside its
+eight physical ones. Its density is sharply forward at high energy, so a
+draw toward a box seldom lands in the peak, and with $a_0 = p/g$ one that
+does would stand for a large share of the expectation. Its candidates are
+weighed by the balance heuristic instead: each, physical or drawn toward
+the boxes, stands for
+
+$$a_j = \frac{p(\Omega_j)}{n\, p(\Omega_j) + g(\Omega_j)},$$
+
+which is $1/n$ for a physical draw whose ray misses every box and at most
+$1/n$ for any candidate, however sharp the peak, and $\sum_j a_j f(x_j)$
+still has the expectation of $f$. This needs $p$ exactly. The coherent
+sampler draws $t = x^2$ evenly in the integrated form factor $F(t)$ up to
+$t_{\max}$, sets $\mu = 1 - 2t/t_{\max}$ and keeps it with probability
+$(1 + \mu^2)/2$, so
+
+$$p(\Omega) = \frac{F'(t)\, t_{\max}\, (1 + \mu^2)}{8 \pi K}, \qquad
+K = \int_0^{t_{\max}} F'(t) \left(1 - \frac{2t}{t_{\max}} +
+\frac{2t^2}{t_{\max}^2}\right) dt,$$
+
+where $F$ is interpolated linearly between its tabulated points, so $F'$ is
+constant between them and $K$ follows from cumulative sums over the table.
 
 An outcome's importance is the larger of the inverse lower bound of its
 window toward its direction and its streaming importance: the expected

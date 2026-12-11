@@ -429,6 +429,10 @@ pub struct PhotonInteraction {
     // ------------------------------------------------------------------
     /// Integrated coherent scattering form factor F(x, Z).
     pub coherent_int_form_factor: Tabulated1D,
+    /// Per point of `coherent_int_form_factor`, the integrals from 0 of
+    /// t dF and t^2 dF (t = x^2), built on first use by
+    /// [`Self::rayleigh_density`].
+    pub coherent_moments: std::sync::OnceLock<Vec<[f64; 2]>>,
     /// Incoherent scattering factor S(x, Z).
     pub incoherent_form_factor: Tabulated1D,
 
@@ -936,6 +940,63 @@ impl PhotonInteraction {
                 return mu;
             }
         }
+    }
+
+    /// The density of the cosine [`Self::rayleigh_scatter`] draws at `alpha`,
+    /// exactly as it draws it: x^2 = t from the integrated form factor up to
+    /// t_max = (alpha m_e c^2 / hc)^2 (linear between the table's points,
+    /// so dF/dt is constant between them), mu = 1 - 2 t / t_max, kept with
+    /// probability (1 + mu^2) / 2. The acceptance probability normalises
+    /// it: with c = dF/dt, the integral of c (1 - 2t/t_max + 2t^2/t_max^2)
+    /// dt to t_max over F(t_max), from the cumulative moments of dF.
+    pub fn rayleigh_density(&self, alpha: f64, mu: f64) -> f64 {
+        let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
+        let n = x.len();
+        let t_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
+        if n < 2 || t_max.is_nan() || t_max <= 0.0 || !(-1.0..=1.0).contains(&mu) {
+            return 0.0;
+        }
+        let moments = self.coherent_moments.get_or_init(|| {
+            let mut out = Vec::with_capacity(n);
+            let (mut m1, mut m2) = (0.0, 0.0);
+            out.push([0.0, 0.0]);
+            for j in 0..n - 1 {
+                let (a, b) = (x[j], x[j + 1]);
+                let c = if b > a {
+                    (y[j + 1] - y[j]) / (b - a)
+                } else {
+                    0.0
+                };
+                m1 += c * (b * b - a * a) / 2.0;
+                m2 += c * (b * b * b - a * a * a) / 3.0;
+                out.push([m1, m2]);
+            }
+            out
+        });
+        // The bin holding `t`, with its slope, and the zeroth, first and
+        // second moments of dF from 0 to `t`.
+        let upto = |t: f64| {
+            let i = x.partition_point(|&v| v <= t).saturating_sub(1).min(n - 2);
+            let (a, b) = (x[i], x[i + 1]);
+            let c = if b > a {
+                (y[i + 1] - y[i]) / (b - a)
+            } else {
+                0.0
+            };
+            let s = t.clamp(a, b);
+            let m0 = y[i] + c * (s - a);
+            let m1 = moments[i][0] + c * (s * s - a * a) / 2.0;
+            let m2 = moments[i][1] + c * (s * s * s - a * a * a) / 3.0;
+            (c, m0, m1, m2)
+        };
+        let (_, m0, m1, m2) = upto(t_max);
+        let kept = m0 - 2.0 * m1 / t_max + 2.0 * m2 / (t_max * t_max);
+        if kept.is_nan() || kept <= 0.0 {
+            return 0.0;
+        }
+        let t = 0.5 * (1.0 - mu) * t_max;
+        let (c, ..) = upto(t);
+        c * 0.5 * t_max * 0.5 * (1.0 + mu * mu) / kept
     }
 
     /// Compton (incoherent) scattering -- sample outgoing energy and angle.

@@ -1074,7 +1074,12 @@ found at every scatter, with the small weight the physics gives it, and the
 photons it sends up the duct arrive near the weight the windows expect there.
 Prompt photons emitted evenly by neutron collisions in such a bin are aimed
 the same way when they are born, and so are the two photons of a positron's
-annihilation, together along the axis they share.
+annihilation, together along the axis they share. A coherent scatter keeps
+its eight physical draws and adds one heading at a tally region too. As
+coherent scattering is sharply forward at high energy, each of its outcomes
+counts for the physics' chance of its direction over the chance of drawing
+it either way, so an outcome heading at a region that happens to lie in the
+forward peak cannot carry a large share of a result.
 
 The regions aimed at are the cells of photon tallies binned by cell and the
 boxes of photon tallies binned by a mesh. A tally binned by material or
