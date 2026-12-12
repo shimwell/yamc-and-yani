@@ -1078,9 +1078,10 @@ direction is still covered exactly once, and the physical draws only have to
 cover the directions away from the regions. The streaming direction is then
 found at every scatter, with the small weight the physics gives it, and the
 photons it sends up the duct arrive near the weight the windows expect there.
-Prompt photons emitted evenly by neutron collisions in such a bin are aimed
-the same way when they are born, and so are the two photons of a positron's
-annihilation, together along the axis they share. A coherent scatter keeps
+Prompt photons emitted evenly by neutron collisions in such a bin, and N1S
+decay photons, are aimed the same way when they are born, and so are the two
+photons of a positron's annihilation, together along the axis they share. A
+coherent scatter keeps
 its eight physical draws and adds one heading at a tally region too. As
 coherent scattering is sharply forward at high energy, each of its outcomes
 counts for the physics' chance of its direction over the chance of drawing
@@ -1484,8 +1485,8 @@ The generation does not know the schedule, though. It aims the decay-photon
 windows at the dose of every emitter as the run scores it, before time
 correction (the dose at shutdown after an irradiation long enough to bring
 every emitter to saturation), and its importance pass follows one decay photon
-per collision. On a 40 cm steel slab such windows ran at 14x analog at
-shutdown and 12x a year after it, against 35x and 195x for windows made for
+per collision. On a 40 cm steel slab such windows ran at 25x analog at
+shutdown and 39x a year after it, against 35x and 195x for windows made for
 the schedule, which weigh each emitter by its time correction, and
 ``windows.diagnose()`` notes this (``decay_photons_not_time_corrected``).
 For ``yamc.simulate_shutdown_dose`` (a schedule over one model, its bodies

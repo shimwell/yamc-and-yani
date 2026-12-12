@@ -591,7 +591,7 @@ pub fn check_generation(
                      and its importance pass followed one decay photon per collision. Windows \
                      made for the schedule weigh each emitter by its time correction and follow \
                      several copies of each decay photon: on a 40 cm steel slab, windows from \
-                     this generation ran at 14x analog at shutdown and 12x a year after it, and \
+                     this generation ran at 25x analog at shutdown and 39x a year after it, and \
                      windows made for the schedule at 35x and 195x.",
                 )
                 .suggest(
