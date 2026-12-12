@@ -191,8 +191,10 @@ struct Site {
 }
 
 /// Decay photons emitted uniformly over regions, each (region, emitter) in
-/// proportion to its rate. Every photon carries the total rate as its weight,
-/// so tallies come out per second.
+/// proportion to its rate. Every photon starts at unit weight, as a model's
+/// source particles do, so the weight windows of a photon source fit them,
+/// and the step's tallies are multiplied by the total rate
+/// ([`CellDecaySource::rate`]) to come out per second.
 pub(crate) struct CellDecaySource<'a> {
     geometry: &'a GeometryKind,
     /// The configuration observed.
@@ -207,6 +209,11 @@ pub(crate) struct CellDecaySource<'a> {
 impl<'a> CellDecaySource<'a> {
     fn total(&self) -> f64 {
         self.entries.last().map_or(0.0, |e| e.2)
+    }
+
+    /// The photons emitted per second, what a unit-weight photon stands for.
+    pub(crate) fn rate(&self) -> f64 {
+        self.total()
     }
 
     /// The emitters, in the order `sample`'s `ids` follow.
@@ -243,7 +250,7 @@ impl<'a> CellDecaySource<'a> {
         let mut p = Particle::new(position, direction, energy);
         p.configuration = self.to as u16;
         p.particle_type = ParticleType::Photon;
-        p.weight = self.total();
+        p.weight = 1.0;
         p.parent_nuclide = Some(ids[em as usize]);
         p
     }
@@ -1084,11 +1091,18 @@ pub fn simulate_r2s(
                 &budget.share(settings, steps.len() - i),
                 StagedRun::Cells(&src),
             )?;
+            // Per source photon, so per second times the photons emitted
+            // per second. Carried at the step's rate instead, ~1e10 on a
+            // steel slab, the photons met windows made for a source of unit
+            // weight split up to the history's budget, and photon windows
+            // left R2S at 1% to 2% of its analog figure of merit.
+            let rate = src.rate();
             fresh
                 .iter()
                 .map(|t| {
                     let r = t.finalize();
-                    (r.mean, r.standard_deviation)
+                    let per_second = |v: Vec<f64>| v.into_iter().map(|x| x * rate).collect();
+                    (per_second(r.mean), per_second(r.standard_deviation))
                 })
                 .collect()
         } else {
