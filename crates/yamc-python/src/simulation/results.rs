@@ -642,12 +642,7 @@ fn parse_strength(strength: Option<f64>, per: &str) -> PyResult<Option<SourceStr
 
 /// Python-visible outcome of a tally's statistical-reliability checks.
 #[gen_stub_pyclass]
-#[pyclass(
-    module = "yamc._core",
-    name = "StatisticalChecks",
-    unsendable,
-    skip_from_py_object
-)]
+#[pyclass(module = "yamc._core", name = "StatisticalChecks", unsendable)]
 #[derive(Clone)]
 pub struct PyStatisticalChecks {
     pub inner: StatisticalChecks,
@@ -768,12 +763,7 @@ impl PyStatisticalChecks {
 
 /// One snapshot of a tally's aggregate statistics versus history count.
 #[gen_stub_pyclass]
-#[pyclass(
-    module = "yamc._core",
-    name = "ConvergencePoint",
-    unsendable,
-    skip_from_py_object
-)]
+#[pyclass(module = "yamc._core", name = "ConvergencePoint", unsendable)]
 #[derive(Clone)]
 pub struct PyConvergencePoint {
     pub inner: ConvergencePoint,
@@ -826,12 +816,7 @@ impl PyConvergencePoint {
 /// log-spaced histogram of `|total|` (`counts` per magnitude bin, with
 /// `bin_edges` / `bin_centers`), plus the count of exactly-zero histories.
 #[gen_stub_pyclass]
-#[pyclass(
-    module = "yamc._core",
-    name = "ScorePdf",
-    unsendable,
-    skip_from_py_object
-)]
+#[pyclass(module = "yamc._core", name = "ScorePdf", unsendable)]
 #[derive(Clone)]
 pub struct PyScorePdf {
     pub inner: ScorePdf,

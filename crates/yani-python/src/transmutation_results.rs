@@ -27,7 +27,7 @@ use crate::material::PyMaterial;
 /// ``std_dev_range`` gives both. For any other quantity, or with the source
 /// off, the two are equal.
 #[gen_stub_pyclass]
-#[pyclass(name = "Estimate", frozen, skip_from_py_object)]
+#[pyclass(name = "Estimate", frozen)]
 #[derive(Clone)]
 pub struct PyEstimate {
     inner: Estimate,
@@ -185,7 +185,7 @@ impl From<Estimate> for PyEstimate {
 /// which is the difference between a line that is dim and a line that is
 /// sometimes not there.
 #[gen_stub_pyclass]
-#[pyclass(name = "LineEstimate", frozen, skip_from_py_object)]
+#[pyclass(name = "LineEstimate", frozen)]
 #[derive(Clone)]
 pub struct PyLineEstimate {
     inner: LineEstimate,
