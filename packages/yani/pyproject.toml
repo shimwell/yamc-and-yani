@@ -30,7 +30,9 @@ Repository = "https://github.com/fusion-neutronics/yamc-and-yani"
 Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
 
 [project.optional-dependencies]
-dev = ["pytest", "maturin>=1.16"]
+# For working on yani, not for using it. CI installs the wheel with "test".
+test = ["pytest"]
+dev = ["yani[test]", "maturin>=1.16"]
 
 [tool.maturin]
 python-source = "python"

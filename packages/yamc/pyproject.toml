@@ -35,7 +35,14 @@ pandas = ["pandas>=2.2"]
 polars = ["polars>=0.20"]
 xarray = ["xarray", "pandas>=2.2"]
 all = ["cadquery>=2.8.0"]
-dev = ["pytest", "maturin>=1.16", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow", "h5py"]
+# The two below are for working on yamc, not for using it.
+# test: what the test suite imports, and nothing heavy. CI installs each wheel
+# with it, so this list is the one place a test dependency is added. h5py only
+# reads back the files the VTK-HDF tests write. The CAD tests also need "cad".
+test = ["pytest", "pyarrow", "h5py", "xarray", "pandas>=2.2"]
+# dev: everything for a development checkout: the tests, the build, the CAD
+# tests, the type check of the stubs, and what the examples plot with.
+dev = ["yamc[test]", "maturin>=1.16", "cadquery>=2.8.0", "mypy", "matplotlib", "tqdm"]
 
 [project.urls]
 Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
