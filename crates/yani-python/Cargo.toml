@@ -20,8 +20,8 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-# Emits packages/yani/python/yani/_core.pyi. Must be built WITHOUT
-# `extension-module` so it can link libpython.
+# Emits packages/yani/python/yani/_core.pyi. It links libpython, which a plain
+# cargo build does and a maturin build does not.
 name = "stub_gen"
 path = "src/bin/stub_gen.rs"
 required-features = ["stub-gen"]
@@ -78,9 +78,10 @@ download-tls = [
     "yamc-materials/download-tls",
 ]
 # Builds the `_core` pymodule entry point. Off by default so the symbol exists
-# only in the `yani` wheel and can never collide inside yamc's cdylib, and so
-# the `stub_gen` binary can link libpython.
-extension-module = ["pyo3/extension-module"]
+# only in the `yani` wheel and can never collide inside yamc's cdylib. It says
+# nothing about linking libpython: maturin handles that for every wheel build
+# (see the note in yamc-python's manifest).
+entry-point = []
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = []
 # The transport-only Python surface: particle sampling, the source shapes a

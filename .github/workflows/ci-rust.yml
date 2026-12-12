@@ -83,11 +83,11 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      # The `yamc-python` crate is a pyo3 binding built WITHOUT
-      # `extension-module`, so `cargo test --workspace` links its test binary
-      # against the full libpython and must find it at RUNTIME. Pin a Python
-      # and put its lib dir on the loader path so the embed test no longer
-      # depends on whatever interpreter the runner image happens to ship
+      # The `yamc-python` crate is a pyo3 binding, and outside a maturin build
+      # cargo links it against libpython, so the test binary that
+      # `cargo test --workspace` builds must find libpython at RUNTIME. Pin a
+      # Python and put its lib dir on the loader path so the embed test no
+      # longer depends on whatever interpreter the runner image happens to ship
       # (a runner-image change is what silently broke this job).
       - name: Set up Python
         uses: actions/setup-python@v7
