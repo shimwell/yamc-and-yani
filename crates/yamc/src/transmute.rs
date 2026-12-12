@@ -11,7 +11,7 @@ use crate::track::NoOpTracker;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc_materials::material::{DensityUnits, Material};
+use yamc_materials::material::{DensityUnits, FractionType, Material};
 use yamc_tallies::tally::Tally;
 use yamc_tallies::transport_results::TransportResults;
 use yani_transmute::{
@@ -787,6 +787,7 @@ impl Model {
             let atoms_per_bcm = material.get_atoms_per_barn_cm()?;
             initial_material.nuclides = atoms_per_bcm;
             initial_material.density_units = DensityUnits::Sum;
+            initial_material.fraction_type = FractionType::Atom;
             initial_material.density = None;
             initial_material.volume = Some(self.transmutable_volume(cell_indices));
 
