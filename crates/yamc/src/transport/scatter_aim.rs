@@ -1,38 +1,37 @@
-//! Scatter aiming: photon scatters steered toward the tally regions a
-//! scattered photon could reach uncollided.
+//! Scatter aiming: scatters steered toward the tally regions a scattered
+//! particle could reach uncollided.
 //!
-//! Photon weight windows see one voxel at a time. A photon scattered in a
-//! duct wall into the narrow cone that streams up the duct crosses void
-//! voxels whose windows (where checks never split, see `WindowChecks`) do
-//! not know where it is heading, and reaches the tally unsplit, its weight
-//! thousands of times the window there: one such history can carry a run's
-//! variance. Scatter aiming draws several outcomes (cosine, azimuth,
-//! energy) of a coherent or incoherent scatter from the physical sampler
-//! ([`CANDIDATES`], or [`CANDIDATES_WITH_TOWARD`] beside the draws toward
-//! the targets below), keeps one with a probability that grows with its
-//! importance,
-//! and multiplies the weight by the candidates' mean importance over the
-//! kept one's (defensively mixed, see [`pick`]). For any importance this
-//! leaves the expectation of every score unchanged: the kept outcome with
-//! its factor averages to the mean over the candidates, each drawn
-//! physically.
+//! Weight windows see one voxel at a time. A particle scattered in a duct
+//! wall into the narrow cone that streams up the duct crosses void voxels
+//! whose windows (where checks never split, see `WindowChecks`) do not know
+//! where it is heading, and reaches the tally unsplit, its weight thousands
+//! of times the window there: one such history can carry a run's variance.
+//! Scatter aiming draws several outcomes (cosine, azimuth, energy) of a
+//! photon's coherent or incoherent scatter, or of a neutron's elastic
+//! scatter, from the physical sampler ([`CANDIDATES`], or
+//! [`CANDIDATES_WITH_TOWARD`] beside the draws toward the targets below),
+//! keeps one with a probability that grows with its importance, and
+//! multiplies the weight by the candidates' mean importance over the kept
+//! one's (defensively mixed, see [`pick`]). For any importance this leaves
+//! the expectation of every score unchanged: the kept outcome with its
+//! factor averages to the mean over the candidates, each drawn physically.
 //!
 //! A candidate's importance is the larger of the inverse of its window
 //! toward its direction and its streaming importance: the expected
 //! uncollided track length in a target along its ray, over the target's
 //! mean chord, times the inverse window at the target. Targets are the
-//! cells of the photon cell tallies and the boxes of the photon mesh
-//! tallies. A photon kept for its streaming importance is not rouletted
-//! until its next collision, so it reaches the target with the weight the
-//! factor gave it instead of being rouletted on the way. Above its window it
-//! splits as any photon does, so one crossing material is not carried to the
-//! target whole.
+//! cells of the cell tallies and the boxes of the mesh tallies that score
+//! the particle. A particle kept for its streaming importance is not
+//! rouletted until its next collision, so it reaches the target with the
+//! weight the factor gave it instead of being rouletted on the way. Above
+//! its window it splits as any particle does, so one crossing material is
+//! not carried to the target whole.
 //!
 //! The physical draws find a streaming direction only as often as the
-//! physics sends a photon there, and when one does, the factor it keeps is
-//! about `(1 + DEFENSIVE) / CANDIDATES`: a photon scattering into a narrow
-//! duct still arrives heavy, about eight times lighter and as many times
-//! as often.
+//! physics sends a particle there, and when one does, the factor it keeps
+//! is about `(1 + DEFENSIVE) / CANDIDATES`: a particle scattering into a
+//! narrow duct still arrives heavy, about eight times lighter and as many
+//! times as often.
 //! An incoherent scatter therefore also draws [`TOWARD`] outcomes heading
 //! at even points of the targets' boxes. Each stands for its physical
 //! density over its density of being drawn so; the physical draws heading
@@ -44,14 +43,25 @@
 //! Prompt photons emitted evenly draw toward the targets the same way, and
 //! so does the axis of a positron's two annihilation photons (see
 //! [`ScatterAim::resample_pair`]).
-//! Coherent scatters do not: their density is sharply forward at high
-//! energy, and an even draw over a box seldom lands in the peak but
-//! carries a large share when it does.
+//! A coherent scatter's density is sharply forward at high energy, and an
+//! even draw over a box seldom lands in the peak but would carry a large
+//! share when it does, so its outcomes are weighed by the balance
+//! heuristic instead (see [`Toward::balanced`]). So are a neutron's elastic
+//! scatter's off a nuclide at rest (above the free-gas range, not bound by
+//! a thermal scattering table), whose lab density is exact and at high
+//! energy as sharply forward. Hydrogen's scatters, whose target moves, and
+//! every scatter in the free-gas range keep the physical draws alone.
+//! Inelastic neutron scatters are not aimed.
 //!
-//! A scatter aims only in a window bin from which a target is in sight
-//! (an uncollided ray reaches it within [`SIGHT_TAU`] mean free paths at
-//! [`SIGHT_ENERGY`]) and is at least [`MIN_GAIN`] times as important as
-//! the bin: elsewhere the windows alone guide the photon.
+//! A scatter aims only in a window bin from which an uncollided ray, at
+//! the middle energy of the bin's group, carries some target's streaming
+//! importance to at least [`SIGHT_GAIN`] times the bin's own: elsewhere the
+//! windows alone guide the particle.
+//!
+//! Nor is a target aimed at whose score comes mostly from the source's own
+//! particles arriving uncollided, as through a duct the source sees down
+//! (see [`DIRECT_SHARE`]): scattered particles arriving lighter cannot
+//! lower a variance the source's arrivals carry.
 
 use crate::geometry::backend::{GeometryKind, OnSurface};
 use crate::variance_reduction::WeightWindowBounds;
@@ -62,14 +72,17 @@ use yamc_physics::neutron::interaction::rotate_direction_fast;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 
-/// Outcomes drawn from the physical sampler per aimed coherent scatter,
-/// beside its [`TOWARD`] the targets weighed by the balance heuristic (see
-/// [`Toward::balanced`]). Sixteen and thirty-two did worse than eight on
-/// the benchmark cases: more draws find a rare streaming direction more
-/// often, but cost more everywhere. With two, too few coherent scatters
-/// down a duct were found before the draw toward the targets was added,
-/// and runs behind the coupled offset duct went heavy; with it, two did no
-/// better than eight overall.
+/// Outcomes drawn from the physical sampler per aimed scatter whose
+/// outcomes are weighed by the balance heuristic (see [`Toward::balanced`]):
+/// a coherent scatter, a neutron's elastic scatter off a nuclide at rest,
+/// beside its [`TOWARD`] the targets. A neutron scatter with no draw toward
+/// the targets (off hydrogen, or in the free-gas range) draws as many.
+/// Sixteen and thirty-two did worse than eight on the photon benchmark
+/// cases: more draws find a rare streaming direction more often, but cost
+/// more everywhere. With two, too few coherent scatters down a duct were
+/// found before the draw toward the targets was added, and runs behind the
+/// coupled offset duct went heavy; with it, two did no better than eight
+/// overall.
 pub(crate) const CANDIDATES: usize = 8;
 /// Outcomes drawn from the physical sampler per aimed scatter that also
 /// draws [`TOWARD`] the targets (an incoherent scatter, a photon emitted
@@ -86,8 +99,18 @@ const _: () = assert!(CANDIDATES_WITH_TOWARD <= CANDIDATES);
 pub(crate) const TOWARD: usize = 1;
 /// Share of the selection spread evenly over the candidates (see [`pick`]).
 pub(crate) const DEFENSIVE: f64 = 0.3;
-/// Optical depth within which a target counts as in sight of a bin.
-const SIGHT_TAU: f64 = 5.0;
+/// How many times a bin's own importance (the inverse of its lower bound)
+/// some target's streaming importance must reach from the bin's voxel for
+/// the bin to aim. Aiming costs several draws and ray traces per scatter,
+/// and where the gain is small the windows guide the particle as well:
+/// aiming neutron elastic scatters wherever a target was in sight (within
+/// five mean free paths) cost a third of the figure of merit through a
+/// slab, and ten won most of it back while raising it behind an offset
+/// duct. For photons, against that in-sight rule, it raised the figure of
+/// merit by a third behind an offset duct and by two thirds or more behind
+/// steel and water layers (coupled), and moved it within a sixth either way
+/// on the other photon shields.
+const SIGHT_GAIN: f64 = 10.0;
 /// Points tried in a voxel when judging whether a target is in sight of it.
 /// Down a duct a target is seen only from inside the duct and from the wall
 /// within a mean free path or so of it, and the duct's mouth can fill a small
@@ -98,8 +121,9 @@ const SIGHT_TAU: f64 = 5.0;
 const SIGHT_POINTS: usize = 64;
 /// Points tried in the targets' boxes for each point in a voxel.
 const SIGHT_TARGET_POINTS: usize = 16;
-/// Photon energy (eV) at which sight is judged.
-const SIGHT_ENERGY: f64 = 1.0e5;
+/// Energy (eV) at which sight is judged for window sets without energy
+/// groups: photons, neutrons.
+const SIGHT_ENERGY: [f64; 2] = [1.0e5, 1.0e6];
 /// Optical depth past which a ray's track no longer counts.
 const TRACE_TAU: f64 = 25.0;
 /// How much [`can_beat`]'s bound is raised before it is compared, so
@@ -116,11 +140,42 @@ const MAX_TARGET_SHARE: f64 = 0.25;
 const MIN_GAIN: f64 = 2.0;
 /// Most cell crossings a ray is followed through.
 const MAX_SEGMENTS: usize = 128;
+/// A target is not aimed at when the source's own particles, emitted
+/// evenly and arriving uncollided, carry at least this share of the
+/// source's importance (the inverse of its windows) there. Through a
+/// straight duct the source sees down, nine tenths of the score and nearly
+/// all its variance came from source neutrons streaming straight to the
+/// detector: aiming the scatters cut the rest of the variance by more than
+/// half, but that rest was 2% of it, and the aim cost two thirds more time.
+/// With several targets, each is taken to hold an even share of the
+/// source's importance.
+const DIRECT_SHARE: f64 = 0.5;
+/// Source particles whose direct arrivals at the targets are estimated.
+pub(crate) const DIRECT_BIRTHS: usize = 64;
+/// Points tried in a target per source particle.
+const DIRECT_POINTS: usize = 16;
 /// Total cross section tables: points on a log grid over
-/// [`SIGMA_LO`, `SIGMA_HI`] eV.
+/// [`SIGMA_LO`, `SIGMA_HI`] eV, photons then neutrons.
 const SIGMA_N: usize = 512;
-const SIGMA_LO: f64 = 1.0e3;
-const SIGMA_HI: f64 = 1.0e8;
+const SIGMA_LO: [f64; 2] = [1.0e3, 1.0e-5];
+const SIGMA_HI: [f64; 2] = [1.0e8, 2.0e7];
+
+/// The index of `particle` in the per-particle tables above and in
+/// [`crate::variance_reduction::ScatterAimCache`].
+fn kind(particle: ParticleType) -> usize {
+    match particle {
+        ParticleType::Photon => 0,
+        ParticleType::Neutron => 1,
+    }
+}
+
+/// `m`'s total macroscopic cross section for `particle` at `energy` (eV).
+fn total_xs(m: &yamc_materials::material::Material, particle: ParticleType, energy: f64) -> f64 {
+    match particle {
+        ParticleType::Photon => m.calculate_photon_xs(energy).total,
+        ParticleType::Neutron => m.lookup_xs_by_mt(1, energy),
+    }
+}
 
 /// Picks one of the candidates from a uniform `u` in [0, 1), candidate
 /// `j` standing for the share `worth[j]` of the expectation: in proportion
@@ -193,7 +248,7 @@ fn azimuth_of(u: [f64; 3], mu: f64, dir: [f64; 3]) -> f64 {
 pub(crate) struct Toward<'f> {
     /// The density in the cosine of one trial of the physical sampler's
     /// rejection loop times the chance the trial is kept, and the energy
-    /// (eV) a photon leaving at that cosine has. Balanced, the cosine's
+    /// (eV) a particle leaving at that cosine has. Balanced, the cosine's
     /// density itself.
     pub(crate) trial_density: &'f dyn Fn(f64) -> (f64, f64),
     /// Whether the outcomes are weighed by the balance heuristic: each, a
@@ -210,7 +265,7 @@ pub(crate) struct Toward<'f> {
 }
 
 /// Draws the candidates of an aimed scatter or emission at `pos` of a
-/// photon heading `u`, and keeps one (see [`ScatterAim::resample`]).
+/// particle heading `u`, and keeps one (see [`ScatterAim::resample`]).
 /// `importance(dir, energy)` is a candidate's importance and which photons
 /// streaming set it for (bit 0 the one heading `dir`, bit 1 a pair's other,
 /// heading `-dir`). With `pair` the candidates are the axes of two photons
@@ -384,7 +439,7 @@ struct Target {
     chord: f64,
 }
 
-/// The aim's view of one photon window set.
+/// The aim's view of one window set.
 struct WindowAim {
     /// The window set's address, to find it from the transport context.
     address: usize,
@@ -394,19 +449,21 @@ struct WindowAim {
     /// Per group, the importance (inverse lower bound) of the most
     /// important target.
     best: Vec<f64>,
-    /// Per voxel: 0 not yet known, 1 no target in sight, 2 one in sight.
+    /// Per bin (`g * voxels + voxel`): 0 not yet known, 1 no target in
+    /// sight, 2 one in sight (see [`ScatterAimSetup::in_sight`]).
     sight: Vec<AtomicU8>,
 }
 
-/// What a run's scatter aiming needs: its targets, photon total cross
-/// sections per cell, and per photon window set the targets' windows and
-/// which voxels see them.
+/// What a run's scatter aiming of one particle needs: its targets, total
+/// cross sections per cell, and per window set the targets' windows and
+/// which bins see them.
 pub(crate) struct ScatterAimSetup {
+    particle: ParticleType,
     targets: Vec<Target>,
     /// Per cell index, the row of `sigma` for its material (`u32::MAX`
     /// for a void cell).
     cell_sigma: Vec<u32>,
-    /// Per material, the photon total macroscopic cross section on the
+    /// Per material, the particle's total macroscopic cross section on the
     /// log grid.
     sigma: Vec<Vec<f64>>,
     windows: Vec<WindowAim>,
@@ -615,23 +672,27 @@ impl Target {
     }
 }
 
-/// Whether `tally` can score photons: none of its particle filters rules
-/// them out.
-fn scores_photons(tally: &Tally) -> bool {
+/// Whether `tally` can score `particle`: none of its particle filters rules
+/// it out.
+fn scores(tally: &Tally, particle: ParticleType) -> bool {
     tally.filters.iter().all(|f| match f {
-        Filter::ParticleType(p) => p.matches(ParticleType::Photon),
+        Filter::ParticleType(p) => p.matches(particle),
         _ => true,
     })
 }
 
-/// The targets `tallies` give: the cells of photon cell tallies, else the
-/// boxes of photon mesh tallies. A tally binned by material or surface, or
-/// with neither cells nor a mesh, gives none.
-fn targets_from(geometry: &GeometryKind, tallies: &[&Tally]) -> Vec<Target> {
+/// The targets `tallies` give `particle`: the cells of the cell tallies,
+/// else the boxes of the mesh tallies, that can score it. A tally binned by
+/// material or surface, or with neither cells nor a mesh, gives none.
+fn targets_from(
+    geometry: &GeometryKind,
+    tallies: &[&Tally],
+    particle: ParticleType,
+) -> Vec<Target> {
     let cells = geometry.cells();
     let mut targets: Vec<Target> = Vec::new();
     let mut seen_cells = std::collections::HashSet::new();
-    for tally in tallies.iter().filter(|t| scores_photons(t)) {
+    for tally in tallies.iter().filter(|t| scores(t, particle)) {
         if tally
             .filters
             .iter()
@@ -675,30 +736,34 @@ fn targets_from(geometry: &GeometryKind, tallies: &[&Tally]) -> Vec<Target> {
 }
 
 impl ScatterAimSetup {
-    /// The aim for a run over `geometry` scoring `tallies`, for the photon
-    /// window sets among `windows` that ask for it (see
+    /// The aim of `particle`'s scatters for a run over `geometry` scoring
+    /// `tallies` from a source that `births` sample, for its window sets
+    /// among `windows` that ask for it (see
     /// [`WeightWindowBounds::scatter_aim`]), or `None` when none does or
-    /// the tallies give no target: `cache`'s, kept from the model's last
-    /// run, while it still fits, else worked out afresh and kept there.
+    /// the tallies give no target worth aiming at: `cache`'s, kept from the
+    /// model's last run, while it still fits, else worked out afresh and
+    /// kept there.
     pub(crate) fn for_run<'w>(
         cache: &crate::variance_reduction::ScatterAimCache,
         geometry: &GeometryKind,
         tallies: &[&Tally],
         windows: impl IntoIterator<Item = &'w WeightWindowBounds>,
+        particle: ParticleType,
+        births: &[Particle],
     ) -> Option<std::sync::Arc<Self>> {
-        let mut photon_windows: Vec<&WeightWindowBounds> = Vec::new();
+        let mut aimed_windows: Vec<&WeightWindowBounds> = Vec::new();
         for ww in windows {
-            if ww.particle == ParticleType::Photon
+            if ww.particle == particle
                 && ww.scatter_aim
-                && !photon_windows.iter().any(|w| std::ptr::eq(*w, ww))
+                && !aimed_windows.iter().any(|w| std::ptr::eq(*w, ww))
             {
-                photon_windows.push(ww);
+                aimed_windows.push(ww);
             }
         }
-        if photon_windows.is_empty() {
+        if aimed_windows.is_empty() {
             return None;
         }
-        let targets = targets_from(geometry, tallies);
+        let targets = targets_from(geometry, tallies, particle);
         if targets.is_empty() {
             return None;
         }
@@ -724,11 +789,17 @@ impl ScatterAimSetup {
             })
             .collect();
 
+        let births: Vec<&Particle> = births
+            .iter()
+            .filter(|b| b.particle_type == particle)
+            .take(DIRECT_BIRTHS)
+            .collect();
+
         // The last run's setup fits while the targets, the cells' materials
         // (by their cross sections at a few energies, so a changed density
-        // or composition tells) and the photon windows (each by address and
-        // content) are the same. One that no longer fit could only aim less
-        // well: any importance leaves every result unbiased.
+        // or composition tells), the windows (each by address and content)
+        // and the source's births are the same. One that no longer fit could
+        // only aim less well: any importance leaves every result unbiased.
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -740,11 +811,11 @@ impl ScatterAimSetup {
             }
             cell_sigma.hash(&mut h);
             for m in &materials {
-                for e in [1e4, 3e4, 1e5, 3e5, 1e6, 3e6, 1e7] {
-                    m.calculate_photon_xs(e).total.to_bits().hash(&mut h);
+                for e in [1e-2, 1e2, 1e4, 3e4, 1e5, 3e5, 1e6, 3e6, 1e7] {
+                    total_xs(m, particle, e).to_bits().hash(&mut h);
                 }
             }
-            for ww in &photon_windows {
+            for ww in &aimed_windows {
                 (*ww as *const WeightWindowBounds as usize).hash(&mut h);
                 ww.mesh.shape().hash(&mut h);
                 for x in ww.mesh.lower_left().iter().chain(&ww.mesh.width()) {
@@ -754,45 +825,72 @@ impl ScatterAimSetup {
                     x.to_bits().hash(&mut h);
                 }
             }
+            for b in &births {
+                for x in b.position.iter().chain([&b.energy]) {
+                    x.to_bits().hash(&mut h);
+                }
+            }
             h.finish()
         };
-        let mut kept = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut kept = cache.0[kind(particle)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some((k, setup)) = kept.as_ref()
             && *k == key
         {
-            return Some(setup.clone());
+            return setup.clone();
         }
-        let setup = std::sync::Arc::new(Self::build(
+        let setup = Self::build(
+            geometry,
+            particle,
             targets,
             cell_sigma,
             &materials,
-            &photon_windows,
-        ));
+            &aimed_windows,
+            &births,
+        )
+        .map(std::sync::Arc::new);
         *kept = Some((key, setup.clone()));
-        Some(setup)
+        setup
     }
 
     fn build(
+        geometry: &GeometryKind,
+        particle: ParticleType,
         targets: Vec<Target>,
         cell_sigma: Vec<u32>,
         materials: &[&std::sync::Arc<yamc_materials::material::Material>],
-        photon_windows: &[&WeightWindowBounds],
-    ) -> Self {
-        // Photon total cross sections per material, for optical depths.
-        let step = (SIGMA_HI / SIGMA_LO).ln() / (SIGMA_N - 1) as f64;
+        aimed_windows: &[&WeightWindowBounds],
+        births: &[&Particle],
+    ) -> Option<Self> {
+        // Total cross sections per material, for optical depths.
+        let (lo, hi) = (SIGMA_LO[kind(particle)], SIGMA_HI[kind(particle)]);
+        let step = (hi / lo).ln() / (SIGMA_N - 1) as f64;
         let sigma: Vec<Vec<f64>> = materials
             .iter()
             .map(|m| {
                 (0..SIGMA_N)
-                    .map(|i| {
-                        m.calculate_photon_xs(SIGMA_LO * (step * i as f64).exp())
-                            .total
-                    })
+                    .map(|i| total_xs(m, particle, lo * (step * i as f64).exp()))
                     .collect()
             })
             .collect();
+        let mut setup = Self {
+            particle,
+            targets,
+            cell_sigma,
+            sigma,
+            windows: Vec::new(),
+        };
+        let mut aimed = setup
+            .aimed_targets(geometry, aimed_windows, births)
+            .into_iter();
+        setup.targets.retain(|_| aimed.next() == Some(true));
+        if setup.targets.is_empty() {
+            return None;
+        }
+        let targets = &setup.targets;
 
-        let windows = photon_windows
+        setup.windows = aimed_windows
             .iter()
             .map(|ww| {
                 let nv = ww.num_voxels();
@@ -816,19 +914,104 @@ impl ScatterAimSetup {
                     address: *ww as *const WeightWindowBounds as usize,
                     scale,
                     best,
-                    sight: (0..nv).map(|_| AtomicU8::new(0)).collect(),
+                    sight: (0..nv * groups).map(|_| AtomicU8::new(0)).collect(),
                 }
             })
             .collect();
-        Self {
-            targets,
-            cell_sigma,
-            sigma,
-            windows,
-        }
+        Some(setup)
     }
 
-    /// The photon total macroscopic cross section of `cell` at `energy`.
+    /// Per target, whether scatters are aimed at it: not when, in every
+    /// window set of `aimed_windows`, the source's particles (`births`,
+    /// taken as emitted evenly) arriving uncollided carry at least
+    /// [`DIRECT_SHARE`] of the source's importance there. The importance
+    /// they carry is their expected uncollided track length in the target
+    /// times its scale (see [`WindowAim::scale`]), the source's the inverse
+    /// of the lower bound where it is born, and a target's share of the
+    /// latter is taken to be even among the targets.
+    fn aimed_targets(
+        &self,
+        geometry: &GeometryKind,
+        aimed_windows: &[&WeightWindowBounds],
+        births: &[&Particle],
+    ) -> Vec<bool> {
+        let n = self.targets.len();
+        if births.is_empty() {
+            return vec![true; n];
+        }
+        let mut aimed = vec![false; n];
+        for ww in aimed_windows {
+            let nv = ww.num_voxels();
+            let mut own = 0.0;
+            let mut direct = vec![0.0f64; n];
+            let mut next = uniforms(0x5EED_D12E);
+            for b in births {
+                let Some(bin) = ww.locate(b.position, b.energy) else {
+                    continue;
+                };
+                let Some((lower, _)) = ww.bounds_near(bin, b.position) else {
+                    continue;
+                };
+                if lower.is_nan() || lower <= 0.0 {
+                    continue;
+                }
+                own += 1.0 / lower;
+                let g = bin / nv;
+                for (t, target) in self.targets.iter().enumerate() {
+                    let Some(lower_there) = ww
+                        .mesh
+                        .get_bin(target.point)
+                        .and_then(|v| ww.bounds_near(g * nv + v, target.point))
+                        .map(|b| b.0)
+                    else {
+                        continue;
+                    };
+                    if lower_there.is_nan() || lower_there <= 0.0 {
+                        continue;
+                    }
+                    // The expected uncollided track length in the target:
+                    // its box's volume times the mean, over even points of
+                    // the box, of the uncollided flux there.
+                    let mut flux = 0.0;
+                    for _ in 0..DIRECT_POINTS {
+                        let q = [0, 1, 2]
+                            .map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
+                        if target.cell.is_some_and(|c| {
+                            geometry.find_cell_index((q[0], q[1], q[2])) != Some(c)
+                        }) {
+                            continue;
+                        }
+                        let d = [0, 1, 2].map(|a| q[a] - b.position[a]);
+                        let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                        if r <= 0.0 {
+                            continue;
+                        }
+                        let dir = d.map(|x| x / r);
+                        let (mut tau, mut reached) = (0.0, false);
+                        walk(geometry, 0, b.position, dir, |cell, s, len| {
+                            tau += self.sigma_at(cell, b.energy) * len.min(r - s).max(0.0);
+                            reached = s + len >= r;
+                            !reached && tau <= TRACE_TAU
+                        });
+                        if reached && tau <= TRACE_TAU {
+                            flux += (-tau).exp() / (4.0 * std::f64::consts::PI * r * r);
+                        }
+                    }
+                    direct[t] += target.volume() * flux
+                        / DIRECT_POINTS as f64
+                        / (target.chord * lower_there);
+                }
+            }
+            // A source born outside these windows tells nothing.
+            for t in 0..n {
+                aimed[t] |= own <= 0.0 || direct[t] * (n as f64) < DIRECT_SHARE * own;
+            }
+        }
+        aimed
+    }
+
+    /// The particle's total macroscopic cross section in `cell` at
+    /// `energy`.
     #[inline]
     fn sigma_at(&self, cell: usize, energy: f64) -> f64 {
         let Some(&row) = self.cell_sigma.get(cell) else {
@@ -838,9 +1021,9 @@ impl ScatterAimSetup {
             return 0.0;
         }
         let t = &self.sigma[row as usize];
-        let step = (SIGMA_HI / SIGMA_LO).ln() / (SIGMA_N - 1) as f64;
-        let x = ((energy.clamp(SIGMA_LO, SIGMA_HI) / SIGMA_LO).ln() / step)
-            .min((SIGMA_N - 1) as f64 - 1e-9);
+        let (lo, hi) = (SIGMA_LO[kind(self.particle)], SIGMA_HI[kind(self.particle)]);
+        let step = (hi / lo).ln() / (SIGMA_N - 1) as f64;
+        let x = ((energy.clamp(lo, hi) / lo).ln() / step).min((SIGMA_N - 1) as f64 - 1e-9);
         let i = x as usize;
         let f = x - i as f64;
         t[i] * (1.0 - f) + t[i + 1] * f
@@ -896,22 +1079,58 @@ impl ScatterAimSetup {
         });
     }
 
-    /// Whether some target is in sight of `voxel` of `wa`'s window set
-    /// `ww`: an uncollided ray between one of [`SIGHT_POINTS`] points in the
-    /// voxel and one of [`SIGHT_TARGET_POINTS`] in the targets' boxes crosses
-    /// a target within [`SIGHT_TAU`] at [`SIGHT_ENERGY`]. Worked out once per
-    /// voxel, from points that depend only on the voxel.
+    /// Whether bin `bin` of `wa`'s window set `ww` aims: from one of
+    /// [`SIGHT_POINTS`] points in its voxel, an uncollided ray toward one of
+    /// [`SIGHT_TARGET_POINTS`] points in the targets' boxes, at the middle
+    /// energy of the bin's group, carries a target's streaming importance
+    /// (the expected uncollided length in it times its scale) to at least
+    /// [`SIGHT_GAIN`] times the bin's own. Worked out once per voxel, for
+    /// all its groups together, from points that depend only on the voxel.
     fn in_sight(
         &self,
         wa: &WindowAim,
         ww: &WeightWindowBounds,
         geometry: &GeometryKind,
-        voxel: usize,
+        bin: usize,
     ) -> bool {
-        match wa.sight.get(voxel).map(|s| s.load(Ordering::Relaxed)) {
+        match wa.sight.get(bin).map(|s| s.load(Ordering::Relaxed)) {
             None | Some(1) => return false,
             Some(2) => return true,
             _ => {}
+        }
+        self.decide_sight(wa, ww, geometry, bin % ww.num_voxels());
+        wa.sight[bin].load(Ordering::Relaxed) == 2
+    }
+
+    /// Decides [`in_sight`](Self::in_sight) for every group of `voxel`:
+    /// one geometry walk per ray for all the groups still undecided, each
+    /// with its own optical depth.
+    fn decide_sight(
+        &self,
+        wa: &WindowAim,
+        ww: &WeightWindowBounds,
+        geometry: &GeometryKind,
+        voxel: usize,
+    ) {
+        let nv = ww.num_voxels();
+        let groups = wa.best.len();
+        // Per group: undecided, seen, the energy judged at, the streaming
+        // importance to reach.
+        let mut open = vec![false; groups];
+        let mut seen = vec![false; groups];
+        let mut energy = vec![0.0f64; groups];
+        let mut need = vec![0.0f64; groups];
+        for g in 0..groups {
+            let lower = ww.bounds_at(g * nv + voxel).map_or(-1.0, |b| b.0);
+            if lower.is_nan() || lower <= 0.0 || wa.best[g] * lower < MIN_GAIN {
+                continue;
+            }
+            open[g] = true;
+            energy[g] = match ww.energy_bins.as_ref() {
+                Some(b) if g + 1 < b.len() => (b[g].max(1e-5) * b[g + 1]).sqrt(),
+                _ => SIGHT_ENERGY[kind(self.particle)],
+            };
+            need[g] = SIGHT_GAIN / lower;
         }
         let shape = ww.mesh.shape();
         let idx = [
@@ -922,48 +1141,102 @@ impl ScatterAimSetup {
         let ll = ww.mesh.lower_left();
         let w = ww.mesh.width();
         let mut next = uniforms(voxel as u64);
-        let mut seen = false;
-        let mut lengths = [0.0];
+        // Per group along one ray: still traced, its optical depth, its
+        // expected uncollided length in the target.
+        let mut act = vec![false; groups];
+        let mut tau = vec![0.0f64; groups];
+        let mut len = vec![0.0f64; groups];
         'search: for _ in 0..SIGHT_POINTS {
             let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
             for k in 0..SIGHT_TARGET_POINTS {
+                if !open.contains(&true) {
+                    break 'search;
+                }
                 let t = k % self.targets.len();
                 let target = &self.targets[t];
                 let q = [0, 1, 2].map(|a| target.lo[a] + next() * (target.hi[a] - target.lo[a]));
                 let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
                 let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 if n <= 0.0 {
-                    seen = true;
+                    // The point is in the target.
+                    for g in 0..groups {
+                        seen[g] |= open[g];
+                    }
                     break 'search;
                 }
                 let dir = [d[0] / n, d[1] / n, d[2] / n];
                 let Some((enter, leave)) = ray_box(p, dir, target.lo, target.hi) else {
                     continue;
                 };
-                lengths[0] = 0.0;
-                self.track(
-                    geometry,
-                    0,
-                    p,
-                    dir,
-                    SIGHT_ENERGY,
-                    SIGHT_TAU,
-                    None,
-                    &[(t, enter, leave)],
-                    &mut lengths,
-                );
-                if lengths[0] > 0.0 {
-                    seen = true;
-                    break 'search;
+                // Only groups the whole crossing, uncollided, could satisfy.
+                let mut any = false;
+                for g in 0..groups {
+                    let sc = wa.scale[t * groups + g];
+                    act[g] = open[g] && sc > 0.0 && (leave - enter) * sc >= need[g];
+                    any |= act[g];
+                    tau[g] = 0.0;
+                    len[g] = 0.0;
+                }
+                if !any {
+                    continue;
+                }
+                let traced = act.clone();
+                walk(geometry, 0, p, dir, |cell, s, d| {
+                    let end = s + d;
+                    let span = match target.cell {
+                        Some(c) if c == cell => Some((s, end)),
+                        Some(_) => None,
+                        None => Some((s.max(enter), end.min(leave))),
+                    };
+                    let mut go = false;
+                    for g in 0..groups {
+                        if !act[g] {
+                            continue;
+                        }
+                        let sigma = self.sigma_at(cell, energy[g]);
+                        if let Some((u0, u1)) = span
+                            && u1 > u0
+                        {
+                            let l = u1 - u0;
+                            let through = if sigma * l > 1e-9 {
+                                (1.0 - (-sigma * l).exp()) / sigma
+                            } else {
+                                l
+                            };
+                            len[g] += (-(tau[g] + sigma * (u0 - s))).exp() * through;
+                        }
+                        tau[g] += sigma * d;
+                        let sc = wa.scale[t * groups + g];
+                        let reached = len[g] * sc >= need[g];
+                        // What the rest of the box could still add.
+                        let can = (len[g] + (-tau[g]).exp() * (leave - end.max(enter)).max(0.0))
+                            * sc
+                            * BEAT_MARGIN
+                            > need[g];
+                        if reached || tau[g] > TRACE_TAU || end >= leave || !can {
+                            act[g] = false;
+                        } else {
+                            go = true;
+                        }
+                    }
+                    go
+                });
+                for g in 0..groups {
+                    if traced[g] && len[g] * wa.scale[t * groups + g] >= need[g] {
+                        seen[g] = true;
+                        open[g] = false;
+                    }
                 }
             }
         }
-        wa.sight[voxel].store(if seen { 2 } else { 1 }, Ordering::Relaxed);
-        seen
+        for (g, &found) in seen.iter().enumerate() {
+            wa.sight[g * nv + voxel].store(if found { 2 } else { 1 }, Ordering::Relaxed);
+        }
     }
 
-    /// The aim for the scatter of the photon `particle` about to collide,
-    /// when its window set (among `windows`) asks for one and its bin aims.
+    /// The aim for the scatter of `particle` (of this setup's kind) about
+    /// to collide, when its window set (among `windows`) asks for one and
+    /// its bin aims.
     pub(crate) fn for_collision<'a>(
         &'a self,
         windows: &[&'a WeightWindowBounds],
@@ -972,7 +1245,7 @@ impl ScatterAimSetup {
     ) -> Option<ScatterAim<'a>> {
         let ww = *windows
             .iter()
-            .find(|w| w.particle == ParticleType::Photon && w.scatter_aim)?;
+            .find(|w| w.particle == self.particle && w.scatter_aim)?;
         let address = ww as *const WeightWindowBounds as usize;
         let wa = self.windows.iter().find(|w| w.address == address)?;
         let bin = ww.locate(particle.position, particle.energy)?;
@@ -981,7 +1254,7 @@ impl ScatterAimSetup {
         if lower.is_nan() || lower <= 0.0 || wa.best[bin / nv] * lower < MIN_GAIN {
             return None;
         }
-        if !self.in_sight(wa, ww, geometry, bin % nv) {
+        if !self.in_sight(wa, ww, geometry, bin) {
             return None;
         }
         Some(ScatterAim {
@@ -994,7 +1267,7 @@ impl ScatterAimSetup {
     }
 }
 
-/// The aim of one photon scatter (see the module docs).
+/// The aim of one scatter (see the module docs).
 pub(crate) struct ScatterAim<'a> {
     setup: &'a ScatterAimSetup,
     wa: &'a WindowAim,
@@ -1006,13 +1279,13 @@ pub(crate) struct ScatterAim<'a> {
 /// The outcome a [`ScatterAim`] kept.
 pub(crate) struct Aimed {
     pub(crate) mu: f64,
-    /// The azimuth drawn with it (the photon heads at azimuth + offset).
+    /// The azimuth drawn with it (the particle heads at azimuth + offset).
     pub(crate) phi: f64,
     /// Its energy (eV) as `draw` gave it.
     pub(crate) energy: f64,
     /// What the weight is multiplied by.
     pub(crate) factor: f64,
-    /// Whether its streaming importance chose it: the photon is then not
+    /// Whether its streaming importance chose it: the particle is then not
     /// rouletted until its next collision.
     pub(crate) streams: bool,
     /// For a pair (see [`ScatterAim::resample_pair`]), the same for the
@@ -1078,10 +1351,12 @@ impl ScatterAim<'_> {
 
     /// Draws (cosine, outgoing energy, trial count) triples from the
     /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them or, if
-    /// `toward` is balanced, [`CANDIDATES`], each with an even azimuth (the
-    /// photon heading at azimuth + `offset`), and keeps one (see [`pick`]).
+    /// `toward` is balanced or `None`, [`CANDIDATES`], each with an even
+    /// azimuth (the particle heading at azimuth + `offset`), and keeps one
+    /// (see [`pick`]).
     ///
-    /// From outside the targets' boxes it also draws [`TOWARD`] outcomes
+    /// With `toward`, from outside the targets' boxes it also draws
+    /// [`TOWARD`] outcomes
     /// heading at even points of the boxes (of evenly chosen targets).
     /// Each stands for its physical density over its density of being drawn
     /// so, over [`TOWARD`], and the physical draws heading into a box stand
@@ -1097,7 +1372,7 @@ impl ScatterAim<'_> {
         offset: f64,
         rng: &mut R,
         draw: impl FnMut(&mut R) -> (f64, f64, u32),
-        toward: &Toward,
+        toward: Option<&Toward>,
     ) -> Aimed {
         let pos = particle.position;
         let mut fallback = None;
@@ -1109,10 +1384,10 @@ impl ScatterAim<'_> {
             false,
             rng,
             draw,
-            Some(toward),
+            toward,
             |dir, energy| {
                 // A candidate without a window (its energy outside the
-                // bins) takes the importance of the photon before the
+                // bins) takes the importance of the particle before the
                 // scatter.
                 let (i, streams) = self.importance(pos, dir, energy).unwrap_or_else(|| {
                     let i = *fallback.get_or_insert_with(|| {

@@ -268,10 +268,10 @@ fn photon_coherent_scatter<R: rand::Rng + ?Sized>(
                 0.0,
                 rng,
                 |rng| (element.rayleigh_scatter(alpha, rng), energy, 1),
-                &Toward {
+                Some(&Toward {
                     trial_density: &trial_density,
                     balanced: true,
-                },
+                }),
             );
             particle.weight *= aimed.factor;
             collision.weight_factor = aimed.factor;
@@ -332,10 +332,10 @@ fn photon_compton_scatter<R: rand::Rng + ?Sized>(
                     let (alpha_out, mu, trials) = element.compton_angle_counted(alpha, rng);
                     (mu, alpha_out * MASS_ELECTRON_EV, trials)
                 },
-                &Toward {
+                Some(&Toward {
                     trial_density: &trial_density,
                     balanced: false,
-                },
+                }),
             );
             particle.weight *= aimed.factor;
             weight_factor = aimed.factor;

@@ -184,15 +184,16 @@ fn rectangular_mesh(mesh: &Bound<'_, PyAny>, owner: &str) -> PyResult<PyRegularR
 ///         trilinearly) instead of taking the window of the voxel the point
 ///         is in, so windows that fall steeply from voxel to voxel fall
 ///         smoothly rather than in steps at the faces (default False).
-///     scatter_aim: Photon windows: aim a photon's coherent and incoherent
-///         scatters, and the photons born evenly over directions (prompt
-///         photons, a positron's two annihilation photons), at the cell and
-///         mesh tally regions they can reach uncollided (default True). The
-///         outcome is kept from several physical draws by its importance and
-///         the weight corrected, so every result's expectation is unchanged;
-///         it catches the photon a wall scatters into a duct's narrow
-///         streaming cone, which windows alone leave to arrive unsplit and
-///         far above them. Ignored for neutron windows.
+///     scatter_aim: Aim scatters at the cell and mesh tally regions the
+///         scattered particle can reach uncollided (default True): with
+///         photon windows a photon's coherent and incoherent scatters and
+///         the photons born evenly over directions (prompt photons, a
+///         positron's two annihilation photons), with neutron windows a
+///         neutron's elastic scatters. The outcome is kept from several
+///         physical draws by its importance and the weight corrected, so
+///         every result's expectation is unchanged; it catches the particle
+///         a wall scatters into a duct's narrow streaming cone, which windows
+///         alone leave to arrive unsplit and far above them.
 #[gen_stub_pyclass]
 #[pyclass(module = "yamc._core", name = "WeightWindowBounds", from_py_object)]
 #[derive(Clone)]
@@ -709,9 +710,8 @@ impl PyWeightWindowBounds {
         self.inner.interpolated = interpolated;
     }
 
-    /// Whether a photon's scatters are aimed at the tally regions it can
-    /// reach uncollided (see the constructor). Settable; ignored for
-    /// neutron windows.
+    /// Whether scatters are aimed at the tally regions the scattered
+    /// particle can reach uncollided (see the constructor). Settable.
     #[getter]
     pub fn scatter_aim(&self) -> bool {
         self.inner.scatter_aim

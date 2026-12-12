@@ -448,11 +448,11 @@ the run reports how many histories reached that budget. A particle whose
 weight falls below `weight_floor` plays a roulette with the floor as its
 survival weight, so the floor, like the windows, keeps the expected weight.
 
-#### Aimed photon scatters
+#### Aimed scatters
 
 With photon windows (``scatter_aim``, on by default) and photon tallies over
 cells or a mesh, a coherent or incoherent scatter in a window bin with such a
-region in sight draws $n$ outcomes $x_1, \dots, x_n$ (cosine, azimuth, and
+region in sight (below) draws $n$ outcomes $x_1, \dots, x_n$ (cosine, azimuth, and
 energy before Doppler broadening) from the physical sampler, $n = 8$ for a
 coherent scatter and $n = 2$ for an incoherent one, keeps $x_j$ with
 probability
@@ -527,17 +527,55 @@ K = \int_0^{t_{\max}} F'(t) \left(1 - \frac{2t}{t_{\max}} +
 where $F$ is interpolated linearly between its tabulated points, so $F'$ is
 constant between them and $K$ follows from cumulative sums over the table.
 
+With neutron windows and tallies over cells or a mesh that score neutrons, a
+neutron's elastic scatter is aimed the same way. Its $n = 8$ physical draws
+are whole elastic scatters, cosine and energy together, so off a moving
+target (the free-gas range, a thermal scattering table) their joint
+distribution is kept; the azimuth is redrawn, as the scatter is even in it
+about the incident direction. Off a nuclide of mass ratio $A > 1$ at rest
+(above the free-gas range, not bound by a thermal table) the scatter also
+draws one outcome toward the boxes, its candidates weighed by the balance
+heuristic as a coherent scatter's are (at high energy elastic scattering
+is sharply forward too). The lab density is exact: the sampler draws
+the centre-of-mass cosine $c$ from its tabulated density $f(c)$ (the mixture
+of the two rows bracketing the incident energy), and $\mu = (1 + Ac)/\sqrt{s}$
+with $s = A^2 + 2Ac + 1$, so
+
+$$p(\Omega) = \frac{f(c)}{2 \pi} \frac{dc}{d\mu}, \qquad
+c = \frac{\mu^2 - 1 + \mu \sqrt{A^2 - 1 + \mu^2}}{A}, \qquad
+\frac{dc}{d\mu} = \frac{s^{3/2}}{A^2 (A + c)},$$
+
+and the outcome leaves with energy $E\, s/(A + 1)^2$. Off hydrogen, whose
+target moves at every energy, the eight physical draws stand for $1/n$ each.
+Inelastic scatters are not aimed.
+
 An outcome's importance is the larger of the inverse lower bound of its
 window toward its direction and its streaming importance: the expected
 uncollided track length $L$ along its ray in a target region, over the
 region's mean chord $\bar c$ and the lower bound $w_t$ at the region,
-$L / (\bar c\, w_t)$. A photon kept for its streaming importance is not
+$L / (\bar c\, w_t)$. A particle kept for its streaming importance is not
 rouletted until its next collision, though above its window it splits as
-any photon does (never in a void), so one that crosses material on its way
-is not carried to the region whole. A region is in sight of a bin
-when an uncollided ray from the bin reaches it within 5 mean free paths at
-100 keV, and a bin aims only at a region at least twice as important. See
-[Aimed photon scatters](weight_windows.md#aimed-photon-scatters).
+any particle does (never in a void), so one that crosses material on its
+way is not carried to the region whole. A bin with lower bound $w$ aims
+only when, from its voxel, an uncollided ray at the middle energy of the
+bin's group carries some region's streaming importance to at least $10/w$:
+ten times the bin's own.
+
+A region is not aimed at when the source's own particles, arriving
+uncollided, carry at least half the source's importance there. Over
+source particles born at $r_i$ with energy $E_i$ (64 of them, taken as
+emitted evenly) and even points $x_k$ of the region's box $V_t$,
+
+$$D_t = \sum_i \frac{V_t}{\bar c\, w_t(E_i)} \left\langle
+\frac{e^{-\tau(r_i, x_k; E_i)}}{4 \pi |x_k - r_i|^2}
+\right\rangle_k, \qquad S = \sum_i \frac{1}{w(r_i, E_i)},$$
+
+$\tau$ the optical depth from $r_i$ to $x_k$ (a point outside the region's
+cell counting zero), $w$ the lower bound where a particle is born and $w_t$
+the lower bound at the region: $D_t$ is what the windows make of the source's
+direct arrivals and $S$ of its whole importance. With $T$ regions, region $t$
+is left to the windows when $T D_t \ge S / 2$. See
+[Aimed scatters](weight_windows.md#aimed-scatters).
 
 ### Generating windows (DeGVR)
 
