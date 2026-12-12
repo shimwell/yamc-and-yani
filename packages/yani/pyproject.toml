@@ -40,4 +40,3 @@ manifest-path = "../../crates/yani-python/Cargo.toml"
 # which links the same crate as an rlib, never gets a second `PyInit__core`.
 # This wheel is the one that wants it.
 features = ["yani-python/entry-point"]
-include = ["python/yani/py.typed", "python/yani/**/*.pyi"]
