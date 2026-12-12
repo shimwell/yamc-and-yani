@@ -8,7 +8,7 @@
 //! Two consumers register the same classes:
 //!
 //! * the `yani` wheel, whose `_core` is the `_core` function below, built
-//!   with the `extension-module` feature; and
+//!   with the `entry-point` feature; and
 //! * the `yamc` wheel, whose own `#[pymodule]` calls [`register_classes`] and
 //!   then re-homes the classes' `__module__` onto `yamc._core`.
 //!
@@ -322,10 +322,10 @@ fn rehome(m: &Bound<'_, PyModule>, package: &str) -> PyResult<()> {
 
 /// The `yani` wheel's extension module.
 ///
-/// Only compiled with the `extension-module` feature, which the `yani` wheel
+/// Only compiled with the `entry-point` feature, which the `yani` wheel
 /// turns on and the `yamc` wheel does not, so the two cdylibs never both
 /// define `PyInit__core`.
-#[cfg(feature = "extension-module")]
+#[cfg(feature = "entry-point")]
 #[pyo3::pymodule]
 fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     register_classes(py, m, "yani")
