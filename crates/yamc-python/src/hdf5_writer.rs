@@ -35,7 +35,7 @@ use hdf5_pure::{
     AttrValue, DatasetBuilder, File, FileAccessProperties, FileBuilder, FileLocking, Group,
     GroupBuilder,
 };
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOSError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyString};
@@ -194,8 +194,11 @@ fn attr_value(value: &Bound<'_, PyAny>) -> PyResult<AttrValue> {
     if let Ok(array) = value.cast::<PyArray1<f64>>() {
         return Ok(AttrValue::F64Array(array.to_vec()?));
     }
-    // bool is an int in Python; refuse it so it cannot land as a silent 0 or 1.
-    if !value.is_instance_of::<PyBool>() {
+    // Refuse the values Python or numpy would quietly turn into a number:
+    // bool is an int in Python, and older numpy converts a one-element array
+    // of any type to a scalar, which would drop its dtype and its shape.
+    let is_array = value.cast::<PyUntypedArray>().is_ok();
+    if !is_array && !value.is_instance_of::<PyBool>() {
         if value.is_instance_of::<PyFloat>() {
             return Ok(AttrValue::F64(value.extract()?));
         }

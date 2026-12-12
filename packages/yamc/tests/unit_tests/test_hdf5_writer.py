@@ -202,8 +202,21 @@ def test_setting_an_attribute_again_replaces_it(tmp_path):
 
 @pytest.mark.parametrize(
     "value",
-    [True, None, [1, 2], np.array([[1, 2], [3, 4]]), np.array([1.0], dtype="float32"), b"bytes"],
-    ids=["bool", "none", "list", "2d", "float32-array", "bytes"],
+    [
+        True,
+        None,
+        [1, 2],
+        b"bytes",
+        np.array([[1, 2], [3, 4]]),
+        # One-element and zero-dimensional arrays: older numpy converts these
+        # to a Python number on request, which must not make them acceptable.
+        np.array([1.0], dtype="float32"),
+        np.array([1], dtype="int16"),
+        np.array([[1.0]]),
+        np.array(1.0),
+        np.array(1),
+    ],
+    ids=["bool", "none", "list", "bytes", "2d", "float32-1", "int16-1", "2d-1", "0d-float", "0d-int"],
 )
 def test_unsupported_attribute_value_is_rejected(value):
     group = _Hdf5File().create_group("VTKHDF")
