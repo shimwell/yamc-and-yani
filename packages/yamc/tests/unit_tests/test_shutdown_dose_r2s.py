@@ -95,15 +95,18 @@ def test_photon_windows_made_for_a_unit_source_fit_the_decay_photons(capfd):
     steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
     shell = _shell()
     plain = _dose(shell, steps)
-    over = yamc.RegularRectangularMesh(lower_left=[-12, -12, -12], upper_right=[12, 12, 32],
-                                       shape=[6, 6, 11])
+    # A stand-in decay source: unit-weight photons spread evenly through the shell.
+    around = yamc.RegularRectangularMesh(lower_left=[-11, -11, -11], upper_right=[11, 11, 11],
+                                         shape=[1, 1, 1])
     stand_in = yamc.Model(
         geometry=shell.geometry, verbose=[],
         source=yamc.PhotonSource(
-            position=yamc.sources.MeshDistribution(over, cells=shell.geometry.cells[1]),
+            position=yamc.sources.MeshDistribution(around, cells=shell.geometry.cells[1]),
             energy=yamc.sources.Discrete([0.85e6], [1.0])),
         tallies=[yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")],
     )
+    over = yamc.RegularRectangularMesh(lower_left=[-12, -12, -12], upper_right=[12, 12, 32],
+                                       shape=[6, 6, 11])
     windows = stand_in.generate_weight_windows(
         yamc.WeightWindowGeneratorDeGVR(mesh=over, particle="photon", energy_bins=None),
         total_particles=20_000, seed=1)
