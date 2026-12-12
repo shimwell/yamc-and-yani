@@ -505,6 +505,11 @@ bin the generation crossed with a few light particles can have a flux-based
 window orders of magnitude below its neighbours, and would split a particle
 straying into it as if it were the most important place in the model.
 ``generation["importance"]["unresolved_raised"]`` counts the windows raised.
+Decay photons (``use_decay_photons=True``) are born wherever neutrons
+activated the material, where a flux-based window is not on the importance
+windows' scale, so a decay-photon bin without an importance takes its window
+from the weight that entered it instead, matched on a log average to the
+bins with one; a bin entered fewer than 20 times gets none.
 With ``energy_bins="auto"`` the importance is estimated in a coarse set of
 groups (about one per decade or two) with the tallies' energy edges, and
 adjacent groups are merged while their windows agree within ``ratio``; with
@@ -1477,10 +1482,11 @@ does not bias the windowed run). See ``examples/python/decay_photon_degvr.py``.
 
 The generation does not know the schedule, though. It aims the decay-photon
 windows at the dose of every emitter as the run scores it, before time
-correction, and its importance pass follows one decay photon per collision.
-Where a few emitters give the dose at the cooling time of interest, the windows
-can aim at the wrong photons: on a 40 cm steel slab at shutdown such windows ran
-at 0.004x analog, against 21x for windows made for the schedule, and
+correction (the dose at shutdown after an irradiation long enough to bring
+every emitter to saturation), and its importance pass follows one decay photon
+per collision. On a 40 cm steel slab such windows ran at 14x analog at
+shutdown and 12x a year after it, against 35x and 195x for windows made for
+the schedule, which weigh each emitter by its time correction, and
 ``windows.diagnose()`` notes this (``decay_photons_not_time_corrected``).
 For ``yamc.simulate_shutdown_dose`` (a schedule over one model, its bodies
 moved between steps) the windows are made for the schedule instead: see
