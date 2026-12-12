@@ -30,7 +30,6 @@ YAMC provides optional extras for additional functionality:
 | Extra | Install command | What it adds |
 |-------|----------------|--------------|
 | cad | `pip install "yamc[cad]"` | CAD meshing pipeline, surface and tetrahedral (requires cadquery) |
-| viz | `pip install "yamc[viz]"` | VTKHDF visualization export (h5py, numpy) |
 | pandas | `pip install "yamc[pandas]"` | pandas DataFrame export of tally results |
 | polars | `pip install "yamc[polars]"` | polars DataFrame export of tally results |
 | xarray | `pip install "yamc[xarray]"` | xarray (labelled N-D array) export of tally results |

@@ -128,7 +128,7 @@ This compiles the Rust extension through the maturin build backend (in release m
 
 Add the optional extras you need:
 ```bash
-pip install -e "packages/yamc[all]"      # runtime extras: CAD meshing (cadquery), VTK/HDF export (h5py), and numpy
+pip install -e "packages/yamc[all]"      # runtime extras: CAD meshing (cadquery)
 pip install -e "packages/yamc[all,dev]"  # also installs the dev and test tooling (pytest, matplotlib, tqdm)
 ```
 
@@ -197,7 +197,7 @@ alone does not establish correctness.
 
 Install test dependencies:
 ```bash
-pip install pytest numpy h5py cadquery pandas
+pip install pytest numpy h5py cadquery pandas   # h5py only reads back the files the VTK-HDF tests write
 ```
 
 Run tests (the same downloaded fixtures as the Rust suite; pytest stops with the

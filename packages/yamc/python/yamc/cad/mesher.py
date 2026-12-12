@@ -1221,7 +1221,7 @@ class _CadMesher:
         mesh = self._surface_mesh
 
         # Per-triangle volume/material labels and tet offsetting run in the
-        # Rust core; Python keeps only the h5py write.
+        # Rust core; Python keeps only the file layout.
         volume_ids, material_ids, all_tets, tet_volume_ids = _cad_mesh_labels(
             mesh.triangle_face_ids,
             list(mesh.solid_faces.items()),

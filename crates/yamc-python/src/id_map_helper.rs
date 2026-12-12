@@ -392,8 +392,8 @@ where
 //
 // The 3D sibling of `generate_sample_slice`: rasterize a geometry-like object
 // onto a regular Cartesian voxel grid. Moving the per-voxel loop into Rust
-// removes one Python<->Rust crossing per voxel (nx*ny*nz of them). The h5py
-// write stays in Python.
+// removes one Python<->Rust crossing per voxel (nx*ny*nz of them). The file
+// layout stays in Python.
 // ---------------------------------------------------------------------------
 
 /// Parameters for a regular 3D voxel grid.
