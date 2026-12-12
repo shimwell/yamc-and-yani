@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.14,<2.0"]
+requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -30,7 +30,7 @@ Repository = "https://github.com/fusion-neutronics/yamc-and-yani"
 Issues = "https://github.com/fusion-neutronics/yamc-and-yani/issues"
 
 [project.optional-dependencies]
-dev = ["pytest", "maturin>=1.14"]
+dev = ["pytest", "maturin>=1.16"]
 
 [tool.maturin]
 python-source = "python"
