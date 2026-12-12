@@ -81,7 +81,9 @@ def run(composition, fraction_type, energy, particles, seed=1):
              .interpolate(energy) for n, m in masses.items())  # density 1 g/cm3
     mfp = 1.0 / mu
     depth, width = DEPTH * mfp, WIDTH * mfp
-    side = lambda axis, at: yamc.Plane(axis, at, boundary="reflective")
+    def side(axis, at):
+        return yamc.Plane(axis, at, boundary="reflective")
+
     lateral = (side("x", -width / 2).above & side("x", width / 2).below
                & side("y", -width / 2).above & side("y", width / 2).below)
     top = yamc.Plane("z", 0.0)
