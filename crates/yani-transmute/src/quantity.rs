@@ -54,7 +54,7 @@ impl Quantity {
     }
 
     /// The quantity of inventory `n` (atoms/b-cm), by nuclide. Contact dose
-    /// uses the build-up factor of 2 that `contact_dose` defaults to.
+    /// uses the tabulated build-up that `contact_dose` defaults to.
     pub fn by_nuclide(
         &self,
         n: &HashMap<String, f64>,
@@ -64,7 +64,12 @@ impl Quantity {
             Kind::Activity => yani_decay::activity_by_nuclide(n, self.scale, chain),
             Kind::DecayHeat => yani_decay::decay_heat_by_nuclide(n, self.scale, chain),
             Kind::ContactDose(q) => {
-                let mut doses = yani_decay::contact_dose_by_nuclide(n, chain, q, 2.0)?;
+                let mut doses = yani_decay::contact_dose_by_nuclide(
+                    n,
+                    chain,
+                    q,
+                    yani_decay::BuildUp::Tabulated,
+                )?;
                 doses.values_mut().for_each(|d| *d *= self.scale);
                 doses
             }

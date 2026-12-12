@@ -332,7 +332,7 @@ enum Derived {
         quantity: yani_decay::DoseQuantity,
         /// From the quantity's own unit to the one asked for.
         factor: f64,
-        build_up: f64,
+        build_up: yani_decay::BuildUp,
     },
 }
 
@@ -1033,7 +1033,7 @@ impl PyTransmutationResults {
     /// photon line intensities and energies and continuum normalisations when
     /// the ``"decay_photon_lines"`` source is on. The photon attenuation
     /// (XCOM), air energy absorption (NIST SRD 126), ICRP-116 dose
-    /// coefficients and the build-up factor are held at their nominal values
+    /// coefficients and the build-up factors are held at their nominal values
     /// and contribute nothing to it.
     ///
     /// With the ``"decay_photon_lines"`` source on, the band is a range:
@@ -1054,25 +1054,28 @@ impl PyTransmutationResults {
     ///     units (str): As ``Material.contact_dose`` takes it: a rate in Sv
     ///         (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
     ///         default) for the absorbed dose in air.
-    ///     build_up (float): Build-up factor, a plain multiplier on the answer.
+    ///     build_up (float | None): As ``Material.contact_dose`` takes it:
+    ///         ``None`` (the default) for the tabulated build-up per line and
+    ///         material, or a constant factor.
     ///     by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
     ///         ``Estimate`` for the total.
     ///
     /// Returns:
     ///     Estimate | dict[str, Estimate] | None: None if the transmutation
     ///     was run without ``data_uncertainty``.
-    #[pyo3(signature = (material_id, step, *, units="Gy/h", build_up=2.0, by_nuclide=false))]
+    #[pyo3(signature = (material_id, step, *, units="Gy/h", build_up=None, by_nuclide=false))]
     fn get_contact_dose_uncertainty(
         &self,
         py: Python<'_>,
         material_id: u32,
         step: usize,
         units: &str,
-        build_up: f64,
+        build_up: Option<f64>,
         by_nuclide: bool,
     ) -> PyResult<Py<PyAny>> {
         let (quantity, factor) =
             yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
+        let build_up = yani_decay::BuildUp::new(build_up).map_err(PyValueError::new_err)?;
         self.derived(
             py,
             material_id,

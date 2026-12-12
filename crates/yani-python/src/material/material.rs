@@ -1107,7 +1107,7 @@ impl PyMaterial {
     /// and a bigger lump of the same material reads the same.
     ///
     /// Per photon line of energy ``E`` and per-atom emission rate ``S`` the
-    /// estimate is ``(build_up / 2) * (response(E) / mu_material(E)) * S * E``
+    /// estimate is ``(B(E) / 2) * (response(E) / mu_material(E)) * S * E``
     /// for the absorbed dose in air, and the same without the trailing ``E``
     /// for the effective dose. ``mu_material`` is the material's own linear
     /// attenuation coefficient, built from the NIST XCOM mass attenuation
@@ -1115,10 +1115,19 @@ impl PyMaterial {
     /// mass energy-absorption coefficient of air, or the ICRP-116 photon
     /// effective-dose coefficient for anterior-posterior irradiation.
     ///
-    /// Follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-    /// the absorbed-air quantity. For photon lines it agrees with OpenMC's
-    /// ``Material.get_photon_contact_dose_rate``. A photon continuum is
-    /// integrated exactly under its evaluated interpolation law.
+    /// ``B(E)`` is the build-up factor for the photons that scatter in the
+    /// material and still reach the surface. By default it is taken per line
+    /// energy and per material from a table made by photon transport of this
+    /// half-space for every element from H to Pu, with a material that is not
+    /// one element taking the build-up of its equivalent atomic number. Lines
+    /// below 10 keV or above 20 MeV take the table's value at its end.
+    ///
+    /// With ``build_up`` a number it is that constant instead, the
+    /// FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
+    /// lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+    /// The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
+    /// Co60 in steel. A photon continuum is integrated exactly under its
+    /// evaluated interpolation law either way.
     ///
     /// Bremsstrahlung from decay electrons is not modelled, and nuclides whose
     /// radiation the chain file does not describe contribute nothing. Photon
@@ -1131,9 +1140,10 @@ impl PyMaterial {
     ///         rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
     ///         dose, and a rate in Gy (``"Gy/h"``, the default, following
     ///         FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
-    ///     build_up (float): Build-up factor standing in for the photons that
-    ///         scatter in the slab and still arrive. Default 2.0, as the
-    ///         FISPACT-II manual suggests.
+    ///     build_up (float | None): ``None`` (the default) for the tabulated
+    ///         build-up per line and material, or a constant factor for every
+    ///         line, such as the 2.0 FISPACT-II suggests, to force a value or
+    ///         reproduce earlier results.
     ///     by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
     ///         of the total. Nuclides that contribute nothing are left out.
     ///
@@ -1158,16 +1168,17 @@ impl PyMaterial {
     ///     380.728...
     ///     >>> activated.contact_dose(units='mSv/h')
     ///     380728.0...
-    #[pyo3(signature = (*, units="Gy/h", build_up=2.0, by_nuclide=false))]
+    #[pyo3(signature = (*, units="Gy/h", build_up=None, by_nuclide=false))]
     fn contact_dose(
         &self,
         py: Python<'_>,
         units: &str,
-        build_up: f64,
+        build_up: Option<f64>,
         by_nuclide: bool,
     ) -> PyResult<Py<PyAny>> {
         let (quantity, factor) =
             yani_decay::DoseQuantity::from_units(units).map_err(PyValueError::new_err)?;
+        let build_up = yani_decay::BuildUp::new(build_up).map_err(PyValueError::new_err)?;
         let atom_densities = self
             .internal
             .get_atoms_per_barn_cm()
@@ -1319,7 +1330,7 @@ impl PyMaterial {
     /// ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
     /// ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
     /// those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-    /// dose with their default ``build_up``).
+    /// dose with the tabulated build-up).
     ///
     /// The inventory is decayed exactly, on the configured transmutation
     /// chain, to whatever time it takes, so the answer does not depend on a

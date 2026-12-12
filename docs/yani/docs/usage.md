@@ -373,8 +373,10 @@ It is a slab estimate rather than a transport result. The material is taken to
 be a half-space, so half the photons emitted at any depth head for the surface,
 and the ones that arrive are the ones the material did not attenuate itself.
 Integrating over depth cancels the geometry, which is why no distance and no
-volume appear in the answer. A `build_up` factor, 2.0 by default, stands in for
-the photons that scatter on the way out and still arrive.
+volume appear in the answer. A build-up factor stands in for the photons that
+scatter on the way out and still arrive. By default it is tabulated by line
+energy and material from photon transport of the same half-space; `build_up=2.0`
+or any other number uses that constant instead, as FISPACT-II does.
 
 The two NIST tabulations it folds against are public, so a response function of
 your own can be built from the same data: `mu/rho` for any element from Z = 1 to

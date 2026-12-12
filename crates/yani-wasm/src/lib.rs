@@ -30,15 +30,6 @@ use yamc_nuclide::storage::in_memory_storage::InMemoryStorage;
 use yani::{BranchTable, ChainNuclide, ChainSections};
 use yani_transmute::{MultigroupSpectrum, TransmuteStep};
 
-/// The build-up factor the contact dose is reported with.
-///
-/// 2.0, as the FISPACT-II manual suggests and as `Material.contact_dose`
-/// defaults to in the wheels, so a browser run and a Python run of the same
-/// inventory agree. It is not a session setting: the page reports one dose
-/// series, and a knob whose only effect is to scale it linearly would be a
-/// boundary crossing to multiply by a constant.
-const CONTACT_DOSE_BUILD_UP: f64 = 2.0;
-
 #[wasm_bindgen(start)]
 pub fn wasm_start() {
     console_error_panic_hook::set_once();
@@ -498,7 +489,9 @@ impl YaniSession {
                 &densities,
                 &chain,
                 yani_decay::DoseQuantity::AbsorbedAir,
-                CONTACT_DOSE_BUILD_UP,
+                // The tabulated build-up `Material.contact_dose` defaults to
+                // in the wheels, so a browser run and a Python run agree.
+                yani_decay::BuildUp::Tabulated,
             )?;
             out.push(serde_json::json!({
                 "time": elapsed,
