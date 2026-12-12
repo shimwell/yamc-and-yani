@@ -512,6 +512,13 @@ solved inventories, and does not include the neutron transport's.
 ``total_particles`` sets the neutron histories and each step's photon
 histories, so R2S runs one neutron transport and one photon transport per step.
 
+Both transports play the model's own weight windows (``model.variance_reduction``):
+neutron windows in the neutron transport, photon windows in each step's. A
+step's decay photons start at unit weight and its results are multiplied by
+the photons it emits per second, so photon windows made with a photon source
+of unit weight (``yamc.PhotonSource`` over the activated parts, aimed at the
+same tallies) fit them.
+
 ``max_runtime`` (seconds, or a ``(value, unit)`` tuple) is a wall-time budget
 for the whole calculation, with either method, in place of or beside
 ``total_particles``. With N1S it is the budget of the one run. With R2S each
