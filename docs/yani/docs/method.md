@@ -500,10 +500,13 @@ light materials (water at 100 keV).
 A material that is not one element takes, at each tabulated energy, the
 build-up of its equivalent atomic number: the Z, interpolated in $\ln B$
 between two elements, whose incoherent-scattering share of the attenuation,
-$(Z/A)/(\mu/\rho)$, matches the material's. Against transport of the
-compounds themselves the rule is within 5% from 200 keV up (water, polyethylene,
-B4C, concrete, steel, WC, LiPb); below that it reads hydrogenous materials up
-to 15% high. Between tabulated energies $B$ is interpolated log-log, and it
+$(Z/A)/(\mu/\rho)$, matches the material's. Absorption edges make that share
+non-monotonic in Z, so where several Z match, the one nearest the material's
+attenuation-weighted mean Z is taken. Against transport of the compounds
+themselves (water, polyethylene, B4C, concrete, 316 steel, WC, W-Cu, Li-Pb) the
+rule is within 5% from 200 keV up, and within 15% below that next to the
+absorption edges of W and Pb; air kerma from 20 keV lines in steel reads 26%
+high. Between tabulated energies $B$ is interpolated log-log, and it
 holds its end values below 10 keV and above 20 MeV. For Co60 in steel $B$ is
 about 1.7.
 
@@ -1146,8 +1149,7 @@ raises it when the term is negative.
   ICRP-116 coefficients for effective dose) and the same build-up factors in
   every replica. None of these tables gives a per-value uncertainty. The
   tabulated build-up has a statistical error of 1.5 to 3% per element, and the
-  equivalent-Z rule for mixtures up to 5% (15% for hydrogenous materials below
-  200 keV).
+  equivalent-Z rule for mixtures up to 5% from 200 keV up and 15% below.
 - **Material composition and natural abundances.** Element and impurity
   fractions, density and natural isotopic abundances are the same in every
   replica. For activation driven by a trace impurity this is often the largest
