@@ -1205,10 +1205,10 @@ of a sum. Each item says which way it goes, and where.
   normalisation is drawn. A shutdown dose draws the normalisations alone.
 - **Dose constants.** Contact dose is built from the material's photon mass
   attenuation coefficients, the air mass energy-absorption coefficients or the
-  ICRP-116 conversion coefficients (by the ``units``: Gy or Sv), and a constant
-  build-up factor (``build_up``, 2.0 by default). A shutdown dose tally is scored
-  with fluence-to-dose coefficients. None of these tables publishes a per-value
-  uncertainty and the build-up factor is a model constant, so none is perturbed.
+  ICRP-116 conversion coefficients (by the ``units``: Gy or Sv), and a build-up
+  factor (tabulated per line and material, or the constant ``build_up``). A
+  shutdown dose tally is scored with fluence-to-dose coefficients. None of these
+  tables publishes a per-value uncertainty, so none is perturbed.
 - **Natural isotopic abundances.** An element is expanded into its isotopes with
   the same abundances in every sample. The published isotopic-composition tables
   state an uncertainty or a range of natural variation on every isotope of a

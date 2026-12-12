@@ -18,7 +18,7 @@ use crate::material::PyMaterial;
 /// share rather than by value keeps a long-lived nuclide that carries the late
 /// tail of a cooling curve, however far below the starting total that tail is.
 /// The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
-/// in those units (contact dose with their default ``build_up``). Every other
+/// in those units (contact dose with the tabulated build-up). Every other
 /// nuclide is summed into ``"other"``, so at every step the values add up to
 /// the total.
 ///

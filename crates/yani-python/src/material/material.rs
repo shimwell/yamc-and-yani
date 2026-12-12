@@ -1330,7 +1330,7 @@ impl PyMaterial {
     /// ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
     /// ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
     /// those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-    /// dose with their default ``build_up``).
+    /// dose with the tabulated build-up).
     ///
     /// The inventory is decayed exactly, on the configured transmutation
     /// chain, to whatever time it takes, so the answer does not depend on a

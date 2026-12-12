@@ -611,6 +611,38 @@ mod tests {
     }
 
     #[test]
+    fn the_tabulated_build_up_weights_each_line_by_its_own_factor() {
+        let chain = chain_with_cobalt();
+        let densities = activated_iron();
+        let quantity = DoseQuantity::AbsorbedAir;
+        let tabulated =
+            contact_dose_total(&densities, &chain, quantity, BuildUp::Tabulated).unwrap();
+        let unit =
+            contact_dose_total(&densities, &chain, quantity, BuildUp::Constant(1.0)).unwrap();
+
+        let air = mass_energy_absorption_air();
+        let attenuation = linear_attenuation(&densities).unwrap();
+        let iron = MaterialBuildUp::new(&[(26, 7.874)]);
+        let (mut weighted, mut plain) = (0.0, 0.0);
+        for (energy, probability) in [(1_173_228.0, 0.9985), (1_332_492.0, 0.9998)] {
+            let term = air.interpolate(energy) / attenuation.at(energy) * probability * energy;
+            weighted += term * iron.at(energy, quantity);
+            plain += term;
+        }
+        let expected = unit * weighted / plain;
+        assert!(
+            (tabulated / expected - 1.0).abs() < 1e-6,
+            "{tabulated} != {expected}"
+        );
+        // Co60 in iron builds up by about 1.7, not FISPACT-II's 2.
+        assert!(
+            (1.6..1.8).contains(&(tabulated / unit)),
+            "{}",
+            tabulated / unit
+        );
+    }
+
+    #[test]
     fn only_photon_emitters_contribute() {
         let doses = contact_dose_by_nuclide(
             &activated_iron(),

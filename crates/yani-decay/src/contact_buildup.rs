@@ -218,3 +218,114 @@ fn equivalent_z_factor(
         b(MAX_Z)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AIR: DoseQuantity = DoseQuantity::AbsorbedAir;
+    const EFFECTIVE: DoseQuantity = DoseQuantity::Effective;
+
+    fn close(a: f64, b: f64, tolerance: f64) -> bool {
+        (a / b - 1.0).abs() < tolerance
+    }
+
+    #[test]
+    fn an_element_reads_its_own_row_at_any_density() {
+        let t = table();
+        for z in [1, 8, 26, 74, 94] {
+            let thin = MaterialBuildUp::new(&[(z, 0.5)]);
+            let split = MaterialBuildUp::new(&[(z, 3.0), (z, 4.874)]);
+            for (k, &e) in t.energies.iter().enumerate() {
+                for (r, q) in [(0, AIR), (1, EFFECTIVE)] {
+                    let row = t.factors[z as usize - 1][r][k];
+                    assert!(close(thin.at(e, q), row, 1e-12), "Z={z} E={e}");
+                    assert!(close(split.at(e, q), row, 1e-12), "Z={z} E={e}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_factor_holds_its_end_values_outside_the_table() {
+        let iron = MaterialBuildUp::new(&[(26, 7.874)]);
+        let e = MaterialBuildUp::energies();
+        assert_eq!(iron.at(1.0e3, AIR), iron.at(e[0], AIR));
+        assert_eq!(iron.at(1.0e9, AIR), iron.at(e[e.len() - 1], AIR));
+    }
+
+    #[test]
+    fn every_factor_is_at_least_one() {
+        assert!(table()
+            .factors
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|&b| b >= 1.0));
+    }
+
+    /// Transport of each compound itself, by `tools/contact_buildup.py
+    /// material` at 400 000 histories (1.5-3% one sigma): `(E eV, air,
+    /// effective)`. The equivalent-Z rule is within 5% from 200 keV up, and
+    /// reads hydrogenous materials high by up to 15% below.
+    #[test]
+    fn compounds_match_their_own_transport() {
+        type Case = (&'static [(u32, f64)], &'static [(f64, f64, f64)], f64);
+        let cases: [Case; 3] = [
+            (
+                &[(1, 0.1119), (8, 0.8881)],
+                &[
+                    (662e3, 2.025, 2.106),
+                    (1.25e6, 1.751, 1.793),
+                    (3e6, 1.554, 1.574),
+                ],
+                0.05,
+            ),
+            (
+                &[(5, 0.7826), (6, 0.2174)],
+                &[
+                    (100e3, 5.820, 4.413),
+                    (662e3, 2.118, 2.167),
+                    (1.25e6, 1.800, 1.827),
+                ],
+                0.05,
+            ),
+            (
+                &[
+                    (26, 5.354),
+                    (24, 1.338),
+                    (28, 0.945),
+                    (42, 0.197),
+                    (25, 0.039),
+                ],
+                &[
+                    (1_173_228.0, 1.681, 1.706),
+                    (1_332_492.0, 1.653, 1.674),
+                    (300e3, 1.785, 1.830),
+                ],
+                0.05,
+            ),
+        ];
+        for (elements, refs, tolerance) in cases {
+            let m = MaterialBuildUp::new(elements);
+            for &(e, air, eff) in refs {
+                assert!(
+                    close(m.at(e, AIR), air, tolerance),
+                    "{elements:?} {e} {} {air}",
+                    m.at(e, AIR)
+                );
+                assert!(
+                    close(m.at(e, EFFECTIVE), eff, tolerance),
+                    "{elements:?} {e} {} {eff}",
+                    m.at(e, EFFECTIVE)
+                );
+            }
+        }
+        let water = MaterialBuildUp::new(&[(1, 0.1119), (8, 0.8881)]);
+        assert!(
+            close(water.at(50e3, AIR), 3.461, 0.16),
+            "{}",
+            water.at(50e3, AIR)
+        );
+    }
+}

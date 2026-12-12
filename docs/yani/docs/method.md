@@ -472,7 +472,7 @@ material's linear attenuation coefficient. The size of the material cancels, so
 the result needs no volume or distance. Summed over all lines of all nuclides:
 
 $$
-\dot D = \frac{B}{2} \sum_i 10^{24} N_i \sum_\ell S_{i\ell}\,
+\dot D = \frac{1}{2} \sum_i 10^{24} N_i \sum_\ell S_{i\ell}\,B(E_\ell)\,
 \frac{E_\ell\,(\mu_\text{en}/\rho)_\text{air}(E_\ell)}{\mu(E_\ell)}
 $$
 
@@ -486,10 +486,30 @@ interpolated log-log, and lines outside the energy range of both tables are
 not counted. Continua are integrated exactly under their interpolation law,
 using Gauss-Legendre moments of the response.
 
-The build-up factor $B$ (default 2) accounts for photons that scatter and still
-reach the surface. It is the largest source of error: compared with a photon
-transport calculation of the same half-space, it gives a result 16 to 17% high
-for Co60 in steel. The method follows UKAEA-CCFE-RE(21)02, Appendix C.7.1.
+The build-up factor $B(E)$ accounts for photons that scatter and still reach
+the surface. It depends on the line energy, the material and the response, and
+is tabulated per element for Z = 1 to 94 and 10 keV to 20 MeV
+(`crates/yani-decay/data/contact_buildup.csv`). `tools/contact_buildup.py` made
+the table by photon transport of this exact geometry: a laterally infinite
+slab 20 mean free paths deep, emitting uniformly and isotropically, with the
+photon current leaving its face folded with each response. Infinite-medium
+build-up factors (ANSI/ANS-6.4.3) do not fit a half-space: they count photons
+scattered back from material beyond the surface, and read up to 80% high for
+light materials (water at 100 keV).
+
+A material that is not one element takes, at each tabulated energy, the
+build-up of its equivalent atomic number: the Z, interpolated in $\ln B$
+between two elements, whose incoherent-scattering share of the attenuation,
+$(Z/A)/(\mu/\rho)$, matches the material's. Against transport of the
+compounds themselves the rule is within 5% from 200 keV up (water, polyethylene,
+B4C, concrete, steel, WC, LiPb); below that it reads hydrogenous materials up
+to 15% high. Between tabulated energies $B$ is interpolated log-log, and it
+holds its end values below 10 keV and above 20 MeV. For Co60 in steel $B$ is
+about 1.7.
+
+`build_up=` a number replaces $B(E)$ with that constant for every line. A
+constant 2 is the UKAEA-CCFE-RE(21)02 (Appendix C.7.1) choice, and reads Co60
+in steel 16 to 17% high.
 
 Dose rates away from the material need a photon transport calculation. The
 photon lines can be used as its source, and `dose_coefficients()` provides the
@@ -1123,11 +1143,11 @@ raises it when the term is negative.
   one.
 - **Dose constants and build-up.** Contact dose uses the same photon
   attenuation coefficients, the same response (air energy absorption, or the
-  ICRP-116 coefficients for effective dose) and the same constant build-up
-  factor in every replica. None of these tables gives a per-value uncertainty.
-  The build-up factor is a modelling choice with a larger error: the default of
-  2 is 16 to 17% high for Co60 in steel compared with a photon transport
-  calculation of the same half-space.
+  ICRP-116 coefficients for effective dose) and the same build-up factors in
+  every replica. None of these tables gives a per-value uncertainty. The
+  tabulated build-up has a statistical error of 1.5 to 3% per element, and the
+  equivalent-Z rule for mixtures up to 5% (15% for hydrogenous materials below
+  200 keV).
 - **Material composition and natural abundances.** Element and impurity
   fractions, density and natural isotopic abundances are the same in every
   replica. For activation driven by a trace impurity this is often the largest
