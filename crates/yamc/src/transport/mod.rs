@@ -2172,6 +2172,24 @@ fn constituent_is_discrete_level(reaction: &Reaction) -> bool {
 /// drains -- it only limits how many extra copies deep penetration spawns.
 pub(crate) const WW_SPLIT_BUDGET_PER_HISTORY: usize = 10_000;
 
+/// Aim a photon emitted evenly over directions where it is born (a prompt
+/// photon of an even emission, a N1S decay photon, a shutdown dose run's
+/// decay-photon copy): at the tally regions in sight (see [`emit_aimed`]),
+/// else into its window bin's direction lobe more often. Unchanged where
+/// neither applies.
+pub(crate) fn aim_even_emission(
+    ctx: &TransportCtx,
+    photon: &mut yamc_particle::particle::Particle,
+    rng: &mut FastRng,
+) {
+    if ctx.photon_aim.is_some() && emit_aimed(ctx, photon, rng) {
+        return;
+    }
+    if biases_emission(ctx, yamc_particle::particle::ParticleType::Photon) {
+        emit_toward_lobe(ctx, photon, rng)
+    }
+}
+
 /// Whether `particle`s emitted evenly over directions (prompt photons of a
 /// product emitted isotropically) are sent into their window bin's
 /// direction lobe more often: when that particle's windows have lobes. A
@@ -3068,24 +3086,15 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                     // of a product emitted isotropically) are aimed at the
                     // tally regions in sight, else sent into their window
                     // bin's direction lobe more often.
-                    let lobes = biases_emission(ctx, yamc_particle::particle::ParticleType::Photon);
-                    let aims = ctx.photon_aim.is_some();
-                    let mut toward_lobe =
-                        |photon: &mut yamc_particle::particle::Particle, rng: &mut FastRng| {
-                            if aims && emit_aimed(ctx, photon, rng) {
-                                return;
-                            }
-                            if lobes {
-                                emit_toward_lobe(ctx, photon, rng)
-                            }
-                        };
+                    let mut aim = |photon: &mut yamc_particle::particle::Particle,
+                                   rng: &mut FastRng| {
+                        aim_even_emission(ctx, photon, rng)
+                    };
                     let redirect: Option<
                         yamc_physics::photon::photon_production::PhotonRedirect<'_, FastRng>,
-                    > = if lobes || aims {
-                        Some(&mut toward_lobe)
-                    } else {
-                        None
-                    };
+                    > = (ctx.photon_aim.is_some()
+                        || biases_emission(ctx, yamc_particle::particle::ParticleType::Photon))
+                    .then_some(&mut aim);
                     if use_decay_photons {
                         // N1S mode: use precomputed decay photon data
                         // (photon yields were replaced with decay data at setup time).

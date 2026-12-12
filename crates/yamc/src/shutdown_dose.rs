@@ -501,11 +501,12 @@ const NO_PARENT: u32 = u32::MAX;
 /// The streams a decay photon's copies derive from its own seed: its flights
 /// take `u32::MAX` (see `Model::run_staged`), the roulette at birth
 /// [`BIRTH_ROULETTE`], the importance pass's extra copies those below
-/// [`BIRTH_STREAMS`], and the parts of a split at birth those below
-/// [`BIRTH_SPLIT_FIRST`]. Secondaries a walk banks count up from 0.
+/// [`BIRTH_STREAMS`], the aim at birth [`BIRTH_AIM`], and the parts of a
+/// split at birth those below it. Secondaries a walk banks count up from 0.
 const BIRTH_ROULETTE: u32 = u32::MAX - 1;
 const BIRTH_STREAMS: u32 = u32::MAX - 2;
 const BIRTH_SPLIT_FIRST: u32 = u32::MAX - 1_000_000;
+const BIRTH_AIM: u32 = BIRTH_SPLIT_FIRST;
 
 /// A [`DosePlan`] set up for one run.
 pub(crate) struct DoseSetup<'a> {
@@ -578,10 +579,12 @@ impl DoseSetup<'_> {
     /// stage `stage`) for every view it scores in, where its emitter decays
     /// there, each on the photon's own stream `seed`.
     ///
-    /// With windows, each copy meets its view's photon window where it is
-    /// born, its weight counting for its class's factor: split (each part on
-    /// a stream of its own, shared by the views) or rouletted (on a draw
-    /// shared by the views) before it flies. With more than one
+    /// With windows, each copy is first aimed where it is born by `aim`
+    /// (given the copy, its view's configuration and a stream of the copy's
+    /// own), then meets its view's photon window there, its weight counting
+    /// for its class's factor: split (each part on a stream of its own,
+    /// shared by the views) or rouletted (on a draw shared by the views)
+    /// before it flies. With more than one
     /// [`DoseRunOptions::photon_copies`], each copy is that many, sharing
     /// its weight; on an importance pass (`importance`) all but the first
     /// of them enter the ledger uncounted.
@@ -595,6 +598,7 @@ impl DoseSetup<'_> {
         seed: u32,
         bank: &mut ParticleBank,
         mut importance: Option<&mut yamc_tallies::importance::ImportanceState>,
+        mut aim: Option<&mut dyn FnMut(&mut Particle, usize, &mut crate::util::fast_rng::FastRng)>,
     ) {
         let parent = match self.parent_of_id.get(parent.get() as usize - 1) {
             Some(&p) if p != NO_PARENT => p as usize,
@@ -653,6 +657,12 @@ impl DoseSetup<'_> {
                     }
                     yamc_rng::secondary_seed(seed, BIRTH_STREAMS - j)
                 };
+                if let Some(aim) = aim.as_mut() {
+                    let mut rng = crate::util::fast_rng::FastRng::new(yamc_rng::expand_seed(
+                        yamc_rng::secondary_seed(seed_j, BIRTH_AIM),
+                    ));
+                    aim(&mut copy_j, to, &mut rng);
+                }
                 match window {
                     Some(ww) => self.check_at_birth(ww, copy_j, seed_j, bank),
                     None => bank.add_source_particle(copy_j, seed_j),

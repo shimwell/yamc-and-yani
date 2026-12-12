@@ -1078,8 +1078,9 @@ direction is still covered exactly once, and the physical draws only have to
 cover the directions away from the regions. The streaming direction is then
 found at every scatter, with the small weight the physics gives it, and the
 photons it sends up the duct arrive near the weight the windows expect there.
-Prompt photons emitted evenly by neutron collisions in such a bin, and N1S
-decay photons, are aimed the same way when they are born, and so are the two
+Prompt photons emitted evenly by neutron collisions in such a bin, N1S
+decay photons and a shutdown dose run's copies of them are aimed the same
+way when they are born, and so are the two
 photons of a positron's annihilation, together along the axis they share. A
 coherent scatter keeps
 its eight physical draws and adds one heading at a tally region too. As
@@ -1518,7 +1519,7 @@ dose = yamc.simulate_shutdown_dose(machine, schedule, tallies=[worker],
                                    max_runtime=(1, "h"), weight_windows=windows)
 ```
 
-They differ from a model's windows in two ways.
+They differ from a model's windows in three ways.
 
 - **One field per particle and layout.** There is a neutron window for each
   layout a pulse irradiates in, and a photon window for each layout a step
@@ -1534,6 +1535,14 @@ They differ from a model's windows in two ways.
   dominates the dose is split, before either flies. The copies of one decay
   photon in different layouts are split and rouletted on the same random
   numbers, so differences between layouts keep their correlation.
+- **A decay photon is aimed where it is born.** Before its window acts on
+  it, each copy is aimed at the tally regions in sight, as the photons of
+  its layout are at a scatter (see
+  [Aimed scatters](#aimed-scatters)), its
+  weight multiplied to match. On the slabs below (steps at shutdown, a day,
+  1e6 s and a year after; three seeds of 90 s on 16 threads) it raised the
+  figure of merit 1.5 times at shutdown and 3 times at the later steps on
+  steel, and 1.04, 1.2, 1.7 and 1.7 times on copper.
 
 Generation runs, within the budget:
 

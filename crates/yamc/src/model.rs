@@ -5797,6 +5797,27 @@ impl Model {
                                             != yamc_particle::particle::ParticleType::Neutron
                                     {
                                         if let Some(parent_id) = particle.parent_nuclide {
+                                            // With windows, each copy is aimed where
+                                            // it is born as its view's photon walks
+                                            // aim an even emission.
+                                            let mut aim_at_birth =
+                                                |copy: &mut yamc_particle::particle::Particle,
+                                                 to: usize,
+                                                 rng: &mut FastRng| {
+                                                    crate::transport::aim_even_emission(
+                                                        &dose_ctxs[to][1],
+                                                        copy,
+                                                        rng,
+                                                    )
+                                                };
+                                            let aim: Option<
+                                                &mut dyn FnMut(
+                                                    &mut yamc_particle::particle::Particle,
+                                                    usize,
+                                                    &mut FastRng,
+                                                ),
+                                            > = (!dose_ctxs.is_empty())
+                                                .then_some(&mut aim_at_birth);
                                             d.emit_copies(
                                                 &self.geometry,
                                                 &particle,
@@ -5805,6 +5826,7 @@ impl Model {
                                                 particle_bank.walk_seed(),
                                                 &mut particle_bank,
                                                 welford_worker.importance.as_deref_mut(),
+                                                aim,
                                             );
                                             if let Some(p) = parent {
                                                 lineage.resize(particle_bank.len(), p);
