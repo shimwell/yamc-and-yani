@@ -22,8 +22,9 @@ def _chain():
     yamc.transmutation_fission_yields = CHAIN
 
 
-def _iron(nuclide="Fe56"):
-    mat = yamc.Material(composition={nuclide: 1.0}, density=7.874, temperature=294)
+def _iron(nuclide="Fe56", fraction_type="atom"):
+    mat = yamc.Material(composition={nuclide: 1.0}, density=7.874, temperature=294,
+                        fraction_type=fraction_type)
     mat.read_nuclear_data({nuclide: f"tests/{nuclide}.arrow"},
                           photon_data={"Fe": "tests/Fe.arrow"})
     return mat
@@ -58,12 +59,12 @@ def _total(dose):
     return np.array(dose.mean).sum(axis=1)
 
 
-def _shell():
+def _shell(fraction_type="atom"):
     """A 1 cm iron shell at radius 10 around the source: uniformly irradiated."""
     world = yamc.Sphere(radius=400.0, boundary="vacuum")
     a, b = yamc.Sphere(radius=10.0), yamc.Sphere(radius=11.0)
     cells = [yamc.Cell(name="in", region=a.below),
-             yamc.Cell(name="rod", region=a.above & b.below, material=_iron()),
+             yamc.Cell(name="rod", region=a.above & b.below, material=_iron(fraction_type=fraction_type)),
              yamc.Cell(name="out", region=b.above & world.below)]
     return yamc.Model(geometry=yamc.Geometry(cells), source=_source(), verbose=[])
 
@@ -142,6 +143,21 @@ def test_bad_method_and_two_irradiations_are_refused():
                                             layout={"rod": (0, 0, 10)})])
     with pytest.raises(ValueError, match="same configuration with the same source"):
         _dose(_model(), steps + [yamc.Pulse(source=_source(), rate=1e12, duration=(1, "h"))])
+
+
+@pytest.mark.parametrize("mesh", [None, "mesh"], ids=["cells", "mesh"])
+def test_a_mass_fraction_material_activates_as_its_atom_fraction_twin(mesh):
+    """Pure Fe56 by mass is the same material as by atom, so on one seed the
+    doses match; R2S used to refuse a mass-fraction material after transport."""
+    steps = [yamc.Pulse(rate=1e12, duration=(1, "h")), yamc.Cooldown(duration=(1, "h"))]
+    mesh = mesh and yamc.RegularRectangularMesh(lower_left=[-12, -12, -12],
+                                                upper_right=[12, 12, 12], shape=[1, 1, 1])
+    tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
+    dose = [yamc.simulate_shutdown_dose(
+        _shell(f), yamc.PulseSchedule(steps), tallies=[tally], total_particles=1000, seed=3,
+        method="r2s", mesh=mesh)["dose"] for f in ("mass", "atom")]
+    assert _total(dose[0]).sum() > 0
+    np.testing.assert_allclose(_total(dose[0]), _total(dose[1]), rtol=1e-9)
 
 
 # Cell-under-mesh R2S.

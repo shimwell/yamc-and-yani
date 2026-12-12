@@ -792,6 +792,7 @@ fn region_inventories(
     let mut state = template.clone();
     state.nuclides = template.get_atoms_per_barn_cm()?;
     state.density_units = yamc_materials::material::DensityUnits::Sum;
+    state.fraction_type = yamc_materials::material::FractionType::Atom;
     state.density = None;
     state.volume = Some(volume);
     let micro = tallies.get_reaction_rates(region, volume, 1.0);
@@ -901,7 +902,40 @@ impl yani_transmute::RegionSplit for MeshRegions {
 /// `settings` applies to the neutron transport and to each step's photon
 /// transport, and `max_runtime` to the whole calculation, each transport
 /// stopping on its share of the time left. See the module docs for the method.
+///
+/// With `threads` set, the volume sampling, screening and inventory solves run
+/// in a pool of that many workers, as the transports do, not on every core.
 pub fn simulate_r2s(
+    model: &Model,
+    configurations: &[Layout],
+    sources: &[Vec<ParticleSource>],
+    steps: &[Step],
+    tallies: &[Arc<Tally>],
+    settings: &TransportSettings,
+    mesh: Option<&R2sMesh>,
+) -> Result<ShutdownDose, String> {
+    let run = || {
+        r2s(
+            model,
+            configurations,
+            sources,
+            steps,
+            tallies,
+            settings,
+            mesh,
+        )
+    };
+    match settings.threads {
+        Some(n) => rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .map_err(|e| format!("Failed to build a pool of {n} threads for R2S: {e}"))?
+            .install(run),
+        None => run(),
+    }
+}
+
+fn r2s(
     model: &Model,
     configurations: &[Layout],
     sources: &[Vec<ParticleSource>],
