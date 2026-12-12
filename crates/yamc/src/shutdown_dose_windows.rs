@@ -791,26 +791,14 @@ fn windows_from_importance(
         // field's resolved windows. Photons born where few go on to score
         // are then rouletted, not transported at full weight.
         if f.particle == ParticleType::Photon {
-            let entered = |b: usize| {
-                (tally.entries[offset + b] >= crate::model::IMPORTANCE_MIN_ENTRIES
-                    && tally.weight[offset + b] > 0.0)
-                    .then(|| tally.weight[offset + b])
-            };
-            let (mut sum, mut count) = (0.0, 0usize);
-            for b in 0..n {
-                if let (true, Some(w)) = (resolved[b], entered(b)) {
-                    sum += (lower[b] / w).ln();
-                    count += 1;
-                }
-            }
-            if count > 0 {
-                let c = (sum / count as f64).exp();
-                for b in 0..n {
-                    if let (false, Some(w)) = (resolved[b], entered(b)) {
-                        lower[b] = c * w;
-                    }
-                }
-            }
+            let entered: Vec<Option<f64>> = (offset..offset + n)
+                .map(|b| {
+                    (tally.entries[b] >= crate::model::IMPORTANCE_MIN_ENTRIES
+                        && tally.weight[b] > 0.0)
+                        .then(|| tally.weight[b])
+                })
+                .collect();
+            crate::model::windows_from_entered_weight(&mut lower, &resolved, &entered);
         }
         let windowed = lower.iter().filter(|&&l| l > 0.0).count();
         known_share.push(if windowed > 0 {

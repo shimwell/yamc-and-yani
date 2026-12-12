@@ -2017,7 +2017,8 @@ impl Model {
                 by_direction.map(|_| vec![None; merged.len() * nv]);
             let mut credit_through = vec![0.0; merged.len() * nv];
             let mut scored_through = vec![0u64; merged.len() * nv];
-            let (mut from_importance, mut windowed) = (0usize, 0usize);
+            // The weight that entered each bin, where enough entries brought it.
+            let mut entered = vec![None; merged.len() * nv];
             for (m, &(a, z)) in merged.iter().enumerate() {
                 for v in 0..nv {
                     let fine: Vec<usize> = (a..z).map(|g| offset + g * nv + v).collect();
@@ -2026,13 +2027,13 @@ impl Model {
                         .map(|&b| tally.score.iter().map(|slot| slot[b]).sum::<f64>())
                         .sum();
                     scored_through[m * nv + v] = fine.iter().map(|&b| tally.scored[b]).sum();
+                    let weight: f64 = fine.iter().map(|&b| tally.weight[b]).sum();
+                    let entries: u64 = fine.iter().map(|&b| tally.entries[b]).sum();
+                    entered[m * nv + v] =
+                        (entries >= IMPORTANCE_MIN_ENTRIES && weight > 0.0).then_some(weight);
                     let l = window(&fine, i, offset);
-                    if l > 0.0 {
-                        windowed += 1;
-                        if known(combined(&fine)) {
-                            from_importance += 1;
-                            resolved[m * nv + v] = true;
-                        }
+                    if l > 0.0 && known(combined(&fine)) {
+                        resolved[m * nv + v] = true;
                     }
                     lower[m * nv + v] = l;
                     if let (Some(l), Some(dt)) = (lobes.as_mut(), by_direction)
@@ -2058,6 +2059,16 @@ impl Model {
                     }
                 }
             }
+            // Decay photons are born wherever neutrons activated the
+            // material, at the neutron's weight times its yield, and the
+            // flux-based windows of the bins the pass left without an
+            // importance are not on the importance windows' scale (see
+            // `windows_from_entered_weight`).
+            if particle == yamc_particle::ParticleType::Photon && self.use_decay_photons {
+                windows_from_entered_weight(&mut lower, &resolved, &entered);
+            }
+            let windowed = lower.iter().filter(|&&l| l > 0.0).count();
+            let from_importance = resolved.iter().filter(|&&r| r).count();
             unresolved_raised.push(raise_unresolved_windows(&mut lower, &resolved, nv));
             credit_per_particle.push(BinCredit {
                 score: credit_through,
@@ -7701,6 +7712,43 @@ fn adapted_window_shape(extent: [f64; 3], gradient: [f64; 3]) -> [usize; 3] {
     shape_of(&h)
 }
 
+/// Give every photon window bin without an importance (`resolved` false)
+/// that the importance pass entered often enough a window from the weight
+/// that entered it (`entered`, a flux), scaled by the log average of window
+/// over entered weight in the resolved bins entered as often; a bin entered
+/// too few times (`entered` `None`) gets no window. Changes nothing, and
+/// returns false, when no resolved bin was entered often enough.
+///
+/// For decay photons. They are born wherever neutrons activated the
+/// material, at a neutron's weight times its yield, and a bin the pass left
+/// without an importance needs a window on the importance windows' scale,
+/// where a flux-based window is not on it: on a 40 cm steel slab, decay
+/// photons born under flux-based windows were split without end in a few
+/// runs and rouletted in the rest, and the run fell below analog.
+pub(crate) fn windows_from_entered_weight(
+    lower: &mut [f64],
+    resolved: &[bool],
+    entered: &[Option<f64>],
+) -> bool {
+    let (mut sum, mut count) = (0.0, 0usize);
+    for ((&l, &r), &w) in lower.iter().zip(resolved).zip(entered) {
+        if let (true, Some(w)) = (r, w) {
+            sum += (l / w).ln();
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return false;
+    }
+    let c = (sum / count as f64).exp();
+    for ((l, &r), &w) in lower.iter_mut().zip(resolved).zip(entered) {
+        if !r {
+            *l = w.map_or(-1.0, |w| c * w);
+        }
+    }
+    true
+}
+
 /// Raise every window of a bin without an importance (`resolved` false) to
 /// the lowest window of a bin with one in the same energy group, where it is
 /// below that; `lower` holds groups of `nv` bins each, negative for bins
@@ -8089,6 +8137,29 @@ mod tests {
         assert_eq!(summed_over_emitters(&tally, vec![1.0, 2.0]), vec![1.0, 2.0]);
     }
     use crate::geometry::cell::Cell;
+
+    #[test]
+    fn unresolved_photon_windows_come_from_the_weight_that_entered_them() {
+        // Two bins with an importance, entered by 10 and 40 (windows 2 and
+        // 2, so the windows are 1/5 and 1/20 of the weight that entered:
+        // a log average of 1/10), one entered often without one, one barely
+        // entered and one with a flux-based window but never entered.
+        let mut lower = vec![2.0, 2.0, 1e-30, 1e-30, 7.0];
+        let resolved = [true, true, false, false, false];
+        let entered = [Some(10.0), Some(40.0), Some(300.0), None, None];
+        assert!(windows_from_entered_weight(&mut lower, &resolved, &entered));
+        assert_eq!(&lower[..2], &[2.0, 2.0]);
+        assert!((lower[2] - 30.0).abs() < 1e-12);
+        assert_eq!(&lower[3..], &[-1.0, -1.0]);
+        // No resolved bin entered often: nothing to match on, nothing changed.
+        let mut lower = vec![2.0, 1e-30];
+        assert!(!windows_from_entered_weight(
+            &mut lower,
+            &[true, false],
+            &[None, Some(5.0)]
+        ));
+        assert_eq!(lower, vec![2.0, 1e-30]);
+    }
 
     #[test]
     fn unresolved_windows_rise_to_the_lowest_resolved_one_of_their_group() {
