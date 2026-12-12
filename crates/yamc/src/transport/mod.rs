@@ -3064,6 +3064,28 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                     && let Some(fast_grid) = nuclide.fast_xs.get(temp_idx)
                 {
                     let (i_grid, f) = fast_grid.lookup_grid_index(incoming_energy);
+                    // Photons emitted evenly (decay photons, and prompt ones
+                    // of a product emitted isotropically) are aimed at the
+                    // tally regions in sight, else sent into their window
+                    // bin's direction lobe more often.
+                    let lobes = biases_emission(ctx, yamc_particle::particle::ParticleType::Photon);
+                    let aims = ctx.photon_aim.is_some();
+                    let mut toward_lobe =
+                        |photon: &mut yamc_particle::particle::Particle, rng: &mut FastRng| {
+                            if aims && emit_aimed(ctx, photon, rng) {
+                                return;
+                            }
+                            if lobes {
+                                emit_toward_lobe(ctx, photon, rng)
+                            }
+                        };
+                    let redirect: Option<
+                        yamc_physics::photon::photon_production::PhotonRedirect<'_, FastRng>,
+                    > = if lobes || aims {
+                        Some(&mut toward_lobe)
+                    } else {
+                        None
+                    };
                     if use_decay_photons {
                         // N1S mode: use precomputed decay photon data
                         // (photon yields were replaced with decay data at setup time).
@@ -3086,6 +3108,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                                     particle_bank,
                                     rng,
                                     inherit,
+                                    redirect,
                                 );
                             }
                         }
@@ -3094,32 +3117,6 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         let photon_prod_xs = fast_grid.lookup_photon_prod(i_grid, f);
                         if photon_prod_xs > 0.0 {
                             let (total_xs, _, _, _) = fast_grid.lookup(incoming_energy);
-                            // Photons emitted evenly are aimed at the tally
-                            // regions in sight, else sent into their window
-                            // bin's direction lobe more often.
-                            let lobes =
-                                biases_emission(ctx, yamc_particle::particle::ParticleType::Photon);
-                            let aims = ctx.photon_aim.is_some();
-                            let mut toward_lobe =
-                                |photon: &mut yamc_particle::particle::Particle,
-                                 rng: &mut FastRng| {
-                                    if aims && emit_aimed(ctx, photon, rng) {
-                                        return;
-                                    }
-                                    if lobes {
-                                        emit_toward_lobe(ctx, photon, rng)
-                                    }
-                                };
-                            let redirect: Option<
-                                yamc_physics::photon::photon_production::PhotonRedirect<
-                                    '_,
-                                    FastRng,
-                                >,
-                            > = if lobes || aims {
-                                Some(&mut toward_lobe)
-                            } else {
-                                None
-                            };
                             yamc_physics::photon::photon_production::sample_secondary_photons(
                                 particle,
                                 incoming_energy,

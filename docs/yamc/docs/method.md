@@ -496,8 +496,8 @@ with $P$ the chance a Klein-Nishina draw is kept, not known in closed form.
 The number of Klein-Nishina draws a physical outcome took is independent of
 the cosine it kept and averages to $1/P$, so the mean count over the $n$
 physical draws stands in for $1/P$ and the expectation is unchanged. A
-prompt photon emitted evenly by a neutron collision is aimed the same way,
-with $p = 1/4\pi$. So are the two photons of a positron's annihilation,
+prompt photon emitted evenly by a neutron collision, and a N1S decay photon,
+is aimed the same way, with $p = 1/4\pi$. So are the two photons of a positron's annihilation,
 together: they leave back to back along an even axis $\Omega$, a candidate
 axis's importance is $I(\Omega) + I(-\Omega)$, and the factor multiplies
 both weights. Their score is the same with the two swapped, so the axis

@@ -8,7 +8,7 @@ use rand::RngExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::photon::photon_production::CollisionChannels;
+use crate::photon::photon_production::{CollisionChannels, PhotonRedirect};
 use crate::util::bank::ParticleBank;
 use yamc_nuclide::buffer::F64Buffer;
 use yamc_nuclide::nuclide::{FastXSGrid, Nuclide};
@@ -330,6 +330,10 @@ pub fn precompute_decay_photon_data(
 /// - Sample which channel produced the photon (proportional to xs * yield)
 /// - Sample energy from decay spectrum, isotropic direction
 /// - Tag with parent nuclide name
+/// - Call `on_photon` on it with the reaction that made its emitter, then
+///   `redirect`, which may give it another direction, from a density it
+///   chose, and its weight divided by that density over the even one (see
+///   [`PhotonRedirect`])
 #[allow(clippy::too_many_arguments)]
 pub fn sample_decay_photons<R: rand::Rng>(
     particle: &Particle,
@@ -341,6 +345,7 @@ pub fn sample_decay_photons<R: rand::Rng>(
     bank: &mut ParticleBank,
     rng: &mut R,
     mut on_photon: impl FnMut(&mut Particle, i32),
+    redirect: Option<PhotonRedirect<'_, R>>,
 ) {
     let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
     let micro_xs_total = channels.map_or(micro_xs_total, |c| c.total);
@@ -408,6 +413,9 @@ pub fn sample_decay_photons<R: rand::Rng>(
     // The caller's say on the photon, given the reaction that made its
     // emitter.
     on_photon(&mut photon, selected.mt);
+    if let Some(redirect) = redirect {
+        redirect(&mut photon, rng);
+    }
 
     bank.bank_secondary(photon);
 
@@ -812,6 +820,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             while let Some(p) = bank.pop_particle() {
                 total_photons += 1;
@@ -1015,6 +1024,7 @@ mod tests {
                 &mut bank,
                 &mut rng,
                 |_, _| {},
+                None,
             );
             while let Some(p) = bank.pop_particle() {
                 n += 1;
@@ -1024,6 +1034,34 @@ mod tests {
             }
         }
         assert_eq!(n, 1000, "one daughter photon per collision");
+
+        // A redirect has the last word on the photon's direction and weight
+        // (the weight is the neutron's times the yield, the same each draw).
+        let mut draw = |redirect: Option<PhotonRedirect<'_, StdRng>>| {
+            bank.clear();
+            sample_decay_photons(
+                &neutron,
+                temp,
+                i_grid,
+                f,
+                total_xs,
+                None,
+                &mut bank,
+                &mut rng,
+                |_, _| {},
+                redirect,
+            );
+            bank.pop_particle().expect("one photon")
+        };
+        let even = draw(None);
+        let mut aim = |p: &mut Particle, _: &mut StdRng| {
+            p.direction = [1.0, 0.0, 0.0];
+            p.weight *= 0.5;
+        };
+        let aimed = draw(Some(&mut aim));
+        assert_eq!(aimed.direction, [1.0, 0.0, 0.0]);
+        assert_eq!(aimed.weight, 0.5 * even.weight);
+        assert_eq!(aimed.parent_nuclide, Some(daughter_id));
     }
 
     /// A continuum channel draws its energies from the density, not from its
@@ -1345,6 +1383,7 @@ mod tests {
             &mut bank,
             &mut rng,
             |_, _| {},
+            None,
         );
         assert_eq!(bank.len(), 0, "No photons when no N1S data");
     }
