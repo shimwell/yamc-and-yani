@@ -128,9 +128,15 @@ This compiles the Rust extension through the maturin build backend (in release m
 
 Add the optional extras you need:
 ```bash
-pip install -e "packages/yamc[all]"      # runtime extras: CAD meshing (cadquery)
-pip install -e "packages/yamc[all,dev]"  # also installs the dev and test tooling (pytest, matplotlib, tqdm)
+pip install -e "packages/yamc[all]"   # runtime extras: CAD meshing (cadquery)
+pip install -e "packages/yamc[test]"  # what the test suite imports (pytest, pyarrow, h5py, xarray, pandas)
+pip install -e "packages/yamc[dev]"   # everything: test, plus maturin, cadquery, mypy, matplotlib, tqdm
 ```
+
+`test` and `dev` are for working on yamc, so the user documentation does not
+list them. Both are defined in `packages/yamc/pyproject.toml`, and CI installs
+each wheel with `[test]`, so a new test dependency is added there and nowhere
+else. yani has the same two extras (`packages/yani[test]`, `packages/yani[dev]`).
 
 For an MPI-enabled build (which requires the `mpi` cargo feature and a local MPI install), see the [installation guide](https://fusion-neutronics.github.io/yamc-and-yani/yamc/installation/).
 
@@ -195,9 +201,10 @@ to match the reference code's depletion chain. A self-reference update must
 also be reviewed against this independent validation; updating the goldens
 alone does not establish correctness.
 
-Install test dependencies:
+Install test dependencies (h5py is among them only to read back the files the
+VTK-HDF tests write):
 ```bash
-pip install pytest numpy h5py cadquery pandas   # h5py only reads back the files the VTK-HDF tests write
+pip install -e "packages/yamc[test]"
 ```
 
 Run tests (the same downloaded fixtures as the Rust suite; pytest stops with the
@@ -211,7 +218,7 @@ That command covers the CAD tests too, since `packages/yamc/tests/cad/`
 sits inside it, and they self-skip unless cadquery is installed. To install it
 and run just that tier:
 ```bash
-pip install cadquery
+pip install -e "packages/yamc[test,cad]"
 pytest packages/yamc/tests/cad/
 ```
 

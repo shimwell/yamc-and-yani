@@ -32,7 +32,7 @@ puts two extension modules in one process (see
 
 ```bash
 cargo test                                   # the Rust workspace
-pip install -e "packages/yamc[all,dev]"      # build and install yamc
+pip install -e "packages/yamc[dev]"          # build and install yamc with the dev tooling
 pytest                                       # the Python tests
 ```
 

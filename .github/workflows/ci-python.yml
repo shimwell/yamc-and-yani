@@ -616,8 +616,9 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install pytest
-          pip install packages/yani/dist/yani-*.whl
+          # The test extra is the one list of what the tests import.
+          wheel=$(ls packages/yani/dist/yani-*.whl)
+          pip install "${wheel}[test]"
           python -c "import yani; print('yani', yani.__version__)"
           pytest packages/yani/tests -v
 
@@ -1030,9 +1031,10 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy pandas pyarrow h5py
-          # Install the abi3 wheel (works with any Python 3.9+)
-          python -m pip install dist/*.whl
+          # The abi3 wheel (works with any Python 3.10+) with its test extra,
+          # the one list of what the tests import (packages/yamc/pyproject.toml).
+          wheel=$(ls dist/yamc-*.whl)
+          python -m pip install "${wheel}[test]"
 
       # The cache below is keyed on the release latest.json names, so
       # a new release starts from a fresh cache rather than restoring
@@ -1105,9 +1107,8 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy pyarrow h5py
           wheel=$(ls dist/yamc-*.whl)
-          python -m pip install "${wheel}[cad]"
+          python -m pip install "${wheel}[test,cad]"
 
       - name: Resolve nuclear-data release
         id: fixtures-release
@@ -1197,9 +1198,9 @@ jobs:
           python -m pip install --upgrade pip
           # pyarrow is not optional here. test_yani_yamc_converter_parity reads
           # the Arrow both wheels wrote back through it, so an environment
-          # without it compares nothing.
-          python -m pip install pytest pyarrow
-          python -m pip install dist-yamc/*.whl dist-yani/*.whl
+          # without it compares nothing. yamc's test extra brings it in.
+          yamc_wheel=$(ls dist-yamc/yamc-*.whl)
+          python -m pip install "${yamc_wheel}[test]" dist-yani/*.whl
           # The two extension modules must coexist rather than merely install.
           python -c "import yamc, yani; assert yamc.Material is not yani.Material; print(yamc.__version__, yani.__version__)"
           # Each wheel names the commit it was built from and says it was clean.
