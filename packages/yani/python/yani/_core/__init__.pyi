@@ -1656,7 +1656,7 @@ class Material:
             >>> for continuum in activated.decay_photon_continua():
             ...     print(continuum.nuclide, continuum.emission_rate)
         """
-    def contact_dose(self, *, units: builtins.str = 'Gy/h', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False) -> typing.Any:
+    def contact_dose(self, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate from the material's own decay photons.
         
@@ -1669,7 +1669,7 @@ class Material:
         and a bigger lump of the same material reads the same.
         
         Per photon line of energy ``E`` and per-atom emission rate ``S`` the
-        estimate is ``(build_up / 2) * (response(E) / mu_material(E)) * S * E``
+        estimate is ``(B(E) / 2) * (response(E) / mu_material(E)) * S * E``
         for the absorbed dose in air, and the same without the trailing ``E``
         for the effective dose. ``mu_material`` is the material's own linear
         attenuation coefficient, built from the NIST XCOM mass attenuation
@@ -1677,10 +1677,19 @@ class Material:
         mass energy-absorption coefficient of air, or the ICRP-116 photon
         effective-dose coefficient for anterior-posterior irradiation.
         
-        Follows the FISPACT-II manual (UKAEA-CCFE-RE(21)02, Appendix C.7.1) for
-        the absorbed-air quantity. For photon lines it agrees with OpenMC's
-        ``Material.get_photon_contact_dose_rate``. A photon continuum is
-        integrated exactly under its evaluated interpolation law.
+        ``B(E)`` is the build-up factor for the photons that scatter in the
+        material and still reach the surface. By default it is taken per line
+        energy and per material from a table made by photon transport of this
+        half-space for every element from H to Pu, with a material that is not
+        one element taking the build-up of its equivalent atomic number. Lines
+        below 10 keV or above 20 MeV take the table's value at its end.
+        
+        With ``build_up`` a number it is that constant instead, the
+        FISPACT-II estimate (UKAEA-CCFE-RE(21)02, Appendix C.7.1); for photon
+        lines that agrees with OpenMC's ``Material.get_photon_contact_dose_rate``.
+        The constant 2 the FISPACT-II manual suggests is 16 to 18% high for
+        Co60 in steel. A photon continuum is integrated exactly under its
+        evaluated interpolation law either way.
         
         Bremsstrahlung from decay electrons is not modelled, and nuclides whose
         radiation the chain file does not describe contribute nothing. Photon
@@ -1693,9 +1702,10 @@ class Material:
                 rate in Sv (``"uSv/h"``, ``"mSv/h"``) is the ICRP-116 effective
                 dose, and a rate in Gy (``"Gy/h"``, the default, following
                 FISPACT-II, or ``"uGy/h"``) the absorbed dose in air.
-            build_up (float): Build-up factor standing in for the photons that
-                scatter in the slab and still arrive. Default 2.0, as the
-                FISPACT-II manual suggests.
+            build_up (float | None): ``None`` (the default) for the tabulated
+                build-up per line and material, or a constant factor for every
+                line, such as the 2.0 FISPACT-II suggests, to force a value or
+                reproduce earlier results.
             by_nuclide (bool): Return a ``dict[str, float]`` by nuclide instead
                 of the total. Nuclides that contribute nothing are left out.
         
@@ -1812,7 +1822,7 @@ class Material:
         ``"MeV/s"``, and a contact dose rate for ``"Sv/h"`` (effective dose) or
         ``"Gy/h"`` (absorbed dose in air), with any SI prefix. The values are
         those ``activity``, ``decay_heat`` and ``contact_dose`` give (contact
-        dose with their default ``build_up``).
+        dose with the tabulated build-up).
         
         The inventory is decayed exactly, on the configured transmutation
         chain, to whatever time it takes, so the answer does not depend on a
@@ -4066,7 +4076,7 @@ class TransmutationResults:
             ValueError: if a total is asked for and the material has no
                 ``volume`` in cm^3, or ``units`` is not a power.
         """
-    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: builtins.float = 2.0, by_nuclide: builtins.bool = False) -> typing.Any:
+    def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
         Contact dose rate at one timestep, with the nuclear-data spread on it.
         
@@ -4086,7 +4096,7 @@ class TransmutationResults:
         photon line intensities and energies and continuum normalisations when
         the ``"decay_photon_lines"`` source is on. The photon attenuation
         (XCOM), air energy absorption (NIST SRD 126), ICRP-116 dose
-        coefficients and the build-up factor are held at their nominal values
+        coefficients and the build-up factors are held at their nominal values
         and contribute nothing to it.
         
         With the ``"decay_photon_lines"`` source on, the band is a range:
@@ -4107,7 +4117,9 @@ class TransmutationResults:
             units (str): As ``Material.contact_dose`` takes it: a rate in Sv
                 (``"uSv/h"``) for the effective dose, or in Gy (``"Gy/h"``, the
                 default) for the absorbed dose in air.
-            build_up (float): Build-up factor, a plain multiplier on the answer.
+            build_up (float | None): As ``Material.contact_dose`` takes it:
+                ``None`` (the default) for the tabulated build-up per line and
+                material, or a constant factor.
             by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
                 ``Estimate`` for the total.
         
@@ -6101,7 +6113,7 @@ def largest_contributors(materials: typing.Sequence[Material], units: builtins.s
     share rather than by value keeps a long-lived nuclide that carries the late
     tail of a cooling curve, however far below the starting total that tail is.
     The values are those ``activity``, ``decay_heat`` and ``contact_dose`` give
-    in those units (contact dose with their default ``build_up``). Every other
+    in those units (contact dose with the tabulated build-up). Every other
     nuclide is summed into ``"other"``, so at every step the values add up to
     the total.
     
