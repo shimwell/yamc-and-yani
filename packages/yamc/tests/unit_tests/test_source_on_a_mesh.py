@@ -159,7 +159,8 @@ def test_an_element_holding_none_of_its_cells_is_refused():
 
 @pytest.mark.parametrize("mesh_given", [True, False])
 def test_window_generation_refuses_an_element_holding_none_of_its_cells(mesh_given):
-    """As a run does, before it starts: sampling such a source spins, then panics (#306)."""
+    """As a run does, before it starts (with the generation's error type, as for its other
+    checks): sampling such a source spins, then panics (#306)."""
     geometry, inner, _, mesh = _iron_ball()
     model = yamc.Model(
         geometry=geometry,
@@ -167,7 +168,7 @@ def test_window_generation_refuses_an_element_holding_none_of_its_cells(mesh_giv
         tallies=[yamc.Tally(scores=["flux"], cells=inner, name="ball")],
     )
     generator = yamc.WeightWindowGeneratorDeGVR(mesh=mesh, energy_bins=None) if mesh_given else None
-    with pytest.raises(ValueError, match="mesh element 1 has a strength but no point in its cells"):
+    with pytest.raises(RuntimeError, match="mesh element 1 has a strength but no point in its cells"):
         model.generate_weight_windows(generator, total_particles=1000, seed=1)
 
 
