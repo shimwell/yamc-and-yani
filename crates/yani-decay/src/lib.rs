@@ -19,12 +19,13 @@
 //! `yamc-physics` calls [`decay_chain::descendant_paths`] when it emits N1S
 //! photons at a collision, and the Python bindings call the rest.
 
+pub mod contact_buildup;
 pub mod contact_dose;
 pub mod decay;
 pub mod decay_chain;
 pub mod decay_photons;
 
-pub use contact_dose::{contact_dose_by_nuclide, contact_dose_total, DoseQuantity};
+pub use contact_dose::{contact_dose_by_nuclide, contact_dose_total, BuildUp, DoseQuantity};
 pub use decay::{
     activity_by_nuclide, activity_total, decay_heat_by_nuclide, decay_heat_component_by_nuclide,
     decay_heat_total, decay_photon_continua, decay_photon_lines, total, PhotonContinuum,

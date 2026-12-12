@@ -460,12 +460,12 @@ def test_contact_dose_matches_openmc():
     Both codes fold the same chain's Co60 lines against the same NIST XCOM
     mu/rho, NIST-126 air mu_en/rho and ICRP-116 photon coefficients, so the
     reference values below are what OpenMC's own algorithm returns for this
-    material to ten digits.
+    material to ten digits, with the constant build-up of 2 OpenMC takes.
     """
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
 
-    assert mat.contact_dose() == pytest.approx(380.0531883582, rel=1e-9)
-    assert mat.contact_dose(units="Sv/h") == pytest.approx(
+    assert mat.contact_dose(build_up=2.0) == pytest.approx(380.0531883582, rel=1e-9)
+    assert mat.contact_dose(units="Sv/h", build_up=2.0) == pytest.approx(
         380.6934275503, rel=1e-9
     )
 
@@ -488,7 +488,9 @@ def test_contact_dose_needs_no_volume():
 
 def test_contact_dose_scales_with_build_up():
     mat = Material.from_atom_densities(_COBALT_IN_IRON)
-    assert mat.contact_dose(build_up=1.0) == pytest.approx(mat.contact_dose() / 2.0)
+    assert mat.contact_dose(build_up=1.0) == pytest.approx(mat.contact_dose(build_up=2.0) / 2.0)
+    with pytest.raises(ValueError, match="build_up must be positive"):
+        mat.contact_dose(build_up=0.0)
 
 
 def test_contact_dose_of_stable_material_is_zero():
