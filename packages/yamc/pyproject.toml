@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.14,<2.0"]
+requires = ["maturin>=1.16,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -36,7 +36,7 @@ pandas = ["pandas>=2.2"]
 polars = ["polars>=0.20"]
 xarray = ["xarray", "pandas>=2.2"]
 all = ["cadquery>=2.8.0", "numpy", "h5py"]
-dev = ["pytest", "maturin>=1.14", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow"]
+dev = ["pytest", "maturin>=1.16", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow"]
 
 [project.urls]
 Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
