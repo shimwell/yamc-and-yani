@@ -179,7 +179,9 @@ pub(crate) struct TransportCtx<'a> {
     pub(crate) importance: Option<&'a crate::forward_importance::ImportanceBins>,
     /// Scatter aiming for the photon windows that ask for it (see
     /// [`scatter_aim`]).
-    pub(crate) scatter_aim: Option<&'a scatter_aim::ScatterAimSetup>,
+    pub(crate) photon_aim: Option<&'a scatter_aim::ScatterAimSetup>,
+    /// The same for the neutron windows: their elastic scatters.
+    pub(crate) neutron_aim: Option<&'a scatter_aim::ScatterAimSetup>,
 }
 
 /// Sample the distance the particle will travel before its next
@@ -1056,7 +1058,7 @@ pub(crate) fn transport_particle<T: Tracker>(
                         let incoming_energy = particle.energy;
                         let incoming_weight = particle.weight;
                         let banked = particle_bank.len();
-                        let aim = ctx.scatter_aim.and_then(|a| {
+                        let aim = ctx.photon_aim.and_then(|a| {
                             a.for_collision(ctx.weight_windows, ctx.geometry, particle)
                         });
                         let photon::PhotonCollision {
@@ -2194,7 +2196,7 @@ fn emit_aimed(
     rng: &mut FastRng,
 ) -> bool {
     let Some(aim) = ctx
-        .scatter_aim
+        .photon_aim
         .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
     else {
         return false;
@@ -2207,10 +2209,10 @@ fn emit_aimed(
         0.0,
         rng,
         |rng| (rng.random_range(-1.0..1.0), energy, 1),
-        &scatter_aim::Toward {
+        Some(&scatter_aim::Toward {
             trial_density: &trial_density,
             balanced: false,
-        },
+        }),
     );
     let [ux, uy, uz] = photon.direction;
     photon.direction =
@@ -2243,7 +2245,7 @@ fn aim_annihilation(
         "the last two photons a pair production banks are its annihilation pair"
     );
     let Some(aim) = ctx
-        .scatter_aim
+        .photon_aim
         .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, photon))
     else {
         return;
@@ -2258,6 +2260,89 @@ fn aim_annihilation(
     other.weight *= aimed.factor;
     photon.streaming = aimed.streams;
     other.streaming = aimed.streams_back;
+}
+
+/// Scatter the neutron `particle` elastically off `nuclide`, as
+/// `scatter_elastic` does from `xi3`, aimed at the tally regions in sight
+/// where its window set asks for it and its bin aims (see [`scatter_aim`]):
+/// several outcomes of `scatter_elastic`, the first from `xi3`, and off a
+/// nuclide at rest one heading at a region drawn by the exact lab density
+/// (see [`scatter::elastic_at_rest_density`]), one kept by importance, the
+/// weight multiplied to match. Returns `scatter_elastic`'s result.
+#[allow(clippy::too_many_arguments)]
+fn scatter_elastic_aimed(
+    ctx: &TransportCtx,
+    particle: &mut yamc_particle::particle::Particle,
+    nuclide: &Nuclide,
+    material: &Material,
+    elastic: &Reaction,
+    particle_idx: usize,
+    xi3: f64,
+    pcg: &mut u64,
+    rng: &mut FastRng,
+) -> bool {
+    let free_gas_threshold = ctx.free_gas_threshold;
+    let Some(aim) = ctx
+        .neutron_aim
+        .and_then(|a| a.for_collision(ctx.weight_windows, ctx.geometry, particle))
+    else {
+        return scatter_elastic(
+            particle,
+            nuclide,
+            material,
+            elastic,
+            free_gas_threshold,
+            particle_idx,
+            xi3,
+            pcg,
+        );
+    };
+    // The candidates are drawn on a copy, without the replica state.
+    let replica = particle.replica.take();
+    let mut probe = particle.clone();
+    particle.replica = replica;
+    let (e0, u0) = (particle.energy, particle.direction);
+    let mut first = Some(xi3);
+    let density =
+        scatter::elastic_at_rest_density(nuclide, material, elastic, free_gas_threshold, e0);
+    // Exact, so weighed by the balance heuristic: at high energy the
+    // density is sharply forward, as a coherent photon scatter's is.
+    let toward = density.as_ref().map(|d| scatter_aim::Toward {
+        trial_density: d,
+        balanced: true,
+    });
+    let aimed = aim.resample(
+        particle,
+        0.0,
+        rng,
+        |_rng| {
+            probe.energy = e0;
+            probe.direction = u0;
+            let xi3 = first.take().unwrap_or_else(|| yamc_rng::next_xi(pcg));
+            scatter_elastic(
+                &mut probe,
+                nuclide,
+                material,
+                elastic,
+                free_gas_threshold,
+                particle_idx,
+                xi3,
+                pcg,
+            );
+            // The scatter is even in azimuth about `u0`, even off a moving
+            // target, so its cosine and energy are the outcome.
+            let d = probe.direction;
+            let mu = (d[0] * u0[0] + d[1] * u0[1] + d[2] * u0[2]).clamp(-1.0, 1.0);
+            (mu, probe.energy, 1)
+        },
+        toward.as_ref(),
+    );
+    particle.direction = rotate_direction_fast(u0[0], u0[1], u0[2], aimed.mu, aimed.phi);
+    particle.energy = aimed.energy;
+    particle.weight *= aimed.factor;
+    // An elastic scatter banks nothing, so the flag is set at once.
+    particle.streaming = aimed.streams;
+    true
 }
 
 /// Send a particle emitted evenly over directions into its window bin's
@@ -3014,7 +3099,7 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             // bin's direction lobe more often.
                             let lobes =
                                 biases_emission(ctx, yamc_particle::particle::ParticleType::Photon);
-                            let aims = ctx.scatter_aim.is_some();
+                            let aims = ctx.photon_aim.is_some();
                             let mut toward_lobe =
                                 |photon: &mut yamc_particle::particle::Particle,
                                  rng: &mut FastRng| {
@@ -3162,15 +3247,16 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                             // `scatter_elastic` always returns true (the free-gas
                             // sampler handles the degenerate CM-speed case
                             // internally), so there is no early-return to check.
-                            scatter_elastic(
+                            scatter_elastic_aimed(
+                                ctx,
                                 particle,
                                 nuclide,
                                 material,
                                 elastic,
-                                free_gas_threshold,
                                 particle_idx,
                                 split.xi3,
                                 pcg,
+                                rng,
                             );
                             tally_mt = 2;
                         } else {
@@ -3305,15 +3391,16 @@ pub(crate) fn handle_neutron_collision<T: Tracker>(
                         let proceed = match constituent_reaction.mt_number {
                             2 => {
                                 let xi3 = next_xi(pcg);
-                                scatter_elastic(
+                                scatter_elastic_aimed(
+                                    ctx,
                                     particle,
                                     nuclide,
                                     material,
                                     constituent_reaction,
-                                    free_gas_threshold,
                                     particle_idx,
                                     xi3,
                                     pcg,
+                                    rng,
                                 )
                             }
                             50..=91 | 875..=890 => scatter_inelastic(

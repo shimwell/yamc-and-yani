@@ -1044,21 +1044,22 @@ A source's particles are not sent into their birth bin's lobe. Tried on the
 unbounded windows, it lost 4x on the photon offset duct (1.1 against 4.3), a
 quarter on the coupled duct's photons, and gained nowhere.
 
-### Aimed photon scatters
+### Aimed scatters
 
-Windows see one voxel at a time, and a void voxel cannot tell a photon
+Windows see one voxel at a time, and a void voxel cannot tell a particle
 heading for the detector from one heading away. In a shield with a duct, a
-photon scattered in the duct wall into the narrow cone that streams up the
+particle scattered in the duct wall into the narrow cone that streams up the
 duct crosses void voxels (where checks do not split, see ``checks``) and
 reaches the detector unsplit, often thousands of times above its window
 there: a handful of such histories can carry a run's variance, and the run
 looks converged until one arrives.
 
-Photon windows therefore aim scatters (``scatter_aim``, on by default). A
-coherent scatter in a bin with a tally region in sight draws eight outcomes
-from the physical sampler, keeps one with a probability that grows with its
-importance, and corrects the weight so every result's expectation is
-unchanged (see [the method](method.md#aimed-photon-scatters)).
+Windows therefore aim scatters (``scatter_aim``, on by default): photon
+windows a photon's coherent and incoherent scatters, neutron windows a
+neutron's elastic scatters. A coherent scatter in a bin with a tally region
+in sight draws eight outcomes from the physical sampler, keeps one with a
+probability that grows with its importance, and corrects the weight so every
+result's expectation is unchanged (see [the method](method.md#aimed-scatters)).
 An outcome's importance is the larger of what its window toward its direction
 says and how much uncollided track its ray makes in a tally region, on the
 windows' scale.
@@ -1081,20 +1082,50 @@ counts for the physics' chance of its direction over the chance of drawing
 it either way, so an outcome heading at a region that happens to lie in the
 forward peak cannot carry a large share of a result.
 
-The regions aimed at are the cells of photon tallies binned by cell and the
-boxes of photon tallies binned by a mesh. A tally binned by material or
-surface, or with neither cells nor a mesh, gives none, nor does a region
+A neutron's elastic scatter draws eight whole elastic scatters from the
+physical sampler, cosine and energy together. Off a nuclide at rest (above
+the free-gas range, 400 kT by default, and not bound by a thermal scattering
+table) it draws one outcome heading at a tally region too, weighed as a
+coherent scatter's are: at high energy elastic scattering is sharply forward
+too. Hydrogen's scatters, whose target
+moves at every energy, keep the eight physical draws alone, and inelastic
+scatters are not aimed.
+
+The regions aimed at are the cells of the tallies binned by cell, and the
+boxes of the tallies binned by a mesh, that score the particle: a photon
+tally with a particle filter gives neutrons none. A tally binned by material
+or surface, or with neither cells nor a mesh, gives none, nor does a region
 whose box is over a quarter of the geometry's (there is nowhere in
-particular to aim), and with more than 32 regions none is aimed at. A scatter
-aims only where a region is in sight (an uncollided ray from one of 64
-points in the voxel reaches it within 5 mean free paths at 100 keV) and at
-least twice as important as where it is, so in the bulk of a shield the
-windows alone guide the photons. Many points, because down a duct a region
-is seen only from inside the duct and from the wall within a mean free path
-or so of it, which at the duct's mouth can be a small corner of a voxel.
-Whether a voxel sees a region is worked out the first time a photon scatters
-in it and kept, with the rest of the aim's setup, for the model's later runs
-while its tallies, materials and windows stay the same.
+particular to aim), and with more than 32 regions none is aimed at.
+
+A scatter aims only where, from one of 64 points in the voxel, an uncollided
+ray at the middle energy of the bin's group carries a region's importance
+(its uncollided track in the region, on the windows' scale) to ten times the
+bin's own, so in the bulk of a shield the windows alone guide the particles.
+Aiming wherever a region was in sight (within five mean free paths) cost a
+third of the neutron figure of merit through a concrete slab, for draws and
+ray traces that changed nothing; for photons, the rule above raised the
+figure of merit by a third behind the offset duct, and by two thirds or more
+for the prompt photons behind steel and water layers. Many points,
+because down a duct a region is seen only from inside the duct and from the
+wall within a mean free path or so of it, which at the duct's mouth can be a
+small corner of a voxel.
+Whether a voxel sees a region is worked out, for all its energy groups at
+once, the first time a particle scatters in it, and kept with the rest of
+the aim's setup for the model's later runs while its tallies, materials,
+windows and source stay the same.
+
+Nor is a region aimed at whose score comes mostly from the source's own
+particles arriving uncollided. Down a straight duct the source sees, nine
+tenths of the detector's neutron flux, and nearly all its variance, came
+from source neutrons that streamed straight to it: aiming the scatters cut
+the variance of the rest by more than half, but the rest was 2% of it, and
+the aim cost two thirds more CPU time. Before a run, rays from source
+particles to points in each region (as if the source emitted evenly)
+estimate the share of the source's importance, the inverse of its windows
+where it is born, that its uncollided particles carry there, and a region
+where that is at least half is left to the windows. With several regions,
+each is taken to hold an even share of the source's importance.
 
 <!-- doctest: skip -->
 ```python
@@ -1105,32 +1136,44 @@ photon.scatter_aim = False  # scatters drawn as the physics alone gives them
 
 Scatters are aimed under surface tracking (the default ``tracking_mode``);
 delta tracking (``"woodcock"``, ``"hybrid"``) and the GPU kernels scatter
-unaimed. Neutron windows ignore the setting.
+unaimed, and so is a shutdown dose run's neutron transport, which scores
+nothing to aim at.
 
 On a set of benchmark shields, aiming changes the detector's figure of merit,
-1/(R² T) with R its photon flux's relative error and T the CPU time, as below.
-The photon shields are 90 cm of concrete between a 1.25 MeV point source and
-a 20 cm detector cube (10 cm of tungsten for the last photon row); the coupled
-ones are 150 cm of concrete and 80 cm of alternating 10 cm layers of steel and
-water before a 14.1 MeV neutron source, scored on the prompt photons at the
-detector. Each pair is two sets of windows generated
-independently, and each figure comes from 1,000 runs of 20,000 histories, so
-the rare heavy history a run can draw is counted.
+1/(R² T) with R its flux's relative error and T the CPU time, as below. The
+photon shields are 90 cm of concrete between a 1.25 MeV point source and a
+20 cm detector cube (10 cm of tungsten for the last photon row). The neutron
+ones are 150 cm of concrete (100 cm of water for the last neutron row) before
+a 14.1 MeV neutron source, scored on the neutron flux at the detector. The
+coupled ones are 150 cm of concrete and 80 cm of alternating 10 cm layers of
+steel and water before the same neutron source, scored on the prompt photons
+at the detector. Each pair is two sets of windows generated independently,
+and each figure comes from 1,000 runs of 20,000 histories, so the rare heavy
+history a run can draw is counted.
 
 | Shield | Without aiming | With aiming |
 |---|---|---|
-| Photons, duct offset from the source (no line of sight) | 33 / 25 | 392 / 389 |
-| Photons, dogleg duct | 227 / 200 | 232 / 219 |
-| Photons, no duct | 359 / 377 | 394 / 293 |
-| Photons, 10 cm tungsten, no duct | 548 / 585 | 584 / 536 |
-| Neutrons, duct offset from the source, prompt photons | 1.7 / 2.0 | 13.9 / 14.2 |
-| Neutrons, steel and water layers, prompt photons | 30.9 / 28.5 | 35.9 / 34.1 |
+| Photons, duct offset from the source (no line of sight) | 35 / 28 | 609 / 588 |
+| Photons, dogleg duct | 258 / 219 | 265 / 237 |
+| Photons, no duct | 375 / 383 | 361 / 393 |
+| Photons, 10 cm tungsten, no duct | 598 / 635 | 674 / 587 |
+| Neutrons, straight duct (the source sees the detector) | 57 / 69 | 57 / 69 |
+| Neutrons, duct offset from the source | 3.8 / 3.7 | 7.2 / 9.5 |
+| Neutrons, dogleg duct | 36 / 32 | 34 / 35 |
+| Neutrons, no duct | 152 / 168 | 157 / 168 |
+| Neutrons, 100 cm water, no duct | 368 / 353 | 325 / 338 |
+| Coupled, duct offset from the source, prompt photons | 1.6 / 2.1 | 14.1 / 15.2 |
+| Coupled, steel and water layers, prompt photons | 32 / 27 | 57 / 44 |
 
 Without aiming the coupled duct case is heavy-tailed: half the variance comes
-from 5 or 6 runs of the 1,000. Aimed, it takes 11 and 24. In the dogleg duct
-the aim about pays for its extra CPU (about 40%), and where nothing streams
-(the slabs and the steel and water layers) it moves the figure of merit
-within about a quarter either way.
+from 5 and 13 runs of the 1,000. Aimed, it takes 22 and 24. Behind the
+neutron offset duct aiming doubles the figure of merit but leaves a heavier
+tail: half the variance comes from 4 and 10 runs, against 23 and 26 without.
+Down the straight duct no scatter is aimed (see above). In the dogleg ducts
+the aim about pays for its extra CPU (about 80% more for photons, 55% for
+neutrons), and where nothing streams it moves the figure of merit within
+about a tenth either way. In water, where most scatters are off hydrogen, it
+cuts the variance by a fifth for two fifths more CPU.
 
 ## Checks before a run
 

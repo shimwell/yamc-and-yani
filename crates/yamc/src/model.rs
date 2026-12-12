@@ -5257,24 +5257,56 @@ impl Model {
             let inelastic_flat_cache = InelasticFlatCache::default();
             let surface_scoring =
                 crate::transport::SurfaceScoring::build(&self.geometry, &tallies)?;
-            // Scatter aiming for the photon windows that ask for it: the
-            // run's, and a shutdown dose run's per configuration.
-            let dose_photon_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
+            // Scatter aiming for the window sets that ask for it: the run's,
+            // and a shutdown dose run's photon windows per configuration (its
+            // neutron walks score nothing, so have nothing to aim at). Under
+            // surface tracking only: a delta-tracking collision does not end
+            // the streaming an aimed outcome starts.
+            let dose_windows: Vec<&crate::variance_reduction::WeightWindowBounds> = dose
                 .as_ref()
                 .map(|d| d.walk_windows())
                 .unwrap_or_default()
                 .into_iter()
                 .flat_map(|[_, photon]| photon)
                 .collect();
-            let scatter_aim = crate::transport::scatter_aim::ScatterAimSetup::for_run(
-                &self.scatter_aim_cache,
-                &self.geometry,
-                &tallies,
-                weight_window_refs
+            // Source particles the aim weighs the targets' direct arrivals
+            // by, on a stream of their own.
+            let aim_births: Vec<yamc_particle::particle::Particle> = if self.tracking_mode
+                == TrackingMode::Surface
+                && !self.sources.is_empty()
+                && weight_window_refs
                     .iter()
-                    .copied()
-                    .chain(dose_photon_windows.iter().copied()),
-            );
+                    .chain(&dose_windows)
+                    .any(|w| w.scatter_aim)
+            {
+                let selector = SourceSelector::new(&self.sources);
+                let mut rng = FastRng::new(0x5EED_A1D5);
+                (0..crate::transport::scatter_aim::DIRECT_BIRTHS)
+                    .map(|_| self.sample_source_with(&selector, &mut rng))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let [photon_aim, neutron_aim] = [
+                yamc_particle::particle::ParticleType::Photon,
+                yamc_particle::particle::ParticleType::Neutron,
+            ]
+            .map(|particle| {
+                if self.tracking_mode != TrackingMode::Surface {
+                    return None;
+                }
+                crate::transport::scatter_aim::ScatterAimSetup::for_run(
+                    &self.scatter_aim_cache,
+                    &self.geometry,
+                    &tallies,
+                    weight_window_refs
+                        .iter()
+                        .copied()
+                        .chain(dose_windows.iter().copied()),
+                    particle,
+                    &aim_births,
+                )
+            });
             let transport_ctx = TransportCtx {
                 geometry: &self.geometry,
                 photon_cutoff_energy: self.photon_cutoff_energy,
@@ -5300,7 +5332,8 @@ impl Model {
                 replica: replica_ctx.as_ref(),
                 surface_scoring: surface_scoring.as_ref(),
                 importance: importance_request.as_ref().map(|r| &r.bins),
-                scatter_aim: scatter_aim.as_deref(),
+                photon_aim: photon_aim.as_deref(),
+                neutron_aim: neutron_aim.as_deref(),
             };
             let transport_ctx = &transport_ctx;
             // The same without tallies, for the walks of a shutdown dose run
@@ -5310,6 +5343,7 @@ impl Model {
                 score_urr_xs: false,
                 woodcock_tl_mesh_eligible: &[],
                 surface_scoring: None,
+                neutron_aim: None,
                 ..*transport_ctx
             };
             // A shutdown dose run with windows per configuration: per

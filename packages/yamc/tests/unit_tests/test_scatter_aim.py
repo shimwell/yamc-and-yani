@@ -1,5 +1,6 @@
-"""Scatter aiming: photon scatters steered toward the tally cells they can
-reach uncollided, the weight corrected so every result is unbiased."""
+"""Scatter aiming: photon scatters and neutron elastic scatters steered
+toward the tally cells they can reach uncollided, the weight corrected so
+every result is unbiased."""
 
 import math
 from pathlib import Path
@@ -33,17 +34,18 @@ def _box(x0, x1, y0, y1, z0, z1, boundary=None):
     )
 
 
-def _duct_model():
-    """An iron block with a void duct off the source's axis, and an iron
-    detector above the duct: photons reach it by scattering in the duct
-    wall into the duct, the path scatter aiming steers them along."""
+def _duct_model(particle="photon", offset=8.0):
+    """An iron block with a void duct `offset` cm off the source's axis,
+    and an iron detector above the duct, tallied for `particle`: photons
+    reach it by scattering in the duct wall into the duct, the path scatter
+    aiming steers them along."""
     iron = _iron()
     block_box = _box(-15, 15, -15, 15, 0, 30)
-    duct_cyl = yamc.Cylinder(axis="z", x0=8.0, y0=0.0, radius=2.0)
+    duct_cyl = yamc.Cylinder(axis="z", x0=offset, y0=0.0, radius=2.0)
     z0 = yamc.Plane(axis="z", offset=0.0)
     z30 = yamc.Plane(axis="z", offset=30.0)
     duct_region = duct_cyl.below & z0.above & z30.below
-    detector_region = _box(4, 12, -4, 4, 32, 38)
+    detector_region = _box(offset - 4, offset + 4, -4, 4, 32, 38)
     world = _box(-16, 16, -16, 16, -8, 42, boundary="vacuum")
     block = yamc.Cell(name="block", region=block_box & ~duct_region, material=iron)
     duct = yamc.Cell(name="duct", region=duct_region)
@@ -54,7 +56,7 @@ def _duct_model():
         position=(0.0, 0.0, -5.0), energy=yamc.sources.Discrete([2.0e6], [1.0])
     )
     tallies = [
-        yamc.Tally(scores=["flux", "heating"], cells=detector, particle="photon", name="detector"),
+        yamc.Tally(scores=["flux", "heating"], cells=detector, particle=particle, name="detector"),
     ]
     mesh = yamc.RegularRectangularMesh(
         lower_left=[-16, -16, -8], upper_right=[16, 16, 42], shape=[8, 8, 10]
@@ -103,6 +105,25 @@ def test_aimed_scatters_leave_the_detector_results_unchanged():
 
 
 @requires_photon_data
+def test_a_detector_the_source_sees_is_not_aimed_at():
+    """Down a duct on the source's axis the detector's score is mostly the
+    source's own photons arriving uncollided, so its scatters are not
+    aimed: with and without aiming the run is the same, to rounding."""
+    geometry, source, tallies, mesh, _ = _duct_model(offset=0.0)
+    windows = yamc.Model(
+        geometry=geometry, source=source, tallies=tallies, transport_secondary_photons=True
+    ).generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
+        total_particles=50_000,
+        seed=1,
+    )
+    off = _run(geometry, source, tallies, windows, False, 20_000)["detector"]
+    on = _run(geometry, source, tallies, windows, True, 20_000)["detector"]
+    assert off.mean[0] > 0
+    assert list(on.mean) == pytest.approx(list(off.mean), rel=1e-12)
+
+
+@requires_photon_data
 def test_aimed_prompt_photons_leave_the_detector_results_unchanged():
     """Prompt photons from neutron collisions are aimed at birth as well as
     at their scatters: with and without aiming, on the same photon windows,
@@ -127,6 +148,36 @@ def test_aimed_prompt_photons_leave_the_detector_results_unchanged():
         m1, e1 = on.mean[i], on.relative_error[i]
         assert m0 > 0 and m1 > 0
         assert e0 < 0.07 and e1 < 0.07, (score, e0, e1)
+        sigma = math.hypot(m0 * e0, m1 * e1)
+        assert abs(m1 - m0) <= 4.0 * sigma, (
+            f"{score}: aimed {m1:.4e} +- {e1:.3f}, unaimed {m0:.4e} +- {e0:.3f}"
+        )
+
+
+@requires_photon_data
+def test_aimed_neutron_scatters_leave_the_detector_results_unchanged():
+    """Neutron windows aim elastic scatters (off iron at 14 MeV, at rest, so
+    with a draw toward the detector as well): with and without aiming, on
+    the same neutron windows, the detector's neutron flux and heating agree
+    within their errors, and the aimed run differs, so the aim acted."""
+    geometry, _, tallies, mesh, _ = _duct_model("neutron")
+    source = yamc.NeutronSource(
+        position=(0.0, 0.0, -5.0), energy=yamc.sources.Discrete([14.1e6], [1.0])
+    )
+    windows = yamc.Model(geometry=geometry, source=source, tallies=tallies).generate_weight_windows(
+        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="neutron", energy_bins=None),
+        total_particles=50_000,
+        seed=1,
+    )
+    n = 200_000
+    off = _run(geometry, source, tallies, windows, False, n)["detector"]
+    on = _run(geometry, source, tallies, windows, True, n)["detector"]
+    assert list(off.mean) != list(on.mean)
+    for i, score in enumerate(["flux", "heating"]):
+        m0, e0 = off.mean[i], off.relative_error[i]
+        m1, e1 = on.mean[i], on.relative_error[i]
+        assert m0 > 0 and m1 > 0
+        assert e0 < 0.05 and e1 < 0.05, (score, e0, e1)
         sigma = math.hypot(m0 * e0, m1 * e1)
         assert abs(m1 - m0) <= 4.0 * sigma, (
             f"{score}: aimed {m1:.4e} +- {e1:.3f}, unaimed {m0:.4e} +- {e0:.3f}"
@@ -214,8 +265,10 @@ def test_no_target_no_aim():
 
 
 def test_scatter_aim_setting(tmp_path):
-    """On by default, settable, and kept by the Arrow file."""
+    """On by default for either particle, settable, and kept by the Arrow
+    file."""
     mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[1, 1, 1], shape=[1, 1, 1])
+    assert yamc.WeightWindowBounds(mesh, [0.5], particle="neutron").scatter_aim is True
     windows = yamc.WeightWindowBounds(mesh, [0.5], particle="photon")
     assert windows.scatter_aim is True
     windows.scatter_aim = False

@@ -306,15 +306,16 @@ pub struct WeightWindowBounds {
     /// the faces. Default false.
     #[serde(default)]
     pub interpolated: bool,
-    /// Photon windows: whether a photon's coherent and incoherent scatters,
-    /// and the photons born evenly over directions (prompt photons, a
-    /// positron's two annihilation photons), are aimed at the tally regions
-    /// they can reach uncollided, kept from several physical draws by their
-    /// importance with the weight corrected, so every score's expectation is
-    /// unchanged (see `transport::scatter_aim`). It catches the photon a duct wall scatters
-    /// into the duct's narrow streaming cone, which windows alone leave to
-    /// arrive unsplit and far above them. Default true; ignored for
-    /// neutron windows.
+    /// Whether scatters are aimed at the tally regions the scattered
+    /// particle can reach uncollided, kept from several physical draws by
+    /// their importance with the weight corrected, so every score's
+    /// expectation is unchanged (see `transport::scatter_aim`): with photon
+    /// windows a photon's coherent and incoherent scatters and the photons
+    /// born evenly over directions (prompt photons, a positron's two
+    /// annihilation photons), with neutron windows a neutron's elastic
+    /// scatters. It catches the particle a duct wall scatters into the
+    /// duct's narrow streaming cone, which windows alone leave to arrive
+    /// unsplit and far above them. Default true.
     #[serde(default = "default_scatter_aim")]
     pub scatter_aim: bool,
     /// Windows that depend on where a particle heads: per `(group, voxel)`
@@ -535,19 +536,21 @@ fn default_scatter_aim() -> bool {
     true
 }
 
-/// What scatter aiming worked out for a model's last run (its targets, the
-/// photon cross sections and which window voxels see a target), reused by
-/// the model's next run while those still fit. A copy of the model starts
-/// without it.
+/// One particle's scatter aiming from a model's last run (`None` when no
+/// target was worth aiming at), by the key it was worked out for.
+type KeptAim = std::sync::Mutex<
+    Option<(
+        u64,
+        Option<std::sync::Arc<crate::transport::scatter_aim::ScatterAimSetup>>,
+    )>,
+>;
+
+/// What scatter aiming worked out for a model's last run, photons then
+/// neutrons (the targets, the total cross sections and which window bins
+/// see a target), reused by the model's next run while those still fit. A
+/// copy of the model starts without it.
 #[derive(Default)]
-pub struct ScatterAimCache(
-    pub(crate)  std::sync::Mutex<
-        Option<(
-            u64,
-            std::sync::Arc<crate::transport::scatter_aim::ScatterAimSetup>,
-        )>,
-    >,
-);
+pub struct ScatterAimCache(pub(crate) [KeptAim; 2]);
 
 impl Clone for ScatterAimCache {
     fn clone(&self) -> Self {
