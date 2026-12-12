@@ -508,6 +508,12 @@ const BIRTH_STREAMS: u32 = u32::MAX - 2;
 const BIRTH_SPLIT_FIRST: u32 = u32::MAX - 1_000_000;
 const BIRTH_AIM: u32 = BIRTH_SPLIT_FIRST;
 
+/// What aims a decay photon's copy where it is born (see
+/// [`DoseSetup::emit_copies`]): given the copy, the configuration of its view
+/// and a stream of the copy's own.
+pub(crate) type AimAtBirth<'a> =
+    &'a mut dyn FnMut(&mut Particle, usize, &mut crate::util::fast_rng::FastRng);
+
 /// A [`DosePlan`] set up for one run.
 pub(crate) struct DoseSetup<'a> {
     pub plan: &'a DosePlan,
@@ -598,7 +604,7 @@ impl DoseSetup<'_> {
         seed: u32,
         bank: &mut ParticleBank,
         mut importance: Option<&mut yamc_tallies::importance::ImportanceState>,
-        mut aim: Option<&mut dyn FnMut(&mut Particle, usize, &mut crate::util::fast_rng::FastRng)>,
+        mut aim: Option<AimAtBirth<'_>>,
     ) {
         let parent = match self.parent_of_id.get(parent.get() as usize - 1) {
             Some(&p) if p != NO_PARENT => p as usize,

@@ -5811,11 +5811,7 @@ impl Model {
                                                     )
                                                 };
                                             let aim: Option<
-                                                &mut dyn FnMut(
-                                                    &mut yamc_particle::particle::Particle,
-                                                    usize,
-                                                    &mut FastRng,
-                                                ),
+                                                crate::shutdown_dose::AimAtBirth<'_>,
                                             > = (!dose_ctxs.is_empty())
                                                 .then_some(&mut aim_at_birth);
                                             d.emit_copies(
