@@ -2637,6 +2637,8 @@ impl Model {
         ),
         String,
     > {
+        // Sampling a source that a run would refuse spins, then panics.
+        self.validate_source_domains()?;
         let mut chosen = generator.clone();
         if !generator.importance || !generator.targets.is_empty() {
             chosen.mesh = self.default_window_mesh(generator)?;
@@ -2869,6 +2871,8 @@ impl Model {
         use yamc_tallies::{ConvergenceMetric, ConvergenceTarget};
         let clock = GenerationClock::start(settings.max_runtime);
         generator.validate()?;
+        // Sampling a source that a run would refuse spins, then panics.
+        self.validate_source_domains()?;
         if let Some(r) = relative_error.filter(|r| !(*r > 0.0 && r.is_finite())) {
             return Err(format!(
                 "relative_error must be positive and finite, got {r}"
