@@ -38,6 +38,12 @@ rand = "0.10"
 rayon = "1.10"
 serde_json = "1.0"
 png = "0.17"
+# HDF5 output for the VTK-HDF exporters (src/hdf5_writer.rs). Pure Rust, so the
+# wheel needs no HDF5 C library and still builds for Pyodide. `deflate` is left
+# off: nothing is written compressed, and it would pull in a compression crate.
+hdf5-pure = { version = "0.48", default-features = false, features = ["std", "checksum"] }
+# Reads the numpy arrays the exporters hand over without copying them.
+numpy = "0.30"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 

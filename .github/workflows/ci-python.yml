@@ -1131,6 +1131,9 @@ jobs:
           pytest packages/yamc/tests/cad
           # the unit tests that importorskip cadquery
           pytest $(grep -l 'importorskip("cadquery")' packages/yamc/tests/unit_tests/*.py)
+          # the unit tests that importorskip vtk, which the cad extra brings in:
+          # they open the to_vtkhdf files with VTK's own reader
+          pytest $(grep -l 'importorskip("vtk")' packages/yamc/tests/unit_tests/*.py)
 
       - name: Run the CAD examples
         shell: bash

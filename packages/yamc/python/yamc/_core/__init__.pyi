@@ -512,7 +512,7 @@ class Cell:
             Flat mask in (nz, ny, nx) C-order: 1 inside, 0 outside.
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this cell. See the docs for keyword arguments."""
 
@@ -1761,7 +1761,7 @@ class Geometry:
             C-order (``-1`` where no cell is present).
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive geometry slice plot. See the docs for keyword arguments."""
 
@@ -1832,7 +1832,7 @@ class Halfspace:
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class InteractivePlot:
@@ -3475,7 +3475,7 @@ class MeshGeometry:
     def add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, mesh_threads: builtins.int | typing.Literal["all"] = "all") -> MeshGeometry:
         r"""A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged."""
     def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this mesh geometry. See the docs for keyword arguments."""
 
@@ -4456,7 +4456,7 @@ class Model:
             'replica_weights'
         """
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def to_html(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, embed_cross_sections: builtins.bool | typing.Iterable[builtins.str] = False, **kwargs: typing.Any) -> typing.Optional[bytes]:
         r"""Export a self-contained, browser-runnable interactive HTML page to path, or return its bytes when path is None."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
@@ -4634,7 +4634,7 @@ class NeutronSource:
         """
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Nuclide:
@@ -5248,7 +5248,7 @@ class PhotonSource:
         """
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Processing:
@@ -5690,7 +5690,7 @@ class Region:
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this region. See the docs for keyword arguments."""
 
@@ -6673,7 +6673,7 @@ class Tally:
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write to a VTK-HDF file for ParaView."""
     def interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
         r"""Render an interactive mesh-tally plot. See the docs for keyword arguments."""
 
@@ -7061,7 +7061,7 @@ class TallyResult:
     def to_dataset(self) -> typing.Any:
         r"""Return mean/std_dev/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
     def to_vtkhdf(self, filename: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']. Requires h5py (pip install yamc[viz])."""
+        r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']."""
 
 @typing.final
 class TrackEvent:
@@ -7168,7 +7168,7 @@ class Tracks:
         ``particle_type_names``.
         """
     def to_vtkhdf(self, filename: builtins.str, *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."""
 
 @typing.final
 class TransmutationChain:
@@ -9463,7 +9463,7 @@ class UnstructuredMesh:
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView. Requires h5py (pip install yamc[viz])."""
+        r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."""
 
 @typing.final
 class VolumeResult:
@@ -9852,7 +9852,7 @@ class WeightWindowBounds:
         """
     def __repr__(self) -> builtins.str: ...
     def to_vtkhdf(self, filename: builtins.str, *, results: TransportResults | None = None, length_units: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel. Requires h5py (pip install yamc[viz])."""
+        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."""
 
 @typing.final
 class WeightWindowGeneratorDeGVR:
@@ -9977,6 +9977,81 @@ class WeightWindowGeneratorDeGVR:
         """
     def __new__(cls, mesh: RegularRectangularMesh | None = None, energy_bins: typing.Sequence[builtins.float] | typing.Literal['auto'] | None = "auto", particle: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None, density_reduction: typing.Optional[builtins.float] = None, ratio: builtins.float = 5.0, survival_factor: builtins.float = 3.0, max_split: builtins.int = 10, weight_floor: builtins.float = 1e-38, photon_energy: typing.Optional[builtins.float] = None, targets: typing.Sequence[Cell] | None = None, importance: typing.Optional[builtins.bool] = None) -> WeightWindowGeneratorDeGVR: ...
     def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class _Hdf5File:
+    r"""
+    An HDF5 file being assembled in memory, written by `write`.
+    
+    Private to yamc: the VTK-HDF exporters are its only users, and it covers
+    only what they need.
+    """
+    def __new__(cls) -> _Hdf5File: ...
+    def create_group(self, name: builtins.str) -> _Hdf5Group:
+        r"""
+        Add a group at the top of the file and return it.
+        """
+    def write(self, filename: builtins.str | os.PathLike | pathlib.Path) -> None:
+        r"""
+        Write the file to `filename`, replacing any file already there.
+        """
+    def write_block_collection(self, filename: builtins.str | os.PathLike | pathlib.Path) -> None:
+        r"""
+        Write the file as a VTK-HDF PartitionedDataSetCollection.
+        
+        The file must hold one top-level group, `VTKHDF`, whose member groups
+        are the blocks, in order. This adds what the collection layout needs
+        around them: link creation-order tracking on `VTKHDF` and on each
+        block, and an `Assembly` group with a soft link to each block.
+        
+        Only the blocks `geometry` and `source`, one of each in either order,
+        are supported, because the file starts from a skeleton made for those
+        two. The comment at the top of `hdf5_writer.rs` explains why, and when
+        that limit can go.
+        """
+
+@typing.final
+class _Hdf5Group:
+    r"""
+    A group of an HDF5 file being assembled (see `_Hdf5File`).
+    """
+    def create_group(self, name: builtins.str) -> _Hdf5Group:
+        r"""
+        Add a group inside this one and return it.
+        """
+    def create_dataset(self, name: builtins.str, data: typing.Any, dtype: typing.Optional[builtins.str] = None, attrs: typing.Optional[dict] = None) -> None:
+        r"""
+        Add a dataset holding `data`.
+        
+        `data` is anything `numpy.ascontiguousarray` accepts, converted to
+        `dtype` when one is given. Pass `dtype` whenever `data` is not already
+        an array of the intended type: it is what fixes the type on disk, and
+        VTK-HDF readers require particular ones. The supported types are
+        float64, float32 and the 8, 16, 32 and 64-bit signed and unsigned
+        integers.
+        
+        The array is read when the file is written, not here, so it must not
+        be modified in between. `attrs` maps attribute names to values, with
+        the types `set_attr` accepts.
+        """
+    def set_attr(self, name: builtins.str, value: typing.Any) -> None:
+        r"""
+        Set an attribute on this group, replacing one of the same name.
+        
+        A `str` is stored as a variable-length UTF-8 string, an `int` as a
+        64-bit integer, a `float` as a 64-bit float, and a contiguous 1-D numpy
+        array of int64, int32 or float64 as an array of that type.
+        """
+    def set_fixed_ascii_attr(self, name: builtins.str, value: builtins.str) -> None:
+        r"""
+        Set a fixed-length ASCII string attribute, as wide as `value`.
+        
+        This is the form VTK-HDF requires for a group's `Type`.
+        """
+    def set_ascii_strings_attr(self, name: builtins.str, values: typing.Sequence[builtins.str]) -> None:
+        r"""
+        Set an attribute holding an array of variable-length ASCII strings.
+        """
 
 def Cone(axis: typing.Any, x0: builtins.float = 0.0, y0: builtins.float = 0.0, z0: builtins.float = 0.0, opening_angle: builtins.float = 45.0, sheet: typing.Optional[builtins.str] = None, surface_id: typing.Optional[builtins.int] = None, boundary: typing.Optional[builtins.str] = None, name: typing.Optional[builtins.str] = None) -> Surface:
     r"""

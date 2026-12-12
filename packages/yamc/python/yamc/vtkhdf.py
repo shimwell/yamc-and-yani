@@ -1,8 +1,8 @@
 """VTK-HDF export for ParaView visualization.
 
 Provides ``to_vtkhdf`` methods on Tally, Geometry, Model, Cell,
-Region, NeutronSource/PhotonSource and Tracks objects.  Requires ``h5py``
-(install with ``pip install yamc[viz]``).
+Region, NeutronSource/PhotonSource and Tracks objects. The files are written
+by the Rust core (``yamc._core._Hdf5File``), so nothing beyond yamc is needed.
 
 Usage::
 
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from yamc._core import reduce_mesh_tally_block
+from yamc._core import _Hdf5File, reduce_mesh_tally_block
 from yamc._core import sources as _sources
 
 if TYPE_CHECKING:
@@ -36,18 +36,6 @@ VTK_TETRA = 10
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _require_h5py():
-    """Import and return h5py, raising a helpful error if not installed."""
-    try:
-        import h5py
-        return h5py
-    except ImportError:
-        raise ImportError(
-            "h5py is required for VTK-HDF export. "
-            "Install with: pip install yamc[viz]"
-        ) from None
 
 
 # The same units, and factors, as the plots' axis_units.
@@ -65,22 +53,17 @@ def _length_scale(length_units):
 
 
 
-def _root(f, length_units, **kwargs):
+def _root(f, length_units):
     """Create the VTKHDF root group, recording the unit of its coordinates
     as a ``length_units`` attribute so a reader can tell cm from m."""
-    root = f.create_group("VTKHDF", **kwargs)
+    root = f.create_group("VTKHDF")
     _set_length_units(root, length_units)
     return root
 
 
 def _set_length_units(group, length_units):
-    """Record ``length_units`` on an open VTKHDF group."""
-    h5py = _require_h5py()
-    group.attrs.create(
-        "length_units",
-        length_units.encode("ascii"),
-        dtype=h5py.string_dtype("ascii", len(length_units)),
-    )
+    """Record ``length_units`` on a VTKHDF group."""
+    group.set_fixed_ascii_attr("length_units", length_units)
 
 
 def _score_name(score):
@@ -90,56 +73,46 @@ def _score_name(score):
     return str(score)
 
 
-def _write_imagedata_header(root, origin, spacing, shape, h5py, scale):
+def _write_imagedata_header(root, origin, spacing, shape, scale):
     """Write VTK-HDF ImageData header attributes, positions times ``scale``."""
-    root.attrs["Version"] = np.array([2, 1], dtype="int64")
-    ascii_type = b"ImageData"
-    root.attrs.create(
-        "Type",
-        ascii_type,
-        dtype=h5py.string_dtype("ascii", len(ascii_type)),
+    root.set_attr("Version", np.array([2, 1], dtype="int64"))
+    root.set_fixed_ascii_attr("Type", "ImageData")
+    root.set_attr(
+        "Direction", np.array([1, 0, 0, 0, 1, 0, 0, 0, 1], dtype="float64")
     )
-    root.attrs["Direction"] = np.array(
-        [1, 0, 0, 0, 1, 0, 0, 0, 1], dtype="float64"
-    )
-    root.attrs["Origin"] = np.array(origin, dtype="float64") * scale
-    root.attrs["Spacing"] = np.array(spacing, dtype="float64") * scale
-    root.attrs["WholeExtent"] = np.array(
-        [0, shape[0], 0, shape[1], 0, shape[2]], dtype="int32"
+    root.set_attr("Origin", np.array(origin, dtype="float64") * scale)
+    root.set_attr("Spacing", np.array(spacing, dtype="float64") * scale)
+    root.set_attr(
+        "WholeExtent",
+        np.array([0, shape[0], 0, shape[1], 0, shape[2]], dtype="int32"),
     )
 
 
-def _write_unstructured_header(root, tally, h5py, scale):
+def _write_unstructured_header(root, tally, scale):
     """Write VTK-HDF UnstructuredGrid header from tally unstructured mesh data."""
-    root.attrs["Version"] = np.array([2, 1], dtype="int64")
-    ascii_type = b"UnstructuredGrid"
-    root.attrs.create(
-        "Type",
-        ascii_type,
-        dtype=h5py.string_dtype("ascii", len(ascii_type)),
-    )
+    root.set_attr("Version", np.array([2, 1], dtype="int64"))
+    root.set_fixed_ascii_attr("Type", "UnstructuredGrid")
 
     vertices = np.array(tally.unstructured_mesh_vertices, dtype="float64")
     tets = np.array(tally.unstructured_mesh_connectivity, dtype="int64")
     n_points = len(vertices)
     n_cells = len(tets)
 
-    root.create_dataset("NumberOfPoints", data=np.array([n_points], dtype="int64"))
-    root.create_dataset("NumberOfCells", data=np.array([n_cells], dtype="int64"))
+    root.create_dataset("NumberOfPoints", np.array([n_points], dtype="int64"))
+    root.create_dataset("NumberOfCells", np.array([n_cells], dtype="int64"))
 
     connectivity = tets.flatten()
     root.create_dataset(
-        "NumberOfConnectivityIds",
-        data=np.array([len(connectivity)], dtype="int64"),
+        "NumberOfConnectivityIds", np.array([len(connectivity)], dtype="int64")
     )
-    root.create_dataset("Points", data=vertices * scale)
-    root.create_dataset("Connectivity", data=connectivity)
+    root.create_dataset("Points", vertices * scale)
+    root.create_dataset("Connectivity", connectivity)
 
     offsets = np.arange(0, n_cells * 4 + 1, 4, dtype="int64")
-    root.create_dataset("Offsets", data=offsets)
+    root.create_dataset("Offsets", offsets)
 
     types = np.full(n_cells, VTK_TETRA, dtype="uint8")
-    root.create_dataset("Types", data=types)
+    root.create_dataset("Types", types)
 
 
 def _compute_grid(ll, ur, resolution):
@@ -302,7 +275,6 @@ def _write_mesh_tally(
     """Write ``mean``/``standard_deviation`` (flat, in ``tally``'s bin order)
     on ``tally``'s mesh. ``units`` is one string per score, written as each
     dataset's ``units`` attribute, or ``None`` to write none."""
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
 
     # --- Discover tally dimensions via properties ----------------------------
@@ -397,8 +369,8 @@ def _write_mesh_tally(
     # --- Build CellData dict ------------------------------------------------
     # The numeric reduction (sum over parent/energy bins in quadrature, volume
     # normalization, scaling, relative error) runs in the Rust core; Python
-    # keeps the dataset naming and the h5py write. The whole score block crosses
-    # the boundary once per score.
+    # keeps the dataset naming and the file layout. The whole score block
+    # crosses the boundary once per score.
     vol_arg = vol.tolist() if volume_normalization else None
     parent_indices = [p_idx for _, p_idx in parent_iter]
     energy_indices = [e_idx for _, e_idx in energy_iter]
@@ -467,22 +439,18 @@ def _write_mesh_tally(
                         cell_data[ds_name] = (arr, ds_attrs)
 
     # --- Write HDF5 file ----------------------------------------------------
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
+    f = _Hdf5File()
+    root = _root(f, length_units)
 
-        if not unstructured:
-            ll = mesh.lower_left
-            _write_imagedata_header(
-                root, ll, mesh.width, mesh.shape, _h5py, scale
-            )
-        else:
-            _write_unstructured_header(root, tally, _h5py, scale)
+    if not unstructured:
+        _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, scale)
+    else:
+        _write_unstructured_header(root, tally, scale)
 
-        cd = root.create_group("CellData")
-        for name, (data, ds_attrs) in cell_data.items():
-            ds = cd.create_dataset(name, data=data.astype("float64"))
-            for key, value in ds_attrs.items():
-                ds.attrs[key] = value
+    cd = root.create_group("CellData")
+    for name, (data, ds_attrs) in cell_data.items():
+        cd.create_dataset(name, data, dtype="float64", attrs=ds_attrs)
+    f.write(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +500,6 @@ def weight_windows_to_vtkhdf(
             ``WeightWindowBounds.fingerprint``), or for results that predate
             fingerprints, the map's shape does.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
     mesh = windows.mesh
     nx, ny, nz = mesh.shape
@@ -561,17 +528,18 @@ def weight_windows_to_vtkhdf(
         arrays.append(("lobe_scale", lobe_scale.reshape(n_groups, nz, ny, nx)))
     if results is not None:
         arrays += _weight_window_map_arrays(results, windows, (n_groups, nz, ny, nx))
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, _h5py, scale)
-        cd = root.create_group("CellData")
-        for g in range(n_groups):
-            suffix = "" if edges is None else f"_E{g}"
-            for name, data in arrays:
-                ds = cd.create_dataset(name + suffix, data=data[g])
-                if edges is not None:
-                    ds.attrs["energy_low_eV"] = edges[g]
-                    ds.attrs["energy_high_eV"] = edges[g + 1]
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    _write_imagedata_header(root, mesh.lower_left, mesh.width, mesh.shape, scale)
+    cd = root.create_group("CellData")
+    for g in range(n_groups):
+        suffix = "" if edges is None else f"_E{g}"
+        attrs = None
+        if edges is not None:
+            attrs = {"energy_low_eV": edges[g], "energy_high_eV": edges[g + 1]}
+        for name, data in arrays:
+            cd.create_dataset(name + suffix, data[g], attrs=attrs)
+    f.write(filename)
 
 
 def _weight_window_map_arrays(results, windows, shape):
@@ -642,12 +610,12 @@ def _sample_geometry_grid(geometry, resolution, datasets):
     return ll, [dx, dy, dz], [nx, ny, nz], cell_data
 
 
-def _write_geometry_group(root, ll, spacing, shape, cell_data, h5py, scale):
-    """Write a voxelized geometry as ImageData into an open VTKHDF group."""
-    _write_imagedata_header(root, ll, spacing, shape, h5py, scale)
+def _write_geometry_group(root, ll, spacing, shape, cell_data, scale):
+    """Write a voxelized geometry as ImageData into a VTKHDF group."""
+    _write_imagedata_header(root, ll, spacing, shape, scale)
     cd = root.create_group("CellData")
     for name, arr in cell_data.items():
-        cd.create_dataset(name, data=arr)
+        cd.create_dataset(name, arr)
 
 
 def geometry_to_vtkhdf(
@@ -674,14 +642,14 @@ def geometry_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
     ll, spacing, shape, cell_data = _sample_geometry_grid(
         geometry, resolution, datasets
     )
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        _write_geometry_group(root, ll, spacing, shape, cell_data, _h5py, scale)
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    _write_geometry_group(root, ll, spacing, shape, cell_data, scale)
+    f.write(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -713,7 +681,6 @@ def cell_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
     ds_set = set(datasets)
     _CELL_DATASETS = {"material_id", "cell_id"}
@@ -743,18 +710,15 @@ def cell_to_vtkhdf(
         cell.voxelize(ll, (dx, dy, dz), (nx, ny, nz)), dtype="int32"
     ).reshape(nz, ny, nx)
 
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], _h5py, scale)
-        cd = root.create_group("CellData")
-        if want_mat:
-            cd.create_dataset(
-                "material_id", data=np.where(inside == 1, mid, -1).astype("int32")
-            )
-        if want_cell:
-            cd.create_dataset(
-                "cell_id", data=np.where(inside == 1, cid, -1).astype("int32")
-            )
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], scale)
+    cd = root.create_group("CellData")
+    if want_mat:
+        cd.create_dataset("material_id", np.where(inside == 1, mid, -1), dtype="int32")
+    if want_cell:
+        cd.create_dataset("cell_id", np.where(inside == 1, cid, -1), dtype="int32")
+    f.write(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -783,7 +747,6 @@ def region_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
 
     bb = region.bounding_box()
@@ -795,11 +758,12 @@ def region_to_vtkhdf(
         region.voxelize(ll, (dx, dy, dz), (nx, ny, nz)), dtype="int32"
     ).reshape(nz, ny, nx)
 
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], _h5py, scale)
-        cd = root.create_group("CellData")
-        cd.create_dataset("region", data=inside)
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    _write_imagedata_header(root, ll, [dx, dy, dz], [nx, ny, nz], scale)
+    cd = root.create_group("CellData")
+    cd.create_dataset("region", inside)
+    f.write(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -819,40 +783,23 @@ def _sample_source_points(sources, samples):
     return points, energies, source_ids
 
 
-def _write_source_group(root, points, energies, source_ids, h5py, scale):
-    """Write sampled source points as a vertex cloud into an open VTKHDF group."""
+def _write_source_group(root, points, energies, source_ids, scale):
+    """Write sampled source points as a vertex cloud into a VTKHDF group."""
     n = len(points)
-    root.attrs["Version"] = np.array([2, 1], dtype="int64")
-    ascii_type = b"UnstructuredGrid"
-    root.attrs.create(
-        "Type",
-        ascii_type,
-        dtype=h5py.string_dtype("ascii", len(ascii_type)),
-    )
+    root.set_attr("Version", np.array([2, 1], dtype="int64"))
+    root.set_fixed_ascii_attr("Type", "UnstructuredGrid")
 
-    root.create_dataset(
-        "NumberOfPoints", data=np.array([n], dtype="int64")
-    )
-    root.create_dataset(
-        "NumberOfCells", data=np.array([n], dtype="int64")
-    )
-    root.create_dataset(
-        "NumberOfConnectivityIds", data=np.array([n], dtype="int64")
-    )
-    root.create_dataset("Points", data=points * scale)
-    root.create_dataset(
-        "Connectivity", data=np.arange(n, dtype="int64")
-    )
-    root.create_dataset(
-        "Offsets", data=np.arange(n + 1, dtype="int64")
-    )
-    root.create_dataset(
-        "Types", data=np.full(n, VTK_VERTEX, dtype="uint8")
-    )
+    root.create_dataset("NumberOfPoints", np.array([n], dtype="int64"))
+    root.create_dataset("NumberOfCells", np.array([n], dtype="int64"))
+    root.create_dataset("NumberOfConnectivityIds", np.array([n], dtype="int64"))
+    root.create_dataset("Points", points * scale)
+    root.create_dataset("Connectivity", np.arange(n, dtype="int64"))
+    root.create_dataset("Offsets", np.arange(n + 1, dtype="int64"))
+    root.create_dataset("Types", np.full(n, VTK_VERTEX, dtype="uint8"))
 
     pd = root.create_group("PointData")
-    pd.create_dataset("energy", data=energies)
-    pd.create_dataset("source_id", data=source_ids)
+    pd.create_dataset("energy", energies)
+    pd.create_dataset("source_id", source_ids)
 
 
 def source_to_vtkhdf(
@@ -883,12 +830,12 @@ def source_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
     points, energies, source_ids = _sample_source_points(sources, samples)
-    with _h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        _write_source_group(root, points, energies, source_ids, _h5py, scale)
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    _write_source_group(root, points, energies, source_ids, scale)
+    f.write(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -931,7 +878,6 @@ def model_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    _h5py = _require_h5py()
     scale = _length_scale(length_units)
 
     if isinstance(include, str):
@@ -968,30 +914,29 @@ def model_to_vtkhdf(
         "source": _sample_source_points(model.source, samples),
     }
 
-    with _h5py.File(filename, "w") as f:
-        # The spec requires creation-order tracking on the VTKHDF group,
-        # the Assembly group, and its children.
-        root = _root(f, length_units, track_order=True)
-        root.attrs["Version"] = np.array([2, 2], dtype="int64")
-        ascii_type = b"PartitionedDataSetCollection"
-        root.attrs.create(
-            "Type",
-            ascii_type,
-            dtype=_h5py.string_dtype("ascii", len(ascii_type)),
-        )
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    root.set_attr("Version", np.array([2, 2], dtype="int64"))
+    root.set_fixed_ascii_attr("Type", "PartitionedDataSetCollection")
 
-        for idx, name in enumerate(include):
-            block = root.create_group(name, track_order=True)
-            _set_length_units(block, length_units)
-            block.attrs["Index"] = np.int64(idx)
-            if name == "geometry":
-                _write_geometry_group(block, *blocks["geometry"], _h5py, scale)
-            else:
-                _write_source_group(block, *blocks["source"], _h5py, scale)
+    for idx, name in enumerate(include):
+        block = root.create_group(name)
+        _set_length_units(block, length_units)
+        block.set_attr("Index", idx)
+        if name == "geometry":
+            _write_geometry_group(block, *blocks["geometry"], scale)
+        else:
+            _write_source_group(block, *blocks["source"], scale)
 
-        assembly = root.create_group("Assembly", track_order=True)
-        for name in include:
-            assembly[name] = _h5py.SoftLink(f"/VTKHDF/{name}")
+    # The collection layout also needs creation-order tracking on the VTKHDF
+    # group, the blocks and an Assembly group, plus a soft link from Assembly to
+    # each block. write_block_collection adds those itself, by a workaround:
+    # the hdf5-pure crate that writes the file cannot yet create either
+    # (https://github.com/CramBL/hdf5-pure/issues/1540 and
+    # https://github.com/CramBL/hdf5-pure/issues/1541). When both are resolved
+    # the Assembly group and its links can be described here like the rest, and
+    # this can become a plain f.write(filename).
+    f.write_block_collection(filename)
 
 
 # ---------------------------------------------------------------------------
@@ -1024,7 +969,13 @@ def polylines_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    h5py = _require_h5py()
+    f, _ = _polylines_file(points, offsets, point_data, cell_data, length_units)
+    f.write(filename)
+
+
+def _polylines_file(points, offsets, point_data, cell_data, length_units):
+    """Lay out the polylines of ``polylines_to_vtkhdf`` in a new file; return
+    the unwritten file and its VTKHDF group, for the caller to add to."""
     scale = _length_scale(length_units)
     points = np.asarray(points, dtype="float64").reshape(-1, 3)
     offsets = np.asarray(offsets, dtype="int64")
@@ -1039,28 +990,27 @@ def polylines_to_vtkhdf(
             if len(values) != n:
                 raise ValueError(f"{kind}_data[{name!r}] has {len(values)} values, expected {n}")
 
-    with h5py.File(filename, "w") as f:
-        root = _root(f, length_units)
-        root.attrs["Version"] = np.array([2, 1], dtype="int64")
-        root.attrs.create("Type", b"PolyData", dtype=h5py.string_dtype("ascii", 8))
-        root.create_dataset("NumberOfPoints", data=np.array([n_points], dtype="int64"))
-        root.create_dataset("Points", data=points * scale)
-        # PolyData requires all four topology groups; only Lines is populated.
-        for name in ("Vertices", "Lines", "Polygons", "Strips"):
-            lines = name == "Lines"
-            g = root.create_group(name)
-            g.create_dataset("NumberOfCells", data=np.array([n_lines if lines else 0], dtype="int64"))
-            g.create_dataset(
-                "NumberOfConnectivityIds", data=np.array([n_points if lines else 0], dtype="int64")
-            )
-            g.create_dataset("Offsets", data=offsets if lines else np.zeros(1, dtype="int64"))
-            g.create_dataset(
-                "Connectivity", data=np.arange(n_points if lines else 0, dtype="int64")
-            )
-        for group, data in (("PointData", point_data), ("CellData", cell_data)):
-            g = root.create_group(group)
-            for name, values in (data or {}).items():
-                g.create_dataset(name, data=np.asarray(values))
+    f = _Hdf5File()
+    root = _root(f, length_units)
+    root.set_attr("Version", np.array([2, 1], dtype="int64"))
+    root.set_fixed_ascii_attr("Type", "PolyData")
+    root.create_dataset("NumberOfPoints", np.array([n_points], dtype="int64"))
+    root.create_dataset("Points", points * scale)
+    # PolyData requires all four topology groups; only Lines is populated.
+    for name in ("Vertices", "Lines", "Polygons", "Strips"):
+        lines = name == "Lines"
+        g = root.create_group(name)
+        g.create_dataset("NumberOfCells", np.array([n_lines if lines else 0], dtype="int64"))
+        g.create_dataset(
+            "NumberOfConnectivityIds", np.array([n_points if lines else 0], dtype="int64")
+        )
+        g.create_dataset("Offsets", offsets if lines else np.zeros(1, dtype="int64"))
+        g.create_dataset("Connectivity", np.arange(n_points if lines else 0, dtype="int64"))
+    for group, data in (("PointData", point_data), ("CellData", cell_data)):
+        g = root.create_group(group)
+        for name, values in (data or {}).items():
+            g.create_dataset(name, values)
+    return f, root
 
 
 def tracks_to_vtkhdf(
@@ -1085,18 +1035,14 @@ def tracks_to_vtkhdf(
             scaled, so files written with the same unit overlay in ParaView;
             data arrays are written exactly as without it.
     """
-    h5py = _require_h5py()
     p = tracks.polylines()
-    polylines_to_vtkhdf(
-        filename,
+    f, root = _polylines_file(
         p["points"],
         p["offsets"],
-        point_data={k: p[k] for k in ("energy", "weight", "event_type", "cell_id")},
-        cell_data={
-            k: p[k] for k in ("particle_type", "particle_id", "parent_id", "generation", "history")
-        },
-        length_units=length_units,
+        {k: p[k] for k in ("energy", "weight", "event_type", "cell_id")},
+        {k: p[k] for k in ("particle_type", "particle_id", "parent_id", "generation", "history")},
+        length_units,
     )
-    with h5py.File(filename, "a") as f:
-        for key in ("event_type_names", "particle_type_names"):
-            f["VTKHDF"].attrs[key] = np.array(p[key], dtype=h5py.string_dtype("ascii"))
+    for key in ("event_type_names", "particle_type_names"):
+        root.set_ascii_strings_attr(key, p[key])
+    f.write(filename)

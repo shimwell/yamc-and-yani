@@ -19,6 +19,7 @@ use pyo3::wrap_pyfunction;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 pub mod geometry;
+pub mod hdf5_writer;
 pub mod id_map_helper;
 pub mod lost_particle;
 pub mod simulation;
@@ -150,6 +151,8 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_class::<simulation::PyShutdownDoseWeightWindows>()?;
+    m.add_class::<hdf5_writer::PyHdf5File>()?;
+    m.add_class::<hdf5_writer::PyHdf5Group>()?;
     m.add_function(wrap_pyfunction!(tally_reduce::reduce_mesh_tally_block, m)?)?;
     m.add_class::<variance_reduction::PySurvivalBiasing>()?;
     m.add_class::<variance_reduction::PyWeightWindowBounds>()?;

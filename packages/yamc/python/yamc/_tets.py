@@ -230,9 +230,9 @@ def add_tets(
 
 def unstructured_mesh_to_vtkhdf(self, path, *, length_units="cm") -> None:
     """Write the cells, with each one's ``region_id`` (0-based index into
-    ``regions``), to a VTKHDF UnstructuredGrid file for ParaView. Requires
-    ``h5py`` (``pip install yamc[viz]``). ``length_units`` is the unit of the
-    written coordinates, ``"cm"`` (default), ``"m"``, ``"mm"`` or ``"km"``."""
+    ``regions``), to a VTKHDF UnstructuredGrid file for ParaView.
+    ``length_units`` is the unit of the written coordinates, ``"cm"``
+    (default), ``"m"``, ``"mm"`` or ``"km"``."""
     import os
 
     import numpy as np

@@ -157,13 +157,11 @@ sys.modules[__name__].__class__ = _YamcModule
 
 
 # ---------------------------------------------------------------------------
-# to_vtkhdf methods (lazy-imported to avoid hard h5py/numpy dependency)
+# to_vtkhdf methods (the writers are imported on first use)
 # ---------------------------------------------------------------------------
 
 def _geometry_to_vtkhdf(self, filename, **kwargs):
     """Write geometry to a VTK-HDF ImageData file with material and cell IDs.
-
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
@@ -178,8 +176,6 @@ def _geometry_to_vtkhdf(self, filename, **kwargs):
 def _cell_to_vtkhdf(self, filename, **kwargs):
     """Write cell to a VTK-HDF ImageData file with material and cell IDs.
 
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
-
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
@@ -192,8 +188,6 @@ def _cell_to_vtkhdf(self, filename, **kwargs):
 
 def _region_to_vtkhdf(self, filename, *, resolution=10000, length_units="cm"):
     """Write region to a VTK-HDF ImageData file.
-
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
@@ -213,8 +207,6 @@ def _model_to_vtkhdf(self, filename, **kwargs):
     Pass ``include=("geometry",)`` or ``include=("source",)`` to write a
     plain single-dataset file instead.
 
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
-
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
         **kwargs: Keyword arguments forwarded to
@@ -228,8 +220,6 @@ def _model_to_vtkhdf(self, filename, **kwargs):
 def _source_to_vtkhdf(self, filename, **kwargs):
     """Write sampled source points to a VTK-HDF file for ParaView visualization.
 
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
-
     Args:
         filename (str): Output file path (recommended extension: ``.vtkhdf``)
         **kwargs: Keyword arguments forwarded to
@@ -241,8 +231,6 @@ def _source_to_vtkhdf(self, filename, **kwargs):
 
 def _tally_to_vtkhdf(self, filename, **kwargs):
     """Write mesh tally results to a VTK-HDF file for ParaView visualization.
-
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         filename (str): Output file path (recommended extension: ``.vtkhdf``)
@@ -264,8 +252,6 @@ def _tracks_to_vtkhdf(self, filename, *, length_units="cm"):
     data: energy, weight, event type, cell ID; per-line data: particle type,
     particle ID, parent ID, generation, history.
 
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
-
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
         length_units (str): Unit of the written coordinates, ``"cm"``
@@ -280,8 +266,6 @@ def _weight_windows_to_vtkhdf(self, filename, *, results=None, length_units="cm"
     ParaView, one pair of arrays per energy group, NaN where a voxel has no
     window. With ``results`` from a run with ``weight_window_maps=True``, also
     write what these windows did in that run, voxel by voxel.
-
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).
@@ -302,8 +286,6 @@ def _mesh_geometry_to_vtkhdf(self, path, *, length_units="cm"):
     solid id the mesher gave it), or -1 for a triangle in no volume. A
     surface two volumes share is written once, with the first of them. Its
     ``material_id`` is the 0-based index into ``volume_names``, or -1.
-
-    Requires ``h5py`` (install with ``pip install yamc[viz]``).
 
     Args:
         path (str | os.PathLike): Output file path (e.g. ``"model.vtkhdf"``).
@@ -499,8 +481,7 @@ def _tallyresult_to_vtkhdf(self, filename, **kwargs):
 
     Values are written in this result's units, so convert first for physical
     ones: ``results.with_source_strength(1e20)[tally].to("W/m3")``. Each mean
-    and standard deviation dataset carries ``attrs["units"]``. Requires
-    ``h5py`` (install with ``pip install yamc[viz]``).
+    and standard deviation dataset carries ``attrs["units"]``.
 
     Args:
         filename (str): Output file path (recommended: ``.vtkhdf``).

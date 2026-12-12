@@ -31,12 +31,11 @@ classifiers = [
 # against the cadquery-ocp 8 wheel only. yamc.cad already avoids the TopoDS.*_s
 # casts that cadquery-ocp 8 and conda-forge OCP 7.9.3.1 removed.
 cad = ["cadquery>=2.8.0"]
-viz = ["h5py", "numpy"]
 pandas = ["pandas>=2.2"]
 polars = ["polars>=0.20"]
 xarray = ["xarray", "pandas>=2.2"]
-all = ["cadquery>=2.8.0", "numpy", "h5py"]
-dev = ["pytest", "maturin>=1.16", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow"]
+all = ["cadquery>=2.8.0"]
+dev = ["pytest", "maturin>=1.16", "cadquery>=2.8.0", "numpy", "matplotlib", "tqdm", "pyarrow", "h5py"]
 
 [project.urls]
 Homepage = "https://fusion-neutronics.github.io/yamc-and-yani/yamc/"
